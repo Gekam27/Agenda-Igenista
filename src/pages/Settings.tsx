@@ -70,7 +70,7 @@ function RecallSettings({ s, save }: { s: AppSettings; save: (p: Partial<AppSett
         </select>
       </div>
       <label className="field">
-        <span>Messaggio WhatsApp (puoi usare {'{nome}'}, {'{cognome}'}, {'{studio}'}, {'{mesi}'})</span>
+        <span>Messaggio WhatsApp (puoi usare {'{nome}'}, {'{cognome}'}, {'{studio}'}, {'{mesi}'}, {'{giorni}'} = i giorni in cui sei già nello studio e hai posto)</span>
         <textarea className="input" rows={5} value={msg} onChange={(e) => setMsg(e.target.value)} />
       </label>
       <div className="row wrap" style={{ gap: 8 }}>
