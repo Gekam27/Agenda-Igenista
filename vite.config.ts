@@ -3,6 +3,15 @@ import { defineConfig } from 'vitest/config'
 import { VitePWA } from 'vite-plugin-pwa'
 import pkg from './package.json' with { type: 'json' }
 
+// Sincronizzazione cifrata: l'unico server esterno ammesso è il progetto Supabase (UE).
+const SUPABASE_ORIGIN = (() => {
+  try {
+    return process.env.VITE_SUPABASE_URL ? new URL(process.env.VITE_SUPABASE_URL).origin : ''
+  } catch {
+    return ''
+  }
+})()
+
 // base relativo: l'app funziona sia alla radice di un dominio sia in una sottocartella
 // (es. GitHub Pages /agenda-igienista/).
 const CSP = [
@@ -11,7 +20,7 @@ const CSP = [
   "style-src 'self'",
   "img-src 'self' blob: data:",
   "font-src 'self'",
-  "connect-src 'self'",
+  `connect-src 'self'${SUPABASE_ORIGIN ? ' ' + SUPABASE_ORIGIN : ''}`,
   "worker-src 'self'",
   "manifest-src 'self'",
   "object-src 'none'",
