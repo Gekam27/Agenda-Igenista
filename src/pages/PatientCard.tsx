@@ -12,6 +12,10 @@ import { useObjectUrl, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { prepareImage } from '../ui/images'
 import { TreatmentChip } from '../ui/TreatmentChip'
+import { hasPerioData, perioSummary } from '../domain/perio'
+import { PerioChart, PerioLegend, type ChartMode } from '../ui/perio/PerioChart'
+import { PerioSummary } from '../ui/perio/PerioEditor'
+import type { Visit } from '../data/types'
 
 /** Minuscola dopo i due punti, senza toccare sigle come "RX" o "OPT". */
 function lcFirst(t: string): string {
@@ -124,6 +128,8 @@ export function PatientCard() {
         )}
       </section>
 
+      <LatestPerio visits={visits} />
+
       <section className="box">
         <div className="row-between">
           <p className="eyebrow">Storico visite</p>
@@ -159,7 +165,8 @@ export function PatientCard() {
                       {v.bleedingIndex != null && `Sanguinamento ${v.bleedingIndex}%`}
                     </p>
                   )}
-                  {v.probing && <p className="muted pre-line">Sondaggio: {v.probing}</p>}
+                  {hasPerioData(v.perio) && <p className="muted">Sondaggio: {perioSummary(v.perio)}</p>}
+                  {v.probing && <p className="muted pre-line">{hasPerioData(v.perio) ? 'Note sondaggio' : 'Sondaggio'}: {v.probing}</p>}
                   {v.nextTime && <p className="small" style={{ color: 'var(--color-warning-text)' }}>Prossima volta: {lcFirst(v.nextTime)}</p>}
                 </div>
               </Link>
@@ -358,5 +365,28 @@ function PhotoViewer({ photo, onClose }: { photo: Photo; onClose: () => void }) 
         </Sheet>
       )}
     </div>
+  )
+}
+
+/** Ultimo sondaggio disegnato, con confronto rispetto al precedente. */
+function LatestPerio({ visits }: { visits: Visit[] }) {
+  const [mode, setMode] = useState<ChartMode>('depth')
+  const charted = visits.filter((v) => hasPerioData(v.perio))
+  if (!charted.length) return null
+  const [now, before] = charted
+  return (
+    <section className="box stack-sm">
+      <div className="row-between">
+        <p className="eyebrow">Sondaggio · {formatDate(now.date)}{before && mode === 'compare' ? ` vs ${formatDate(before.date)}` : ''}</p>
+        {before && (
+          <button type="button" className="btn btn-ghost small" onClick={() => setMode(mode === 'depth' ? 'compare' : 'depth')}>
+            {mode === 'depth' ? 'Confronta' : 'Profondità'}
+          </button>
+        )}
+      </div>
+      <PerioChart chart={now.perio} previous={before?.perio} mode={mode} />
+      <PerioLegend mode={mode} />
+      <PerioSummary chart={now.perio} previous={before?.perio} />
+    </section>
   )
 }

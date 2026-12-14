@@ -71,6 +71,13 @@ const PULL_BATCH = 500
 const CHECK_VALUE = 'agenda-igienista'
 const CHECK_AAD = aad('vault', 'check')
 
+/** Le passkey (Face ID / impronta) valgono solo sul telefono che le ha create: non viaggiano. */
+function shareable(rec: VaultRecord): VaultRecord {
+  const out = { ...rec }
+  delete out.passkeys
+  return out
+}
+
 const t = (iso: string | undefined) => (iso ? Date.parse(iso) : 0)
 const blobPath = (uid: string, id: string, which: 'image' | 'thumb') => `${uid}/${id}/${which}`
 
@@ -114,7 +121,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     if (rv && !(await sameDek(rv.dekCheck))) return 'other-vault'
     if (!rv) {
       const updatedAt = new Date().toISOString()
-      await remote.putVault({ record: await vault.record(), dekCheck: await dekCheck(), updatedAt })
+      await remote.putVault({ record: shareable(await vault.record()), dekCheck: await dekCheck(), updatedAt })
       await setMeta({ userId: remote.userId(), email, cursor: 0, vaultUpdatedAt: updatedAt })
     } else {
       await setMeta({ userId: remote.userId(), email, cursor: 0, vaultUpdatedAt: rv.updatedAt })
@@ -140,7 +147,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     }
     await store.backup.wipe()
     await db.transaction('rw', db.vault, db.syncMeta, async () => {
-      await db.vault.put(rv.record)
+      await db.vault.put(shareable(rv.record))
       await db.syncMeta.put({ id: 'sync', userId: remote.userId(), email, cursor: 0, vaultUpdatedAt: rv.updatedAt })
     })
     vault.lock()
@@ -163,11 +170,13 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     if (remoteNewer && rv) {
       // Frase segreta o chiave di recupero cambiate su un altro telefono.
       validateKdf(rv.record?.kdf, !!opts.allowTestKdf)
-      await db.vault.put(rv.record)
+      const local = await db.vault.get('vault')
+      const next = shareable(rv.record)
+      await db.vault.put(local?.passkeys ? { ...next, passkeys: local.passkeys } : next)
       await db.outbox.delete(['vault', 'vault'])
       await setMeta({ vaultUpdatedAt: rv.updatedAt })
     } else if (pending) {
-      await remote.putVault({ record: await vault.record(), dekCheck: await dekCheck(), updatedAt: pending.at })
+      await remote.putVault({ record: shareable(await vault.record()), dekCheck: await dekCheck(), updatedAt: pending.at })
       await removeIfUnchanged(pending)
       await setMeta({ vaultUpdatedAt: pending.at })
     }

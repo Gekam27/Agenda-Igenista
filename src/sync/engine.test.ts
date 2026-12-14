@@ -103,3 +103,22 @@ describe('sincronizzazione cifrata', () => {
     expect(cloud.records.size).toBe(0)
   })
 })
+
+describe('passkey', () => {
+  it('le passkey restano sul telefono che le ha create', async () => {
+    const { store, passphrase } = await freshStore()
+    const cloud = new FakeCloud()
+    const a = createSyncEngine(store, { allowTestKdf: true })
+    await a.link(cloud.remote())
+    const b = await secondDevice(cloud, passphrase)
+    const fake = { credentialId: 'cred-b', prfSalt: 'x', dekByPasskey: 'y', label: 'iPhone', createdAt: '2026-12-14' }
+    const recB = (await b.store.db.vault.get('vault'))!
+    await b.store.db.vault.put({ ...recB, passkeys: [fake] } as typeof recB)
+    await sleep(5)
+    await store.vault.changePassphrase(passphrase, 'una frase nuova e lunga')
+    await a.sync(cloud.remote())
+    await b.engine.sync(cloud.remote())
+    expect(JSON.stringify(cloud.vault)).not.toContain('cred-b')
+    expect((await b.store.db.vault.get('vault'))?.passkeys?.[0]?.credentialId).toBe('cred-b')
+  })
+})

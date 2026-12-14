@@ -7,6 +7,8 @@ import { fullName } from '../domain/patients'
 import { PageHeader, useToast } from '../ui/Feedback'
 import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
+import { PerioEditor } from '../ui/perio/PerioEditor'
+import { hasPerioData, perioSummary } from '../domain/perio'
 
 /** Richiamo tra N mesi da una data, come 'YYYY-MM'. */
 function recallIn(date: string, months: number): string {
@@ -34,11 +36,14 @@ export function VisitForm() {
       apptId ? store.appointments.get(apptId) : Promise.resolve(undefined),
       visitId ? store.visits.get(visitId) : apptId ? store.visits.byAppointment(apptId) : Promise.resolve(undefined),
     ])
-    const last = await store.visits.lastBefore(patientId, existing?.date ?? appt?.date ?? today())
-    return { patient, treatments, studios, appt, existing, last }
+    const refDate = existing?.date ?? appt?.date ?? today()
+    const last = await store.visits.lastBefore(patientId, refDate)
+    const lastPerio = (await store.visits.byPatient(patientId)).find((v) => v.date < refDate && v.id !== existing?.id && hasPerioData(v.perio))
+    return { patient, treatments, studios, appt, existing, last, lastPerio }
   }, [patientId, visitId, apptId])
 
   const [form, setForm] = useState<Partial<Visit>>()
+  const [showPerio, setShowPerio] = useState(false)
   useEffect(() => {
     if (!data || form) return
     const { existing, appt, patient } = data
@@ -63,6 +68,7 @@ export function VisitForm() {
       plaqueIndex: num(form.plaqueIndex),
       bleedingIndex: num(form.bleedingIndex),
       probing: form.probing?.trim() || undefined,
+      perio: hasPerioData(form.perio) ? form.perio : undefined,
       nextTime: form.nextTime?.trim() || undefined,
       nextRecall: form.nextRecall || undefined,
     })
@@ -79,7 +85,7 @@ export function VisitForm() {
   })
 
   if (!data || !form) return <main className="page" aria-busy="true" />
-  const { patient, treatments, studios, last } = data
+  const { patient, treatments, studios, last, lastPerio } = data
   const upd = (p: Partial<Visit>) => setForm((f) => ({ ...f, ...p }))
 
   return (
@@ -94,6 +100,7 @@ export function VisitForm() {
           <p className="small strong">Volta scorsa · {capitalize(formatDate(last.date))}</p>
           {last.notes && <p className="soft pre-line">{last.notes}</p>}
           {last.plaqueIndex != null && <p className="muted">Placca {last.plaqueIndex}%{last.bleedingIndex != null ? ` · Sanguinamento ${last.bleedingIndex}%` : ''}</p>}
+          {last.perio && hasPerioData(last.perio) && <p className="muted">Sondaggio: {perioSummary(last.perio)}</p>}
           {last.nextTime && <p className="small" style={{ color: 'var(--color-warning-text)' }}>Da fare: {last.nextTime}</p>}
         </div>
       )}
@@ -132,10 +139,22 @@ export function VisitForm() {
             <input className="input" type="number" inputMode="numeric" min={0} max={100} value={form.bleedingIndex ?? ''} onChange={(e) => upd({ bleedingIndex: e.target.value === '' ? undefined : Number(e.target.value) })} />
           </label>
         </div>
-        <label className="field">
+        <div className="field">
           <span>Sondaggio parodontale</span>
-          <textarea className="input" value={form.probing ?? ''} onChange={(e) => upd({ probing: e.target.value })} placeholder="Es. 36 D 5 mm, 37 M 4 mm" />
-        </label>
+          {showPerio ? (
+            <PerioEditor
+              chart={form.perio}
+              previous={lastPerio?.perio}
+              previousLabel={lastPerio ? formatDate(lastPerio.date) : undefined}
+              onChange={(perio) => upd({ perio })}
+            />
+          ) : (
+            <button type="button" className="btn btn-block" onClick={() => setShowPerio(true)}>
+              <Icon name="parodontale" size={20} /> {hasPerioData(form.perio) ? `Sondaggio: ${perioSummary(form.perio)}` : 'Apri il grafico dei denti'}
+            </button>
+          )}
+          <textarea className="input" value={form.probing ?? ''} onChange={(e) => upd({ probing: e.target.value })} placeholder="Note sul sondaggio (facoltative)" aria-label="Note sul sondaggio" />
+        </div>
         <label className="field">
           <span>Da ricordare la prossima volta</span>
           <input className="input" value={form.nextTime ?? ''} onChange={(e) => upd({ nextTime: e.target.value })} placeholder="Finisce in “Da preparare” del prossimo appuntamento" />
