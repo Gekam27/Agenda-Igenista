@@ -5,6 +5,7 @@ import { PHOTO_KINDS, type Photo, type PhotoKind } from '../data/types'
 import { capitalize, formatDate, formatMonth, formatShort, fromISODate, today } from '../domain/dates'
 import { currentConsent } from '../domain/informativa'
 import { fullName } from '../domain/patients'
+import { recallDue, recallMonthsFor } from '../domain/recalls'
 import { Avatar } from '../ui/Avatar'
 import { PageHeader, Sheet, useToast } from '../ui/Feedback'
 import { birthLine } from '../ui/format'
@@ -42,7 +43,9 @@ export function PatientCard() {
       store.studios.list({ includeArchived: true }),
       store.treatmentTypes.list({ includeArchived: true }),
     ])
+    const settings = await store.settings.get()
     return {
+      settings,
       patient,
       visits,
       appts,
@@ -54,7 +57,7 @@ export function PatientCard() {
   const [showAll, setShowAll] = useState(false)
 
   if (!data) return <main className="page" aria-busy="true" />
-  const { patient, visits, appts, photos, studios, treatments } = data
+  const { patient, visits, appts, photos, studios, treatments, settings } = data
   if (!patient)
     return (
       <main className="page">
@@ -65,7 +68,7 @@ export function PatientCard() {
 
   const upcoming = appts.filter((a) => a.date >= today() && a.status === 'previsto')
   const firstYear = [...visits.map((v) => v.date), ...appts.filter((a) => a.status === 'fatto').map((a) => a.date)].sort()[0]
-  const recall = visits.find((v) => v.nextRecall)?.nextRecall
+  const recall = visits[0] ? recallDue(patient, visits[0], settings) : undefined
   const shownVisits = showAll ? visits : visits.slice(0, 4)
 
   return (
@@ -104,7 +107,7 @@ export function PatientCard() {
         <p className="eyebrow">Riferimenti</p>
         <div className="grid-2">
           <Info label="Telefono" value={patient.phone} href={patient.phone ? `tel:${patient.phone.replace(/\s/g, '')}` : undefined} />
-          <Info label="Prossimo richiamo" value={recall ? capitalize(formatMonth(recall)) : undefined} />
+          <Info label="Prossimo richiamo" value={recall ? `${capitalize(formatMonth(recall))} · ogni ${recallMonthsFor(patient, settings)} mesi` : undefined} />
           <Info label="Dentista" value={patient.dentist} />
           <Info label="Ortodontista" value={patient.orthodontist} />
         </div>

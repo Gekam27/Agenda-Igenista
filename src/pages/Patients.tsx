@@ -199,6 +199,13 @@ export function PatientForm() {
           {text('dentist', 'Dentista di riferimento')}
           {text('orthodontist', 'Ortodontista')}
         </div>
+        <label className="field">
+          <span>Richiamo per l’igiene</span>
+          <select className="input" value={form.recallMonths ?? ''} onChange={(e) => upd({ recallMonths: e.target.value ? Number(e.target.value) : undefined })}>
+            <option value="">Predefinito (dalle impostazioni)</option>
+            {[3, 4, 6, 9, 12].map((m) => <option key={m} value={m}>Ogni {m} mesi</option>)}
+          </select>
+        </label>
         <div className="grid-2">
           {text('taxCode', 'Codice fiscale (facoltativo)')}
           {text('email', 'Email', { type: 'email' })}

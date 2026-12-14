@@ -13,6 +13,7 @@ import { PatientCard } from './pages/PatientCard'
 import { PatientForm, PatientList } from './pages/Patients'
 import { Privacy } from './pages/Privacy'
 import { Recap } from './pages/Recap'
+import { Recalls } from './pages/Recalls'
 import { Settings } from './pages/Settings'
 import { SharePatient } from './pages/SharePatient'
 import { StudioForm, StudioList, TreatmentList } from './pages/Studios'
@@ -69,6 +70,7 @@ function Gate() {
         <Route path="/studi/:id" element={<StudioForm />} />
         <Route path="/trattamenti" element={<TreatmentList />} />
         <Route path="/recap" element={<Recap />} />
+        <Route path="/richiami" element={<Recalls />} />
         <Route path="/impostazioni" element={<Settings />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
