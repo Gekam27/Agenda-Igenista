@@ -19,6 +19,11 @@ test('in poltrona: note, sondaggio e fine seduta', async ({ page }) => {
   for (let i = 0; i < 4; i++) await page.getByRole('button', { name: 'Placca più 5' }).click()
 
   await page.getByRole('tab', { name: 'Sondaggio' }).click()
+  // tutti i tasti del tastierino stanno nello schermo (con lo stile Alba 6 e 12 uscivano a destra)
+  for (const n of ['6', '12']) {
+    const b = (await page.locator('.perio-key', { hasText: new RegExp(`^${n}$`) }).boundingBox())!
+    expect(b.x + b.width).toBeLessThanOrEqual(page.viewportSize()!.width)
+  }
   // 18 e 17: 12 siti a raffica, sanguinamento sull'ultimo
   const seq = [3, 2, 3, 4, 2, 3, 5, 3, 2, 3, 2, 6]
   for (const n of seq) await page.locator('.perio-key', { hasText: new RegExp(`^${n}$`) }).click()
