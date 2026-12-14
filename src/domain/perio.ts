@@ -175,3 +175,68 @@ export function nextSite(chart: PerioChart | undefined, tooth: string, site: num
   }
   return null
 }
+
+/** Denti vicini nell'arcata (stessa arcata, posizione adiacente). */
+function neighbours(a: string, b: string): boolean {
+  for (const arch of [UPPER, LOWER]) {
+    const i = arch.indexOf(a)
+    const j = arch.indexOf(b)
+    if (i >= 0 && j >= 0) return Math.abs(i - j) === 1
+  }
+  return false
+}
+
+/**
+ * Raggruppa i denti in zone continue: ['36', '37', '46'] → "36-37, 46".
+ * Dentro un quadrante la zona va dal numero più basso al più alto;
+ * se passa la linea mediana segue l'arcata (es. "11-21").
+ */
+export function toothZones(teeth: string[]): string {
+  const ordered = CHART_ORDER.filter((t) => teeth.includes(t))
+  const runs: string[][] = []
+  for (const t of ordered) {
+    const last = runs.at(-1)
+    if (last && neighbours(last.at(-1)!, t)) last.push(t)
+    else runs.push([t])
+  }
+  return runs
+    .map((r) => {
+      if (r.length === 1) return r[0]
+      const a = r[0]
+      const b = r.at(-1)!
+      if (a[0] === b[0]) return Number(a) < Number(b) ? `${a}-${b}` : `${b}-${a}`
+      return `${a}-${b}`
+    })
+    .join(', ')
+}
+
+export interface PerioWorsening {
+  /** Denti con almeno un sito peggiorato di 2 mm o più. */
+  teeth: string[]
+  /** Data dell'ultimo sondaggio. */
+  date: string
+  /** Data del sondaggio con cui è stato confrontato. */
+  previousDate: string
+}
+
+/**
+ * "Prepara la seduta": confronta gli ultimi due sondaggi del paziente
+ * (visite con grafico, dalla più recente) e dice dove le tasche sono peggiorate.
+ */
+export function perioWorsening(visits: { date: string; perio?: PerioChart }[]): PerioWorsening | undefined {
+  const withChart = visits
+    .filter((v) => hasPerioData(v.perio))
+    .sort((a, b) => b.date.localeCompare(a.date))
+  if (withChart.length < 2) return undefined
+  const [now, before] = withChart
+  const { worseTeeth } = comparePerio(now.perio, before.perio)
+  if (!worseTeeth.length) return undefined
+  return { teeth: worseTeeth, date: now.date, previousDate: before.date }
+}
+
+/** Frase per "Da preparare", es. "Tasche peggiorate in 36-37: ricontrollare al sondaggio". */
+export function perioPrepareNote(visits: { date: string; perio?: PerioChart }[]): string | undefined {
+  const w = perioWorsening(visits)
+  if (!w) return undefined
+  return `Tasche peggiorate in ${toothZones(w.teeth)}: ricontrollare al sondaggio`
+}

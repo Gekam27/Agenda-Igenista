@@ -223,7 +223,7 @@ export async function exportDay(store: DataStore, date: ISODate, opts: AiExportO
     const p = patients.get(a.patientId)
     const treatment = lk.treatments.get(a.treatmentTypeId)
     const history = (await store.visits.byPatient(a.patientId)).filter((v) => v.date < date)
-    const { toPrepare, alerts } = buildPrepare(p, treatment, history[0], history.length)
+    const { toPrepare, alerts } = buildPrepare(p, treatment, history[0], history.length, history)
     out.push(
       `## ${displayTime(a.time)} · ${patientLine(p, an, date)}`,
       '',
