@@ -40,7 +40,6 @@ export function AiExport() {
   const patientId = params.get('paziente') ?? undefined
   const scope = (params.get('tipo') as AiScope | null) ?? (patientId ? 'paziente' : 'giorno')
   const date = params.get('data') ?? today()
-  const [includeNames, setIncludeNames] = useState(false)
   const [request, setRequest] = useState(AI_PROMPTS[scope][0])
 
   const set = (next: Record<string, string>) => {
@@ -51,11 +50,11 @@ export function AiExport() {
 
   // Il testo si ricostruisce solo se cambiano i dati; la domanda si aggiunge dopo.
   const { data: base } = useQuery(async () => {
-    const opts = { includeNames, today: today() }
+    const opts = { today: today() }
     if (scope === 'paziente' && patientId) return exportPatient(store, patientId, opts)
     if (scope === 'settimana') return exportWeek(store, date, opts)
     return exportDay(store, date, opts)
-  }, [scope, date, patientId, includeNames])
+  }, [scope, date, patientId])
   const out = base && { ...base, text: withRequest(base.text, request) }
 
   const step = scope === 'settimana' ? 7 : 1
@@ -115,14 +114,10 @@ export function AiExport() {
 
       <section className="box">
         <p className="eyebrow">Privacy</p>
-        <label className="checkbox">
-          <input type="checkbox" checked={includeNames} onChange={(e) => setIncludeNames(e.target.checked)} />
-          Includi nomi e cognomi dei pazienti
-        </label>
         <p className="small muted">
-          {includeNames
-            ? 'Attenzione: i dati sanitari con il nome finiscono sul servizio della tua AI. Fallo solo se ti fidi e se lo studio è d’accordo.'
-            : 'Di default i pazienti sono indicati con le iniziali. Codice fiscale, telefono, email e indirizzi non vengono mai inclusi.'}
+          Il testo è sempre anonimo: i pazienti sono indicati con le iniziali, l’età al posto della data di nascita.
+          Nomi, codice fiscale, telefono, email, indirizzi e dentista non vengono mai inclusi. Dalle note si tolgono
+          i nomi dei pazienti, ma controlla prima di incollare: un filtro automatico non è perfetto.
         </p>
       </section>
 

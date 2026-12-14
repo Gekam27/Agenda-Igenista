@@ -18,13 +18,11 @@ import {
   type Dataset,
   type Secret,
 } from './backup'
-import type { PrivacyMode } from './privacy'
 import { Views } from './views'
 
 export interface Config {
   /** File .agenda o cartella che contiene i backup. */
   source: string
-  mode: PrivacyMode
   idleMinutes: number
   /** Solo per i test: parametri Argon2id leggeri. */
   allowTestKdf?: boolean
@@ -86,7 +84,7 @@ export class Session {
     }
     this.failures = 0
     this.dek = dek
-    this.loaded = { loc, data, views: new Views(data, this.config.mode) }
+    this.loaded = { loc, data, views: new Views(data) }
     this.touch()
   }
 
@@ -113,7 +111,7 @@ export class Session {
       try {
         file = await readBackupFile(loc)
         const data = await decryptBackup(file, this.dek)
-        this.loaded = { loc, data, views: new Views(data, this.config.mode) }
+        this.loaded = { loc, data, views: new Views(data) }
       } catch {
         // Backup di un'altra cassaforte (o rovinato): si richiede il segreto.
         this.lock()
