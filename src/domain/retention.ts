@@ -21,12 +21,11 @@ export function yearsBefore(date: ISODate, years: number): ISODate {
 
 /** Data dell'ultima attività clinica del paziente. */
 export function lastActivity(patient: Patient, visits: Visit[], appts: Appointment[]): ISODate {
-  let last = patient.createdAt.slice(0, 10)
-  let any = false
-  for (const v of visits) if (v.patientId === patient.id && (!any || v.date > last)) ((last = v.date), (any = true))
-  for (const a of appts)
-    if (a.patientId === patient.id && a.status === 'fatto' && (!any || a.date > last)) ((last = a.date), (any = true))
-  return last
+  const dates = [
+    ...visits.filter((v) => v.patientId === patient.id).map((v) => v.date),
+    ...appts.filter((a) => a.patientId === patient.id && a.status === 'fatto').map((a) => a.date),
+  ]
+  return dates.length ? dates.reduce((a, b) => (b > a ? b : a)) : patient.createdAt.slice(0, 10)
 }
 
 /**

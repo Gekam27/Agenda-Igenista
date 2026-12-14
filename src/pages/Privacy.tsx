@@ -14,6 +14,7 @@ export function Privacy() {
   const navigate = useNavigate()
   const toast = useToast()
   const [showAll, setShowAll] = useState(false)
+  const [allMissing, setAllMissing] = useState(false)
   const { data } = useQuery(async () => {
     const [patients, shares, consents, visits, appts] = await Promise.all([
       store.patients.list({ includeArchived: true }),
@@ -75,12 +76,15 @@ export function Privacy() {
         {withoutConsent.length === 0 ? (
           <p className="muted">Tutti i pazienti attivi hanno firmato.</p>
         ) : (
-          withoutConsent.slice(0, 30).map((p) => (
+          (allMissing ? withoutConsent : withoutConsent.slice(0, 5)).map((p) => (
             <Link key={p.id} to={`/pazienti/${p.id}/consenso`} className="row-between" style={{ color: 'var(--color-text)', minHeight: 40 }}>
               <span className="small">{fullName(p)}</span>
               <span className="small">Firma <Icon name="next" size={16} /></span>
             </Link>
           ))
+        )}
+        {withoutConsent.length > 5 && (
+          <button className="btn btn-ghost small" onClick={() => setAllMissing((x) => !x)}>{allMissing ? 'Mostra meno' : `Mostra tutti i ${withoutConsent.length}`}</button>
         )}
       </section>
 
