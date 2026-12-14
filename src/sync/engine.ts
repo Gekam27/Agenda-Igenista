@@ -57,6 +57,18 @@ export interface SyncMeta {
   /** updatedAt della cassaforte cloud già applicata qui. */
   vaultUpdatedAt?: string
   lastSyncAt?: string
+  /**
+   * Un backup è stato ripristinato con la sync attiva: niente sincronizzazione
+   * finché non si sceglie resolveRestore('backup' | 'cloud').
+   */
+  restorePending?: boolean
+}
+
+export class RestorePendingError extends Error {
+  constructor() {
+    super('Hai ripristinato un backup: scegli se sostituire anche i dati nel cloud o riscaricarli dal cloud.')
+    this.name = 'RestorePendingError'
+  }
 }
 
 export type LinkResult = 'uploaded' | 'joined' | 'other-vault'
@@ -152,6 +164,71 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     })
     vault.lock()
     store.notifyChanged()
+  }
+
+  /**
+   * Dopo un ripristino con la sync attiva:
+   * - 'backup': il backup diventa la verità ovunque. Tutto ciò che è nel cloud e
+   *   non c'è nel backup viene cancellato, il resto viene riscritto con l'ora di adesso
+   *   (così vince sulle versioni più recenti degli altri dispositivi);
+   * - 'cloud': si scarta il ripristino e si riscarica tutto dal cloud.
+   */
+  async function resolveRestore(remote: SyncRemote, choice: 'backup' | 'cloud'): Promise<SyncResult | 'locked'> {
+    vault.key()
+    const meta = await getMeta()
+    if (!meta?.restorePending) throw new Error('Nessun ripristino in attesa.')
+    if (meta.userId !== remote.userId()) throw new Error('Account diverso da quello collegato.')
+    const rv = await remote.getVault()
+    const same = !rv || (await sameDek(rv.dekCheck))
+
+    if (choice === 'cloud') {
+      if (!same) {
+        // Il backup è di un'altra agenda: si riparte dalla cassaforte del cloud.
+        await adoptRemoteVault(remote, meta.email)
+        return 'locked'
+      }
+      await db.transaction('rw', [...SYNC_TABLES.map((tb) => db.table(tb)), db.outbox, db.syncMeta], async () => {
+        await Promise.all([...SYNC_TABLES.map((tb) => db.table(tb).clear()), db.outbox.clear()])
+        // vaultUpdatedAt vuoto: la cassaforte del cloud (frase segreta attuale) torna qui.
+        await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false } as SyncMetaRow)
+      })
+      store.notifyChanged()
+      return sync(remote)
+    }
+
+    if (!same) {
+      throw new Error(
+        "Questo backup è di un'altra agenda rispetto a quella nel cloud. Scollega la sincronizzazione e ricollegala per caricarlo.",
+      )
+    }
+    // Ciò che è vivo nel cloud adesso.
+    const alive = new Map<string, RemoteRecord>()
+    let cursor = 0
+    for (;;) {
+      const recs = await remote.pull(cursor, PULL_BATCH)
+      for (const r of recs) {
+        const key = `${r.tbl}:${r.id}`
+        if (r.deleted) alive.delete(key)
+        else alive.set(key, r)
+        cursor = Math.max(cursor, r.rev)
+      }
+      if (recs.length < PULL_BATCH) break
+    }
+    const now = new Date().toISOString()
+    await db.transaction('rw', [...SYNC_TABLES.map((tb) => db.table(tb)), db.outbox, db.syncMeta], async () => {
+      for (const tb of SYNC_TABLES) {
+        await db.table(tb).toCollection().modify({ updatedAt: now })
+        const keys = (await db.table(tb).toCollection().primaryKeys()) as string[]
+        await db.outbox.bulkPut(keys.map((id) => ({ tbl: tb, id, at: now })))
+        for (const k of keys) alive.delete(`${tb}:${k}`)
+      }
+      // Lapidi per ciò che il backup non contiene.
+      await db.outbox.bulkPut([...alive.values()].map((r) => ({ tbl: r.tbl, id: r.id, at: now })))
+      await db.outbox.put({ tbl: 'vault', id: 'vault', at: now })
+      await db.syncMeta.put({ ...meta, cursor, restorePending: false } as SyncMetaRow)
+    })
+    store.notifyChanged()
+    return sync(remote)
   }
 
   async function unlink(): Promise<void> {
@@ -287,6 +364,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         const meta = await getMeta()
         if (!meta) throw new Error('Sincronizzazione non attiva.')
         if (meta.userId !== remote.userId()) throw new Error('Account diverso da quello collegato.')
+        if (meta.restorePending) throw new RestorePendingError()
         await syncVault(remote, meta)
         const pushed = await push(remote)
         const pulled = await pull(remote, (await getMeta())!)
@@ -304,7 +382,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     return db.outbox.count()
   }
 
-  return { link, adoptRemoteVault, unlink, sync, getMeta, pendingCount }
+  return { link, adoptRemoteVault, resolveRestore, unlink, sync, getMeta, pendingCount }
 }
 
 export type SyncEngine = ReturnType<typeof createSyncEngine>

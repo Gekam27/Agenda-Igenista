@@ -67,7 +67,7 @@ export function Recalls() {
       </p>
 
       {studios.length > 1 && (
-        <div className="segmented" role="group" aria-label="Filtra per studio">
+        <div className="segmented studio-filter" role="group" aria-label="Filtra per studio">
           <button type="button" className={`btn ${!studioId ? 'btn-dark' : ''}`} onClick={() => setParams({}, { replace: true })}>Tutti</button>
           {studios.map((s) => (
             <button key={s.id} type="button" className={`btn ${studioId === s.id ? 'btn-dark' : ''}`} onClick={() => setParams({ studio: s.id }, { replace: true })}>

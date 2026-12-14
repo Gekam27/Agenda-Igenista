@@ -12,6 +12,7 @@ import { DEFAULT_RECALL_MESSAGE, DEFAULT_RECALL_MONTHS } from '../domain/recalls
 import { speak, speechAvailable, useItalianVoices } from '../ui/speech'
 import { createPasskey, isCancel, passkeySupport, PasskeyUnsupportedError } from '../platform/passkey'
 import { SyncSection } from './Sync'
+import { syncNow } from '../sync'
 
 export function Settings() {
   const { data: s } = useQuery(() => store.settings.get(), [])
@@ -126,7 +127,7 @@ function Notifications({ s, save }: { s: AppSettings; save: (p: Partial<AppSetti
         <input type="checkbox" checked={enabled} onChange={(e) => save({ [`${key}Enabled`]: e.target.checked } as Partial<AppSettings>)} />
         {label}
       </label>
-      <input className="input" style={{ width: 132, flex: "none" }} type="time" value={time} aria-label={`Ora: ${label}`}
+      <input className="input" style={{ width: 132, flex: "none" }} type="time" lang="it-IT" value={time} aria-label={`Ora: ${label}`}
         onChange={(e) => save({ [`${key}Time`]: e.target.value } as Partial<AppSettings>)} />
     </div>
   )
@@ -366,6 +367,8 @@ function RestoreSheet({ onClose }: { onClose: () => void }) {
     await store.backup.importAll(file, { passphrase: pass })
     toast('Backup ripristinato')
     onClose()
+    // Se la sincronizzazione era attiva, la sezione "Più telefoni" chiede cosa tenere.
+    if ((await syncNow()).state === 'restore-pending') document.getElementById('sincronizzazione')?.scrollIntoView({ behavior: 'smooth' })
   })
   return (
     <Sheet title="Ripristina da un backup" onClose={onClose}>

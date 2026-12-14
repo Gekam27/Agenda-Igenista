@@ -5,11 +5,11 @@
  */
 import { store, vault } from '../data'
 import { cloudConfigured, currentSession, supabaseRemote } from './cloud'
-import { createSyncEngine, type SyncMeta } from './engine'
+import { createSyncEngine, RestorePendingError, type SyncMeta } from './engine'
 
 export const syncEngine = createSyncEngine(store)
 
-export type SyncState = 'off' | 'idle' | 'syncing' | 'offline' | 'needs-login' | 'error'
+export type SyncState = 'off' | 'idle' | 'syncing' | 'offline' | 'needs-login' | 'restore-pending' | 'error'
 
 export interface SyncStatus {
   state: SyncState
@@ -32,6 +32,13 @@ export function onSyncStatus(l: (s: SyncStatus) => void): () => void {
   return () => listeners.delete(l)
 }
 
+/** Dopo un ripristino: il backup sostituisce il cloud, oppure si riscarica dal cloud. */
+export async function resolveRestore(choice: 'backup' | 'cloud'): Promise<'locked' | 'done'> {
+  const out = await syncEngine.resolveRestore(await supabaseRemote(), choice)
+  await syncNow()
+  return out === 'locked' ? 'locked' : 'done'
+}
+
 /** Sincronizza adesso (se attiva). Non lancia: lo stato dice com'è andata. */
 export async function syncNow(): Promise<SyncStatus> {
   if (!vault.unlocked) return status
@@ -39,6 +46,10 @@ export async function syncNow(): Promise<SyncStatus> {
   const pending = await syncEngine.pendingCount().catch(() => 0)
   if (!meta || !cloudConfigured()) {
     setStatus({ state: 'off', pending })
+    return status
+  }
+  if (meta.restorePending) {
+    setStatus({ state: 'restore-pending', meta, pending })
     return status
   }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -55,6 +66,10 @@ export async function syncNow(): Promise<SyncStatus> {
     await syncEngine.sync(await supabaseRemote())
     setStatus({ state: 'idle', meta: await syncEngine.getMeta(), pending: await syncEngine.pendingCount() })
   } catch (e) {
+    if (e instanceof RestorePendingError) {
+      setStatus({ state: 'restore-pending', meta, pending })
+      return status
+    }
     setStatus({
       state: navigator.onLine === false ? 'offline' : 'error',
       meta,

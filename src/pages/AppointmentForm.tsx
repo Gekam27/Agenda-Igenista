@@ -117,7 +117,7 @@ export function AppointmentForm() {
         <div className="grid-2">
           <label className="field">
             <span>Giorno</span>
-            <input className="input" type="date" value={form.date} onChange={(e) => {
+            <input className="input" type="date" lang="it-IT" value={form.date} onChange={(e) => {
               const date = e.target.value
               const s = studiosForDate(studios, date)
               upd({ date, ...(isNew && s.length === 1 ? { studioId: s[0].id } : {}) })
@@ -125,7 +125,7 @@ export function AppointmentForm() {
           </label>
           <label className="field">
             <span>Ora</span>
-            <input className="input" type="time" step={300} value={form.time} onChange={(e) => upd({ time: e.target.value })} required />
+            <input className="input" type="time" lang="it-IT" step={300} value={form.time} onChange={(e) => upd({ time: e.target.value })} required />
           </label>
         </div>
 
@@ -158,8 +158,8 @@ export function AppointmentForm() {
         {form.time && form.durationMin ? <p className="muted">Finisce alle {addMinutes(form.time, form.durationMin)}</p> : null}
 
         {overlaps.length > 0 && (
-          <div className="callout callout-warning" role="alert">
-            <p className="callout-title">Si sovrappone a un altro appuntamento</p>
+          <div className="callout callout-danger" role="alert">
+            <p className="callout-title"><Icon name="attenzione" size={20} strokeWidth={2} /> Si sovrappone a un altro appuntamento</p>
             <p className="small">{overlaps.map((o) => `${o.time} (${o.durationMin} min)`).join(', ')}</p>
           </div>
         )}
