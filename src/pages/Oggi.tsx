@@ -16,6 +16,8 @@ import {
   today,
   displayTime as T,
 } from '../domain/dates'
+import { buildBriefText } from '../domain/brief'
+import { speak, speechAvailable } from '../ui/speech'
 import { buildGiornale, nextWorkingDay, type Giornale, type GiornaleItem } from '../domain/giornale'
 import { fullName } from '../domain/patients'
 import { Avatar } from '../ui/Avatar'
@@ -101,6 +103,7 @@ export function Oggi() {
           <p className="eyebrow num">Sett. {isoWeek(date)}</p>
         </div>
         <h1 className="title">{headline(g)}</h1>
+        {speechAvailable() && <ListenButton g={g} />}
         {g.count > 0 && (
           <>
             <div className="row" style={{ gap: 10 }}>
@@ -110,6 +113,7 @@ export function Oggi() {
                 {single?.address && <p className="soft">{single.address}</p>}
               </div>
               <Link className="btn" to={`/agenda?date=${date}`}>Agenda</Link>
+              <Link className="btn" to={`/esporta-ai?tipo=giorno&data=${date}`} aria-label="Esporta per la tua AI">AI</Link>
             </div>
             <div className="stats-row">
               <div><p className="stat-value">{g.count}</p><p className="stat-label">{g.count === 1 ? 'paziente' : 'pazienti'}</p></div>
@@ -231,6 +235,26 @@ export function Oggi() {
         />
       )}
     </main>
+  )
+}
+
+/** "Ascolta il giornale": te lo racconta la voce del telefono, chiamandoti per nome. */
+function ListenButton({ g }: { g: Giornale }) {
+  const [stop, setStop] = useState<(() => void) | null>(null)
+  const { data: settings } = useQuery(() => store.settings.get(), [])
+  useEffect(() => () => window.speechSynthesis?.cancel(), [])
+  const toggle = () => {
+    if (stop) return stop()
+    const text = buildBriefText(g, { today: today(), now: nowHHmm(), name: settings?.userName })
+    const s = speak(text, { voiceURI: settings?.voiceURI, rate: settings?.voiceRate, onEnd: () => setStop(null) })
+    setStop(() => s)
+  }
+  return (
+    <button type="button" className="btn listen-btn" onClick={toggle} aria-pressed={!!stop}>
+      <Icon name={stop ? 'stop' : 'ascolta'} size={20} />
+      {stop ? 'Ferma la lettura' : 'Ascolta il giornale'}
+      {!stop && <span className="muted small">30 s</span>}
+    </button>
   )
 }
 
