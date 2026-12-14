@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { freshStore } from '../test/helpers'
 import type { Appointment } from '../data/types'
 import { addDays } from './dates'
-import { at, buildBriefText, spokenTime } from './brief'
+import { at, briefMinutes, buildBriefText, MAX_WORDS, spokenTime } from './brief'
 import { buildGiornale } from './giornale'
 import { buildMoments } from './moments'
 import { encouragement, indexTrend } from './progress'
@@ -27,7 +27,7 @@ describe('giornale letto ad alta voce', () => {
     expect(at('13:30')).toBe('alle 13 e 30')
   })
 
-  it('saluta per nome e riassume la giornata in circa 30 secondi', async () => {
+  it('saluta per nome e racconta tutte le visite, senza tagliare', async () => {
     const { store, s2, paro, igiene, marco, anna, appt } = await scenario()
     await store.visits.save({ patientId: marco.id, date: '2026-06-01', notes: 'segreto clinico', nextTime: 'Confrontare il sondaggio' })
     await appt(marco.id, '2026-12-14', '09:00', paro.id)
@@ -39,11 +39,10 @@ describe('giornale letto ad alta voce', () => {
     expect(text).toContain('lunedì 14 dicembre')
     expect(text).toMatch(/tre visite tra Studio 1 e Studio 2/)
     expect(text).toContain('alle 9, Marco Rossi, parodontale')
-    expect(text).toMatch(/10 e 45.*15/)
-    expect(text).toContain('Anna, allergie: lattice')
+    expect(text).toContain('Poi ti sposti allo Studio 2')
+    expect(text).toContain('Attenzione: allergie: lattice')
     expect(text).toContain('Da preparare: Sonda parodontale; Confrontare il sondaggio.')
-    expect(text).not.toContain('segreto clinico')
-    expect(text.split(/\s+/).length).toBeLessThan(120)
+    expect(text).toContain('avevi scritto: segreto clinico')
     // Stesso giorno, stesso testo; di sera cambia il saluto.
     expect(buildBriefText(g, { today: '2026-12-14', now: '07:10', name: 'Lucrezia' })).toBe(text)
     expect(buildBriefText(g, { today: '2026-12-14', now: '21:00', name: 'Lucrezia' })).toMatch(/[Bb]uonasera Lucrezia|Ciao Lucrezia, buonasera/)
@@ -65,6 +64,24 @@ describe('giornale letto ad alta voce', () => {
     const t = buildBriefText(await buildGiornale(store, '2026-12-15'), { today: '2026-12-14', now: '21:00' })
     expect(t).toContain('martedì 15 dicembre')
     expect(t).toContain('Domani non ci sono appuntamenti. Giornata libera.')
+  })
+})
+
+describe('giornale lungo', () => {
+  it('legge tutto ma resta entro 8 minuti', async () => {
+    const { store, igiene, marco, appt } = await scenario()
+    const long = Array.from({ length: 150 }, (_, i) => `parola${i}`).join(' ')
+    for (let h = 8; h < 19; h++) {
+      const p = await store.patients.save({ firstName: `Nome${h}`, lastName: 'Prova', studioIds: [] })
+      await store.visits.save({ patientId: p.id, date: '2026-12-01', notes: long, plaqueIndex: 20 })
+      await appt(p.id, '2026-12-14', `${String(h).padStart(2, '0')}:00`, igiene.id)
+    }
+    await appt(marco.id, '2026-12-14', '19:00', igiene.id)
+    const text = buildBriefText(await buildGiornale(store, '2026-12-14'), { today: '2026-12-14' })
+    expect(text.split(/\s+/).length).toBeLessThanOrEqual(MAX_WORDS)
+    for (let h = 8; h < 19; h++) expect(text).toContain(`Nome${h} Prova`)
+    expect(text).toContain('Marco Rossi')
+    expect(briefMinutes(text)).toBeGreaterThanOrEqual(4)
   })
 })
 

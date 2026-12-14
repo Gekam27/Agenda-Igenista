@@ -16,7 +16,7 @@ import {
   today,
   displayTime as T,
 } from '../domain/dates'
-import { buildBriefText } from '../domain/brief'
+import { briefMinutes, buildBriefText } from '../domain/brief'
 import { speak, speechAvailable } from '../ui/speech'
 import { buildGiornale, nextWorkingDay, type Giornale, type GiornaleItem } from '../domain/giornale'
 import { fullName } from '../domain/patients'
@@ -247,20 +247,34 @@ export function Oggi() {
 /** "Ascolta il giornale": te lo racconta la voce del telefono, chiamandoti per nome. */
 function ListenButton({ g }: { g: Giornale }) {
   const [stop, setStop] = useState<(() => void) | null>(null)
+  const [progress, setProgress] = useState<[number, number]>()
   const { data: settings } = useQuery(() => store.settings.get(), [])
   useEffect(() => () => window.speechSynthesis?.cancel(), [])
+  const text = buildBriefText(g, { today: today(), now: nowHHmm(), name: settings?.userName })
+  const mins = briefMinutes(text, settings?.voiceRate ?? 1)
   const toggle = () => {
     if (stop) return stop()
-    const text = buildBriefText(g, { today: today(), now: nowHHmm(), name: settings?.userName })
-    const s = speak(text, { voiceURI: settings?.voiceURI, rate: settings?.voiceRate, onEnd: () => setStop(null) })
+    // Nessun await qui: su iPhone la voce parte solo dentro il tocco.
+    const s = speak(text, {
+      voiceURI: settings?.voiceURI,
+      rate: settings?.voiceRate,
+      onProgress: (i, n) => setProgress([i, n]),
+      onEnd: () => { setStop(null); setProgress(undefined) },
+    })
     setStop(() => s)
   }
   return (
-    <button type="button" className="btn listen-btn" onClick={toggle} aria-pressed={!!stop}>
-      <Icon name={stop ? 'stop' : 'ascolta'} size={20} />
-      {stop ? 'Ferma la lettura' : 'Ascolta il giornale'}
-      {!stop && <span className="muted small">30 s</span>}
-    </button>
+    <div className="stack-sm" style={{ gap: 4 }}>
+      <button type="button" className="btn listen-btn" onClick={toggle} aria-pressed={!!stop}>
+        <Icon name={stop ? 'stop' : 'ascolta'} size={20} />
+        {stop ? 'Ferma la lettura' : 'Ascolta il giornale'}
+        {!stop && <span className="muted small">{mins === 1 ? 'circa 1 min' : `circa ${mins} min`}</span>}
+        {stop && progress && <span className="small" style={{ opacity: 0.8 }}>{progress[0] + 1}/{progress[1]}</span>}
+      </button>
+      {stop && !progress && (
+        <p className="muted small">Non senti niente? Su iPhone controlla che l’interruttore laterale non sia su silenzioso.</p>
+      )}
+    </div>
   )
 }
 
