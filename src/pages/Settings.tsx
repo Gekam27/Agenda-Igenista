@@ -9,6 +9,7 @@ import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { storageStatus } from '../platform/storage'
 import { DEFAULT_RECALL_MESSAGE, DEFAULT_RECALL_MONTHS } from '../domain/recalls'
+import { speak, speechAvailable, useItalianVoices } from '../ui/speech'
 import { createPasskey, isCancel, passkeySupport, PasskeyUnsupportedError } from '../platform/passkey'
 import { SyncSection } from './Sync'
 
@@ -37,6 +38,7 @@ export function Settings() {
       <RecallSettings s={s} save={save} />
 
       <Notifications s={s} save={save} />
+      <Voice s={s} save={save} />
       <Security s={s} save={save} />
       <SyncSection />
       <Backup s={s} />
@@ -72,6 +74,42 @@ function RecallSettings({ s, save }: { s: AppSettings; save: (p: Partial<AppSett
         <button className="btn" onClick={async () => { await save({ recallMessage: msg.trim() || undefined }); toast('Messaggio salvato') }}>Salva messaggio</button>
         <button className="btn btn-ghost" onClick={async () => { setMsg(DEFAULT_RECALL_MESSAGE); await save({ recallMessage: undefined }); toast('Messaggio ripristinato') }}>Ripristina</button>
       </div>
+    </section>
+  )
+}
+
+/** Il giornale parlato: come ti chiama e con che voce. */
+function Voice({ s, save }: { s: AppSettings; save: (p: Partial<AppSettings>) => Promise<void> }) {
+  const voices = useItalianVoices()
+  const [name, setName] = useState(s.userName ?? '')
+  if (!speechAvailable()) return null
+  const rate = s.voiceRate ?? 1
+  const tryIt = () =>
+    speak(`Buongiorno${name.trim() ? ` ${name.trim()}` : ''}! Così suona il tuo giornale del mattino.`, { voiceURI: s.voiceURI, rate })
+  return (
+    <section className="box" id="voce">
+      <p className="eyebrow">Il giornale parlato</p>
+      <label className="field">
+        <span>Come ti chiamo</span>
+        <input className="input" value={name} placeholder="Es. Lucrezia" autoComplete="given-name"
+          onChange={(e) => setName(e.target.value)} onBlur={() => save({ userName: name.trim() || undefined })} />
+      </label>
+      {voices.length > 1 && (
+        <label className="field">
+          <span>Voce</span>
+          <select className="input" value={s.voiceURI ?? voices[0].voiceURI} onChange={(e) => save({ voiceURI: e.target.value })}>
+            {voices.map((v) => <option key={v.voiceURI} value={v.voiceURI}>{v.name}</option>)}
+          </select>
+        </label>
+      )}
+      <label className="field">
+        <span>Velocità: {rate === 1 ? 'normale' : rate < 1 ? 'più lenta' : 'più veloce'}</span>
+        <input type="range" min={0.8} max={1.3} step={0.05} value={rate} onChange={(e) => save({ voiceRate: Number(e.target.value) })} />
+      </label>
+      <button className="btn" onClick={() => { save({ userName: name.trim() || undefined }); tryIt() }}>
+        <Icon name="ascolta" size={18} /> Prova la voce
+      </button>
+      <p className="muted">Il testo lo compone l’app sul telefono e lo legge una voce installata sul telefono: niente va su internet.</p>
     </section>
   )
 }

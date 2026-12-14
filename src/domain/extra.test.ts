@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { freshStore } from '../test/helpers'
 import type { Appointment } from '../data/types'
 import { addDays } from './dates'
-import { buildBriefText, spokenTime } from './brief'
+import { at, buildBriefText, spokenTime } from './brief'
 import { buildGiornale } from './giornale'
 import { buildMoments } from './moments'
 import { encouragement, indexTrend } from './progress'
@@ -24,31 +24,47 @@ describe('giornale letto ad alta voce', () => {
   it('dice orari a voce', () => {
     expect(spokenTime('09:00')).toBe('9')
     expect(spokenTime('13:30')).toBe('13 e 30')
+    expect(at('13:30')).toBe('alle 13 e 30')
   })
 
-  it('riassume la giornata in circa 30 secondi', async () => {
+  it('saluta per nome e riassume la giornata in circa 30 secondi', async () => {
     const { store, s2, paro, igiene, marco, anna, appt } = await scenario()
     await store.visits.save({ patientId: marco.id, date: '2026-06-01', notes: 'segreto clinico', nextTime: 'Confrontare il sondaggio' })
     await appt(marco.id, '2026-12-14', '09:00', paro.id)
     await appt(anna.id, '2026-12-14', '10:00', igiene.id)
     await appt(anna.id, '2026-12-14', '15:00', igiene.id, s2.id, 'previsto', 30)
-    const text = buildBriefText(await buildGiornale(store, '2026-12-14'), { today: '2026-12-14' })
-    expect(text).toContain('Buongiorno. È lunedì 14 dicembre.')
-    expect(text).toContain('Oggi hai tre pazienti tra Studio 1 e Studio 2, dalle 9 alle 15 e 30.')
-    expect(text).toContain('Si comincia alle 9 Marco Rossi, parodontale')
-    expect(text).toContain('Pausa dalle 10 e 45 alle 15.')
-    expect(text).toContain('Attenzione: Anna, allergie: lattice')
+    const g = await buildGiornale(store, '2026-12-14')
+    const text = buildBriefText(g, { today: '2026-12-14', now: '07:10', name: 'Lucrezia' })
+    expect(text).toMatch(/^(Buongiorno|Ciao) Lucrezia/)
+    expect(text).toContain('lunedì 14 dicembre')
+    expect(text).toMatch(/tre visite tra Studio 1 e Studio 2/)
+    expect(text).toContain('alle 9, Marco Rossi, parodontale')
+    expect(text).toMatch(/10 e 45.*15/)
+    expect(text).toContain('Anna, allergie: lattice')
     expect(text).toContain('Da preparare: Sonda parodontale; Confrontare il sondaggio.')
     expect(text).not.toContain('segreto clinico')
-    const words = text.split(/\s+/).length
-    expect(words).toBeLessThan(110)
+    expect(text.split(/\s+/).length).toBeLessThan(120)
+    // Stesso giorno, stesso testo; di sera cambia il saluto.
+    expect(buildBriefText(g, { today: '2026-12-14', now: '07:10', name: 'Lucrezia' })).toBe(text)
+    expect(buildBriefText(g, { today: '2026-12-14', now: '21:00', name: 'Lucrezia' })).toMatch(/[Bb]uonasera Lucrezia|Ciao Lucrezia, buonasera/)
+  })
+
+  it('cambia le frasi da un giorno all’altro', async () => {
+    const { store, igiene, marco, appt } = await scenario()
+    const texts = new Set<string>()
+    for (let i = 0; i < 6; i++) {
+      const d = addDays('2026-12-14', i * 7)
+      await appt(marco.id, d, '09:00', igiene.id)
+      texts.add(buildBriefText(await buildGiornale(store, d), { today: d }).replace(/\d+ \w+bre|\d+ gennaio/g, ''))
+    }
+    expect(texts.size).toBeGreaterThan(1)
   })
 
   it('giorno libero', async () => {
     const { store } = await scenario()
-    expect(buildBriefText(await buildGiornale(store, '2026-12-15'), { today: '2026-12-14' })).toBe(
-      'Ecco martedì 15 dicembre. Domani non hai appuntamenti.',
-    )
+    const t = buildBriefText(await buildGiornale(store, '2026-12-15'), { today: '2026-12-14', now: '21:00' })
+    expect(t).toContain('martedì 15 dicembre')
+    expect(t).toContain('Domani non ci sono appuntamenti. Giornata libera.')
   })
 })
 
