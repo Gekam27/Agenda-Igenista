@@ -58,6 +58,21 @@ export interface Patient extends BaseRecord {
   orthodontist?: string
   profilePhotoId?: string
   archived?: boolean
+  /** Ogni quanti mesi richiamarlo (se manca: valore predefinito delle impostazioni). */
+  recallMonths?: number
+  /** Stato del contatto per il richiamo in corso (vale solo per quella scadenza). */
+  recallContact?: RecallContact
+}
+
+export const RECALL_CONTACT_STATUSES = ['contattato', 'prenotato'] as const
+export type RecallContactStatus = (typeof RECALL_CONTACT_STATUSES)[number]
+
+export interface RecallContact {
+  status: RecallContactStatus
+  /** Quando è stato segnato. */
+  at: ISODateTime
+  /** Scadenza ('YYYY-MM') a cui si riferisce: se la scadenza cambia, lo stato decade. */
+  due: string
 }
 
 export const APPOINTMENT_STATUSES = ['previsto', 'fatto', 'annullato', 'non_presentato'] as const
@@ -135,6 +150,10 @@ export interface Settings {
   lastBackupAt?: ISODateTime
   /** Blocco automatico dopo N minuti di inattività. */
   autoLockMinutes: number
+  /** Richiamo predefinito in mesi (se il paziente non ne ha uno suo). */
+  recallMonthsDefault?: number
+  /** Testo del messaggio di richiamo: {nome}, {cognome}, {studio}, {mesi}. */
+  recallMessage?: string
 }
 
 export type NotificationKind = 'morning' | 'evening' | 'weekly'
