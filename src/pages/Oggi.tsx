@@ -16,6 +16,8 @@ import {
   today,
   displayTime as T,
 } from '../domain/dates'
+import { buildBriefText } from '../domain/brief'
+import { speak, speechAvailable } from '../ui/speech'
 import { buildGiornale, nextWorkingDay, type Giornale, type GiornaleItem } from '../domain/giornale'
 import { fullName } from '../domain/patients'
 import { Avatar } from '../ui/Avatar'
@@ -101,6 +103,7 @@ export function Oggi() {
           <p className="eyebrow num">Sett. {isoWeek(date)}</p>
         </div>
         <h1 className="title">{headline(g)}</h1>
+        {speechAvailable() && <ListenButton g={g} />}
         {g.count > 0 && (
           <>
             <div className="row" style={{ gap: 10 }}>
@@ -231,6 +234,24 @@ export function Oggi() {
         />
       )}
     </main>
+  )
+}
+
+/** "Ascolta il giornale": lo legge la voce del telefono, circa 30 secondi. */
+function ListenButton({ g }: { g: Giornale }) {
+  const [stop, setStop] = useState<(() => void) | null>(null)
+  useEffect(() => () => window.speechSynthesis?.cancel(), [])
+  const toggle = () => {
+    if (stop) return stop()
+    const s = speak(buildBriefText(g, { today: today() }), { onEnd: () => setStop(null) })
+    setStop(() => s)
+  }
+  return (
+    <button type="button" className="btn listen-btn" onClick={toggle} aria-pressed={!!stop}>
+      <Icon name={stop ? 'stop' : 'ascolta'} size={20} />
+      {stop ? 'Ferma la lettura' : 'Ascolta il giornale'}
+      {!stop && <span className="muted small">30 s</span>}
+    </button>
   )
 }
 
