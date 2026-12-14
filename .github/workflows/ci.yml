@@ -20,7 +20,7 @@ jobs:
       - run: npm run build
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,7 +28,14 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      # Il browser si tiene in cache; le librerie di sistema ci sono già sui runner ubuntu
+      # (apt a volte è lentissimo: si usa solo se il browser non parte).
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - run: npx playwright install chromium
+      - run: npx playwright test e2e/giornata.spec.ts --project=telefono-chiaro --retries=0 --reporter=dot || npx playwright install-deps chromium
       - run: npm run build
       - run: npm run build:e2e-sync
       - run: npx playwright test
