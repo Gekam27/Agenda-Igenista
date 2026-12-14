@@ -63,6 +63,9 @@ export function Oggi() {
   const { data: settings } = useQuery(() => store.settings.get(), [])
   const [selected, setSelected] = useState<GiornaleItem>()
   const prep = usePrepChecks(date)
+  // "Più tardi": il promemoria del backup torna dopo 3 giorni.
+  const [backupLater, setBackupLater] = useState(() => localStorage.getItem('backup-later') ?? '')
+  const backupSnoozed = !!backupLater && addDays(backupLater, 3) > today()
   const [now, setNow] = useState(() => nowHHmm())
   useEffect(() => {
     const t = setInterval(() => setNow(nowHHmm()), 60_000)
@@ -72,16 +75,14 @@ export function Oggi() {
   if (!g) return <main className="page" aria-busy="true" />
 
   const backupDays = settings?.lastBackupAt ? Math.floor((Date.parse(today()) - Date.parse(settings.lastBackupAt.slice(0, 10))) / 864e5) : Infinity
-  const showBackupReminder = (studiosCount ?? 0) > 0 && backupDays >= 7
+  const showBackupReminder = (studiosCount ?? 0) > 0 && backupDays >= 7 && !backupSnoozed
   const nextId = isToday
     ? g.items.find((it) => it.appointment.status === 'previsto' && it.endTime > now)?.appointment.id
     : undefined
   const single = g.studios.length === 1 ? g.studios[0].studio : undefined
+  // Solo cose da preparare: gli avvisi clinici restano nella card dell'appuntamento.
   const prepItems = g.items.flatMap((it) =>
-    [...it.alerts.map((t) => ({ t, alert: true })), ...it.toPrepare.map((t) => ({ t, alert: false }))].map((x) => ({
-      ...x,
-      who: `${it.patient ? fullName(it.patient) : 'Paziente'} · ${T(it.appointment.time)}`,
-    })),
+    it.toPrepare.map((t) => ({ t, who: `${it.patient ? fullName(it.patient) : 'Paziente'} · ${T(it.appointment.time)}` })),
   )
 
   return (
@@ -131,13 +132,28 @@ export function Oggi() {
       )}
 
       {showBackupReminder && (
-        <div className="callout callout-warning" style={{ color: 'var(--color-text)' }}>
-          <p className="callout-title" style={{ color: 'var(--warning)' }}>È ora di fare il backup</p>
+        <div className="callout callout-neutral">
+          <p className="callout-title">
+            <span style={{ color: 'var(--ink-2)', display: 'inline-flex' }}><Icon name="info" size={20} strokeWidth={2} /></span>
+            È ora di fare il backup
+          </p>
           <p className="small">
             {backupDays === Infinity ? 'Non hai ancora fatto un backup.' : `L'ultimo backup è di ${backupDays} giorni fa.`} I dati sono solo
             su questo telefono: se si perde, il backup è l'unica copia.
           </p>
-          <Link className="btn" to="/impostazioni#backup" style={{ alignSelf: 'flex-start' }}>Fai il backup</Link>
+          <div className="row" style={{ gap: 16 }}>
+            <Link className="btn" to="/impostazioni#backup">Fai il backup</Link>
+            <button
+              type="button"
+              className="link-button"
+              onClick={() => {
+                localStorage.setItem('backup-later', today())
+                setBackupLater(today())
+              }}
+            >
+              Più tardi
+            </button>
+          </div>
         </div>
       )}
 
@@ -153,14 +169,7 @@ export function Oggi() {
               <input type="checkbox" checked={prep.checked.includes(i)} onChange={() => prep.toggle(i)} />
               <span className="stack-sm" style={{ gap: 2 }}>
                 <span className="prep-text" style={{ fontWeight: 500 }}>{p.t}</span>
-                <span className="muted">
-                  {p.alert && (
-                    <span style={{ color: 'var(--critical)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      <Icon name="attenzione" size={14} strokeWidth={2} /> Attenzione ·{' '}
-                    </span>
-                  )}
-                  {p.who}
-                </span>
+                <span className="muted">{p.who}</span>
               </span>
             </label>
           ))}
@@ -288,8 +297,9 @@ function AppointmentRow({ item, date, isNext, last, onOpen, onDone }: {
             )}
           </div>
           {item.alerts.length > 0 && (
-            <p className="small strong row" style={{ color: 'var(--critical)', gap: 6, alignItems: 'flex-start' }}>
-              <Icon name="attenzione" size={16} strokeWidth={2} /> {item.alerts.join(' · ')}
+            <p className="small alert-line">
+              <span className="alert-label"><Icon name="attenzione" size={16} strokeWidth={2} /> Attenzione</span>{' '}
+              {item.alerts.join(' · ')}
             </p>
           )}
           {lastVisit && (
@@ -303,9 +313,9 @@ function AppointmentRow({ item, date, isNext, last, onOpen, onDone }: {
               <Icon name="fatto" size={16} strokeWidth={2.25} /> Fatta · <button type="button" onClick={onDone} className="btn-ghost" style={{ border: 0, background: 'none', padding: 0, font: 'inherit', color: 'inherit', textDecoration: 'underline', cursor: 'pointer' }}>note</button>
             </p>
           )}
-          {noShow && <p className="small strong" style={{ color: 'var(--critical)' }}>Non presentato</p>}
+          {noShow && <span className="chip chip-critical" style={{ alignSelf: 'flex-start' }}><Icon name="non-presentato" size={14} strokeWidth={2} /> Non presentato</span>}
           {isNext && (
-            <div className="grid-2" style={{ gap: 8 }}>
+            <div className="grid-2 next-actions" style={{ gap: 8 }}>
               <Link className="btn" to={`/pazienti/${a.patientId}`}>Apri scheda</Link>
               <button type="button" className="btn btn-primary" onClick={onDone}><Icon name="fatto" size={18} strokeWidth={2.25} /> Segna fatta</button>
             </div>

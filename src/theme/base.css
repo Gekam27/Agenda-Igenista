@@ -185,9 +185,15 @@ textarea {
   display: flex;
   gap: var(--space-3);
 }
-a.card:hover {
-  border-color: var(--color-border-strong);
-  color: var(--color-text);
+/* Solo con mouse: sul telefono l'hover resta "appiccicato" dopo il tocco. */
+@media (hover: hover) {
+  a.card:hover {
+    border-color: var(--color-border-strong);
+    color: var(--color-text);
+  }
+}
+a.card:focus:not(:focus-visible) {
+  outline: none;
 }
 .box {
   background: var(--color-surface);
@@ -760,4 +766,109 @@ textarea.input {
   inset: 0;
   z-index: 1000;
   background: var(--paper);
+}
+
+/* ---- Correzioni grafiche v0.1 ---- */
+.callout-neutral {
+  background: var(--sunken);
+  border-color: transparent;
+  color: var(--ink);
+}
+.callout-neutral .callout-title {
+  color: var(--ink);
+}
+.link-button {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.next-actions .btn {
+  white-space: nowrap;
+  padding: 0 10px;
+  font-size: 14px;
+}
+.alert-line {
+  color: var(--ink);
+  font-weight: 400;
+}
+.alert-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--critical);
+  font-weight: 700;
+  vertical-align: -3px;
+}
+.chip-critical {
+  color: var(--critical);
+  background: var(--critical-soft);
+}
+.studio-filter {
+  gap: 6px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin: 0 calc(-1 * var(--space-5));
+  padding: 0 var(--space-5);
+}
+.studio-filter::-webkit-scrollbar {
+  display: none;
+}
+.studio-filter .btn {
+  flex: none;
+  white-space: nowrap;
+  padding: 5px 10px 5px 6px;
+  gap: 6px;
+}
+.studio-filter .btn:first-child {
+  padding: 5px 12px;
+}
+.visit-date {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.visit-studio {
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.info-value {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.callout-danger .callout-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: var(--space-3) 0;
+}
+.empty-state .btn {
+  margin-top: 8px;
+}
+.empty-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--sunken);
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
 }
