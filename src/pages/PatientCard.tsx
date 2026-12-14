@@ -137,6 +137,11 @@ export function PatientCard() {
 
       <LatestPerio visits={visits} />
 
+      <Link to={`/esporta-ai?paziente=${id}`} className="sunken-link">
+        <span className="small"><span className="strong">Per la tua AI:</span> esporta la scheda per Claude, ChatGPT…</span>
+        <Icon name="avanti" size={20} />
+      </Link>
+
       <section className="box">
         <div className="row-between">
           <p className="eyebrow">Storico visite</p>

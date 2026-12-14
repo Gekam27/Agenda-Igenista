@@ -1235,3 +1235,17 @@ body.chair-on .tabbar {
   font-size: 21px;
   border-radius: var(--radius-l);
 }
+
+/* Esporta per la tua AI: anteprima del testo */
+.ai-preview {
+  margin: 0;
+  max-height: 360px;
+  overflow: auto;
+  padding: var(--space-3);
+  background: var(--color-sunken);
+  border-radius: var(--radius-md);
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

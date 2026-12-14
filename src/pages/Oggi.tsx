@@ -113,6 +113,7 @@ export function Oggi() {
                 {single?.address && <p className="soft">{single.address}</p>}
               </div>
               <Link className="btn" to={`/agenda?date=${date}`}>Agenda</Link>
+              <Link className="btn" to={`/esporta-ai?tipo=giorno&data=${date}`} aria-label="Esporta per la tua AI">AI</Link>
             </div>
             <div className="stats-row">
               <div><p className="stat-value">{g.count}</p><p className="stat-label">{g.count === 1 ? 'paziente' : 'pazienti'}</p></div>
