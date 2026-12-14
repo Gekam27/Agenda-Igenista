@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test'
-import { setUpVault, unlock, watchErrors } from './helpers'
+import { go, setUpVault, unlock, watchErrors } from './helpers'
 
 test('blocco automatico: 5 minuti di solito, 20 in poltrona', async ({ page }) => {
   const errors = watchErrors(page)
   await page.clock.install({ time: new Date('2026-12-14T08:00:00') })
   await setUpVault(page)
-  await page.goto('./#/pazienti/nuovo')
+  await go(page, '#/pazienti/nuovo')
   await page.getByLabel('Nome', { exact: true }).fill('Ada')
   await page.getByLabel('Cognome').fill('Blocco')
   await page.getByRole('button', { name: 'Salva' }).click()
@@ -21,7 +21,7 @@ test('blocco automatico: 5 minuti di solito, 20 in poltrona', async ({ page }) =
   await expect(page.getByRole('heading', { name: 'Ada Blocco' })).toBeVisible({ timeout: 30_000 })
 
   // in poltrona: 10 minuti fermi non bloccano, e le note restano
-  await page.goto(`./#/pazienti/${pid}/poltrona`)
+  await go(page, `#/pazienti/${pid}/poltrona`)
   await page.getByRole('textbox', { name: 'Note della seduta' }).fill('Nota prima della pausa')
   await page.clock.fastForward('10:00')
   await expect(page.getByRole('heading', { name: 'Bentornata' })).toBeHidden()
@@ -34,7 +34,7 @@ test('blocco automatico: 5 minuti di solito, 20 in poltrona', async ({ page }) =
   await page.keyboard.type(' e dopo.')
   await page.getByRole('button', { name: 'Salva ed esci' }).click()
   await expect(page.getByText('Seduta salvata')).toBeVisible()
-  await page.goto(`./#/pazienti/${pid}`)
+  await go(page, `#/pazienti/${pid}`)
   await expect(page.getByText(/Nota prima della pausa/)).toHaveCount(1)
   await expect(page.getByText(/Nota prima della pausa e dopo\./)).toBeVisible()
   expect(errors).toEqual([])
@@ -42,13 +42,13 @@ test('blocco automatico: 5 minuti di solito, 20 in poltrona', async ({ page }) =
 
 test('poltrona: se l’app va in background le note si salvano subito', async ({ page }) => {
   await setUpVault(page)
-  await page.goto('./#/pazienti/nuovo')
+  await go(page, '#/pazienti/nuovo')
   await page.getByLabel('Nome', { exact: true }).fill('Bea')
   await page.getByLabel('Cognome').fill('Sfondo')
   await page.getByRole('button', { name: 'Salva' }).click()
   await expect(page.getByRole('heading', { name: 'Bea Sfondo' })).toBeVisible()
   const pid = page.url().split('#/pazienti/')[1]
-  await page.goto(`./#/pazienti/${pid}/poltrona`)
+  await go(page, `#/pazienti/${pid}/poltrona`)
   await page.getByRole('textbox', { name: 'Note della seduta' }).fill('Scritta un attimo prima di uscire')
   // subito in background (prima del salvataggio automatico), poi ricarica
   await page.evaluate(() => {
@@ -58,6 +58,6 @@ test('poltrona: se l’app va in background le note si salvano subito', async ({
   await page.waitForTimeout(800)
   await page.reload()
   await unlock(page)
-  await page.goto(`./#/pazienti/${pid}`)
+  await go(page, `#/pazienti/${pid}`)
   await expect(page.getByText(/Scritta un attimo prima di uscire/)).toBeVisible({ timeout: 30_000 })
 })

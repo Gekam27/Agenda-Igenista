@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Page, type TestInfo } from '@playwright/test'
 import { fakeSupabase } from './fakeSupabase'
-import { PASS, loadDemo, setUpVault, unlock, watchErrors } from './helpers'
+import { go, PASS, loadDemo, setUpVault, unlock, watchErrors } from './helpers'
 
 // Gira sulla build con il cloud configurato (progetto «sync»), contro un Supabase finto.
 const EMAIL = 'prova@example.com'
@@ -25,7 +25,7 @@ test('due telefoni: attiva, collega, modifiche in entrambe le direzioni', async 
   // Telefono A: dati di esempio, poi attiva la sincronizzazione (nuovo account + codice)
   await setUpVault(A.page)
   await loadDemo(A.page)
-  await A.page.goto('./#/impostazioni#sincronizzazione')
+  await go(A.page, '#/impostazioni#sincronizzazione')
   await A.page.getByRole('button', { name: 'Attiva la sincronizzazione' }).click()
   const sheet = A.page.getByRole('dialog')
   await sheet.getByRole('button', { name: 'Non ho ancora un account' }).click()
@@ -55,21 +55,21 @@ test('due telefoni: attiva, collega, modifiche in entrambe le direzioni', async 
   await expect(B.page.getByRole('heading', { name: 'Bentornata' })).toBeVisible({ timeout: 30_000 })
   await unlock(B.page, PASS)
   await expect(B.page.getByRole('navigation', { name: 'Navigazione principale' })).toBeVisible({ timeout: 30_000 })
-  await B.page.goto('./#/pazienti')
+  await go(B.page, '#/pazienti')
   await expect(B.page.getByText('31 pazienti')).toBeVisible({ timeout: 30_000 })
 
   // B aggiunge una paziente → arriva su A
-  await B.page.goto('./#/pazienti/nuovo')
+  await go(B.page, '#/pazienti/nuovo')
   await B.page.getByLabel('Nome', { exact: true }).fill('Bianca')
   await B.page.getByLabel('Cognome').fill('Dalbtelefono')
   await B.page.getByRole('button', { name: 'Salva' }).click()
   await expect(B.page.getByRole('heading', { name: 'Bianca Dalbtelefono' })).toBeVisible()
-  await B.page.goto('./#/impostazioni#sincronizzazione')
+  await go(B.page, '#/impostazioni#sincronizzazione')
   await B.page.getByRole('button', { name: 'Sincronizza adesso' }).click()
   await expect(B.page.getByText(/modifiche da inviare/)).toBeHidden({ timeout: 30_000 })
 
   await A.page.getByRole('button', { name: 'Sincronizza adesso' }).click()
-  await A.page.goto('./#/pazienti')
+  await go(A.page, '#/pazienti')
   await expect(A.page.getByText(/Dalbtelefono Bianca/)).toBeVisible({ timeout: 30_000 })
 
   // A la cancella → sparisce anche da B
@@ -77,11 +77,11 @@ test('due telefoni: attiva, collega, modifiche in entrambe le direzioni', async 
   A.page.on('dialog', (d) => d.accept())
   await A.page.getByRole('button', { name: 'Cancella scheda' }).click()
   await expect(A.page.getByText('Scheda cancellata')).toBeVisible()
-  await A.page.goto('./#/impostazioni#sincronizzazione')
+  await go(A.page, '#/impostazioni#sincronizzazione')
   await A.page.getByRole('button', { name: 'Sincronizza adesso' }).click()
   await expect(A.page.getByText(/modifiche da inviare/)).toBeHidden({ timeout: 30_000 })
   await B.page.getByRole('button', { name: 'Sincronizza adesso' }).click()
-  await B.page.goto('./#/pazienti')
+  await go(B.page, '#/pazienti')
   await expect(B.page.getByText('31 pazienti')).toBeVisible({ timeout: 30_000 })
 
   expect(A.errors).toEqual([])

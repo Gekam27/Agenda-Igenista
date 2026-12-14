@@ -1,12 +1,12 @@
 import { expect, test } from '@playwright/test'
-import { loadDemo, setUpVault, watchErrors } from './helpers'
+import { go, loadDemo, setUpVault, watchErrors } from './helpers'
 
 test('appuntamento: sposta, non presentato, annulla', async ({ page }) => {
   const errors = watchErrors(page)
   await page.clock.setFixedTime(new Date('2026-12-14T08:00:00'))
   await setUpVault(page)
   await loadDemo(page)
-  await page.goto('./#/')
+  await go(page, '#/')
   const day = page.getByRole('region', { name: 'La giornata' })
   const cards = day.locator('.day-line')
   await expect(cards.first()).toBeVisible()
@@ -19,9 +19,9 @@ test('appuntamento: sposta, non presentato, annulla', async ({ page }) => {
   await page.getByRole('textbox', { name: 'Giorno' }).fill('2026-12-15')
   await page.getByLabel('Ora').fill('18:00')
   await page.getByRole('button', { name: /Salva|Aggiungi/ }).click()
-  await page.goto('./#/')
+  await go(page, '#/')
   await expect(day.getByText(name)).toBeHidden()
-  await page.goto('./#/giorno/2026-12-15')
+  await go(page, '#/giorno/2026-12-15')
   await expect(day.getByText(name)).toBeVisible()
   await expect(day.getByText('18:00', { exact: true })).toBeVisible()
 
@@ -45,7 +45,7 @@ test('omonimi: due pazienti con lo stesso nome si distinguono', async ({ page })
   await setUpVault(page)
   await loadDemo(page)
   for (const anno of ['1970-01-01', '1995-06-01']) {
-    await page.goto('./#/pazienti/nuovo')
+    await go(page, '#/pazienti/nuovo')
     await page.getByLabel('Nome', { exact: true }).fill('Mario')
     await page.getByLabel('Cognome').fill('Omonimo')
     await page.getByLabel('Data di nascita').fill(anno)
@@ -58,7 +58,7 @@ test('omonimi: due pazienti con lo stesso nome si distinguono', async ({ page })
     }
     await expect(page.getByRole('heading', { name: 'Mario Omonimo' })).toBeVisible()
   }
-  await page.goto('./#/appuntamento/nuovo')
+  await go(page, '#/appuntamento/nuovo')
   await page.getByRole('searchbox', { name: 'Cerca paziente' }).fill('omonimo')
   const opts = page.getByRole('button', { name: /Mario Omonimo|Omonimo Mario/ })
   await expect(opts).toHaveCount(2)

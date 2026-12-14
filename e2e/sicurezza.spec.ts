@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { PASS, loadDemo, setUpVault, unlock, watchErrors } from './helpers'
+import { go, PASS, loadDemo, setUpVault, unlock, watchErrors } from './helpers'
 
 test('blocco, frase sbagliata, sblocco e recupero con la chiave', async ({ page }) => {
   const errors = watchErrors(page)
@@ -41,10 +41,10 @@ test('backup e ripristino su un altro telefono', async ({ page, browser }, info)
   const errors = watchErrors(page)
   const key = await setUpVault(page)
   await loadDemo(page)
-  await page.goto('./#/pazienti')
+  await go(page, '#/pazienti')
   const count = await page.getByText(/^\d+ pazienti$/).textContent()
 
-  await page.goto('./#/impostazioni#backup')
+  await go(page, '#/impostazioni#backup')
   const dl = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Fai il backup adesso' }).click()
   const file = info.outputPath('backup.agenda')
@@ -72,7 +72,7 @@ test('backup e ripristino su un altro telefono', async ({ page, browser }, info)
     }
     await p2.getByRole('button', { name: 'Ripristina' }).click()
     await expect(p2.getByRole('navigation', { name: 'Navigazione principale' })).toBeVisible({ timeout: 30_000 })
-    await p2.goto('./#/pazienti')
+    await go(p2, '#/pazienti')
     await expect(p2.getByText(/^\d+ pazienti$/)).toHaveText(count!)
     expect(errors2).toEqual([])
     await ctx.close()

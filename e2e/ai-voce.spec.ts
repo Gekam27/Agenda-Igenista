@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { loadDemo, setUpVault, watchErrors } from './helpers'
+import { go, loadDemo, setUpVault, watchErrors } from './helpers'
 
 test('esporta per la tua AI: testo anonimo copiato', async ({ page }) => {
   const errors = watchErrors(page)
@@ -12,7 +12,7 @@ test('esporta per la tua AI: testo anonimo copiato', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-12-14T08:00:00'))
   await setUpVault(page)
   await loadDemo(page)
-  await page.goto('./#/')
+  await go(page, '#/')
   await page.getByRole('link', { name: /Per la tua AI/ }).click()
   const preview = page.getByRole('region', { name: 'Anteprima' })
   await expect(preview).toContainText('14')
@@ -27,10 +27,10 @@ test('esporta per la tua AI: testo anonimo copiato', async ({ page }) => {
   await page.getByRole('radio', { name: 'Settimana' }).click()
   await expect(preview).toContainText(/14.*20|dic/)
   // dalla scheda di un paziente: storia anonima
-  await page.goto('./#/pazienti')
+  await go(page, '#/pazienti')
   await page.getByText(/Barbieri Giorgio/).click()
   const pid = page.url().split('#/pazienti/')[1]
-  await page.goto(`./#/esporta-ai?paziente=${pid}`)
+  await go(page, `#/esporta-ai?paziente=${pid}`)
   await page.getByRole('radio', { name: 'Paziente' }).click()
   await expect(preview).not.toContainText('Barbieri')
   await expect(preview).toContainText(/placca|Placca/)
@@ -57,7 +57,7 @@ test('giornale parlato: legge la giornata con la voce italiana', async ({ page }
   await page.clock.setFixedTime(new Date('2026-12-14T08:00:00'))
   await setUpVault(page)
   await loadDemo(page)
-  await page.goto('./#/')
+  await go(page, '#/')
   await page.getByRole('button', { name: /Ascolta il giornale/ }).click()
   await expect.poll(() => page.evaluate(() => (window as unknown as { __said: string[] }).__said.join(' '))).toMatch(/Studio 1/)
   const said = await page.evaluate(() => (window as unknown as { __said: string[] }).__said.join(' '))

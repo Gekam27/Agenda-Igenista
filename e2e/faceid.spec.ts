@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { PASS, setUpVault, watchErrors } from './helpers'
+import { go, PASS, setUpVault, watchErrors } from './helpers'
 
 /** Face ID con un autenticatore virtuale (WebAuthn + PRF): attiva, blocca, apri col viso, disattiva. */
 test('Face ID: attiva, sblocca, disattiva', async ({ page, browserName }) => {
@@ -15,7 +15,7 @@ test('Face ID: attiva, sblocca, disattiva', async ({ page, browserName }) => {
     },
   })
   await setUpVault(page)
-  await page.goto('./#/impostazioni')
+  await go(page, '#/impostazioni')
   await page.getByRole('button', { name: 'Attiva Face ID o impronta' }).click()
   const sheet = page.getByRole('dialog')
   await sheet.getByLabel('Frase segreta').fill('frase sbagliata ma lunga')
@@ -35,7 +35,7 @@ test('Face ID: attiva, sblocca, disattiva', async ({ page, browserName }) => {
   await page.getByRole('button', { name: 'Apri con Face ID o impronta' }).click()
   await expect(page.getByRole('navigation', { name: 'Navigazione principale' })).toBeVisible({ timeout: 30_000 })
 
-  await page.goto('./#/impostazioni')
+  await go(page, '#/impostazioni')
   await page.getByRole('button', { name: 'Disattiva' }).click()
   await expect(page.getByText('Face ID disattivato')).toBeVisible()
   await page.getByRole('button', { name: 'Blocca adesso' }).click()

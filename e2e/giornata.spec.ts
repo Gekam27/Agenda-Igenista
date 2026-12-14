@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { setUpVault, watchErrors } from './helpers'
+import { go, setUpVault, watchErrors } from './helpers'
 
 /** Da zero, come una nuova utente: studio → paziente → appuntamento → seduta fatta con note. */
 test('studio, paziente, appuntamento e seduta da zero', async ({ page }) => {
@@ -8,13 +8,13 @@ test('studio, paziente, appuntamento e seduta da zero', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-12-14T09:00:00'))
   await setUpVault(page)
 
-  await page.goto('./#/studi/nuovo')
+  await go(page, '#/studi/nuovo')
   await page.getByLabel('Nome').fill('Studio Test')
   await page.getByLabel('Indirizzo').fill('Via Verdi 1, Milano')
   await page.getByRole('button', { name: 'Salva' }).click()
   await expect(page.getByText('Studio Test')).toBeVisible()
 
-  await page.goto('./#/pazienti/nuovo')
+  await go(page, '#/pazienti/nuovo')
   await page.getByLabel('Nome', { exact: true }).fill('Anna')
   await page.getByLabel('Cognome').fill('Prova')
   await page.getByLabel('Data di nascita').fill('1980-03-15')
@@ -23,14 +23,14 @@ test('studio, paziente, appuntamento e seduta da zero', async ({ page }) => {
   await page.getByRole('button', { name: 'Salva' }).click()
   await expect(page.getByRole('heading', { name: 'Anna Prova' })).toBeVisible()
 
-  await page.goto('./#/appuntamento/nuovo')
+  await go(page, '#/appuntamento/nuovo')
   await page.getByRole('searchbox', { name: 'Cerca paziente' }).fill('prov')
   await page.getByRole('button', { name: /Anna Prova/ }).first().click()
   await page.getByLabel('Ora').fill('10:30')
   await page.getByRole('button', { name: 'Aggiungi' }).click()
 
   // compare in Oggi con l'avvertenza allergia
-  await page.goto('./#/')
+  await go(page, '#/')
   const day = page.getByRole('region', { name: 'La giornata' })
   await expect(day.getByText('Anna Prova')).toBeVisible()
   await expect(day.getByText(/lattice/)).toBeVisible()
@@ -44,11 +44,11 @@ test('studio, paziente, appuntamento e seduta da zero', async ({ page }) => {
   await page.getByRole('button', { name: 'Salva' }).click()
   await expect(page.getByRole('heading', { name: 'Note della seduta' })).toBeHidden()
 
-  await page.goto('./#/')
+  await go(page, '#/')
   await expect(day.getByText(/Fatta/)).toBeVisible()
 
   // la scheda paziente mostra la visita
-  await page.goto('./#/pazienti')
+  await go(page, '#/pazienti')
   await page.getByText(/Prova Anna/).click()
   await expect(page.getByText('Tartaro lieve, consigliato filo.')).toBeVisible()
   expect(errors).toEqual([])

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { loadDemo, setUpVault, watchErrors } from './helpers'
+import { go, loadDemo, setUpVault, watchErrors } from './helpers'
 
 /** In poltrona: frasi rapide, placca, sondaggio a tocchi veloci, fine seduta; poi tutto è salvato. */
 test('in poltrona: note, sondaggio e fine seduta', async ({ page }) => {
@@ -7,7 +7,7 @@ test('in poltrona: note, sondaggio e fine seduta', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-12-14T08:30:00'))
   await setUpVault(page)
   await loadDemo(page)
-  await page.goto('./#/')
+  await go(page, '#/')
   // il primo appuntamento del giorno è il prossimo: «In poltrona»
   const chairUrl = (await page.getByRole('link', { name: 'In poltrona' }).getAttribute('href'))!
   await page.getByRole('link', { name: 'In poltrona' }).click()
@@ -27,12 +27,12 @@ test('in poltrona: note, sondaggio e fine seduta', async ({ page }) => {
   await expect(page.getByText('Seduta salvata')).toBeVisible()
 
   // riapri la visita dalla scheda: note, placca e sondaggio ci sono
-  await page.goto('./#/pazienti')
+  await go(page, '#/pazienti')
   await page.getByRole('searchbox').fill(who.split(' ')[1])
   await page.getByText(new RegExp(who.split(' ')[1])).first().click()
   await expect(page.getByText(/Paziente collaborante/).first()).toBeVisible()
   // riaprendo la poltrona dello stesso appuntamento si ritrova la seduta salvata
-  await page.goto('./' + chairUrl)
+  await go(page, chairUrl)
   await expect(page.getByRole('textbox', { name: 'Note della seduta' })).toHaveValue(/Paziente collaborante/)
   await page.getByRole('tab', { name: 'Sondaggio' }).click()
   for (const [i, n] of seq.slice(0, 6).entries()) {

@@ -38,7 +38,7 @@ export async function setUpVault(page: Page): Promise<string> {
 }
 
 export async function loadDemo(page: Page) {
-  await page.goto('./#/impostazioni')
+  await go(page, '/impostazioni')
   await page.getByRole('button', { name: 'Carica dati di esempio' }).click()
   await expect(page.getByText('Dati di esempio caricati')).toBeVisible({ timeout: 30_000 })
 }
@@ -46,4 +46,15 @@ export async function loadDemo(page: Page) {
 export async function unlock(page: Page, pass = PASS) {
   await page.getByLabel('Frase segreta', { exact: true }).fill(pass)
   await page.getByRole('button', { name: 'Apri', exact: true }).click()
+}
+
+/**
+ * Va a una schermata dell'app cambiando solo l'hash, come farebbe un link interno.
+ * (page.goto su Safari/WebKit a volte ricarica la pagina, e una ricarica blocca la cassaforte.)
+ */
+export async function go(page: Page, hash: string) {
+  const h = hash.replace(/^\.?\/?#?/, '#').replace(/^#(?!\/)/, '#/')
+  if (!page.url().includes('#')) return void (await page.goto('./' + h))
+  await page.evaluate((x) => { location.hash = x }, h)
+  await page.waitForFunction((x) => location.hash === x, h)
 }

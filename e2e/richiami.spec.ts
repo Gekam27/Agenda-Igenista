@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { loadDemo, setUpVault, watchErrors } from './helpers'
+import { go, loadDemo, setUpVault, watchErrors } from './helpers'
 
 /** Una paziente con l'ultima igiene 7 mesi fa finisce nei richiami: WhatsApp col testo pronto e giorno proposto. */
 test('richiami: WhatsApp e appuntamento nel giorno proposto', async ({ page }) => {
@@ -10,7 +10,7 @@ test('richiami: WhatsApp e appuntamento nel giorno proposto', async ({ page }) =
   // WhatsApp non deve aprirsi davvero
   await page.context().route(/wa\.me|whatsapp/, (r) => r.fulfill({ body: 'ok' }))
 
-  await page.goto('./#/pazienti/nuovo')
+  await go(page, '#/pazienti/nuovo')
   await page.getByLabel('Nome', { exact: true }).fill('Anna')
   await page.getByLabel('Cognome').fill('Richiamo')
   await page.getByLabel('Telefono').fill('333 123 4567')
@@ -19,13 +19,13 @@ test('richiami: WhatsApp e appuntamento nel giorno proposto', async ({ page }) =
   await expect(page.getByRole('heading', { name: 'Anna Richiamo' })).toBeVisible()
   const pid = page.url().split('#/pazienti/')[1]
 
-  await page.goto(`./#/pazienti/${pid}/visita`)
+  await go(page, `#/pazienti/${pid}/visita`)
   await page.getByLabel('Data').fill('2026-05-12')
   await page.getByLabel('Note cliniche').fill('Igiene di routine.')
   await page.getByRole('button', { name: 'Salva' }).click()
   await expect(page.getByLabel('Note cliniche')).toBeHidden()
 
-  await page.goto('./#/richiami')
+  await go(page, '#/richiami')
   const card = page.locator('.card', { hasText: 'Richiamo Anna' })
   await expect(card).toContainText(/Scaduto a novembre 2026/)
   await expect(card.getByRole('link', { name: /^Fissa / }).first()).toBeVisible()
@@ -48,7 +48,7 @@ test('richiami: WhatsApp e appuntamento nel giorno proposto', async ({ page }) =
   await expect(page.getByText('Anna Richiamo')).toBeVisible()
   await expect(page.getByRole('alert')).toBeHidden() // il posto proposto è libero
   await page.getByRole('button', { name: 'Aggiungi' }).click()
-  await page.goto('./#/richiami')
+  await go(page, '#/richiami')
   await expect(page.locator('.card', { hasText: 'Richiamo Anna' })).toBeHidden()
   expect(errors).toEqual([])
 })

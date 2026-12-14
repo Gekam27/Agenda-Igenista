@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
-import { loadDemo, setUpVault, watchErrors } from './helpers'
+import { go, loadDemo, setUpVault, watchErrors } from './helpers'
 
 async function firma(page: Page) {
   const pad = page.getByLabel('Spazio per la firma')
@@ -16,12 +16,12 @@ test('consenso firmato, PDF della scheda e registro delle condivisioni', async (
   const errors = watchErrors(page)
   await setUpVault(page)
   await loadDemo(page)
-  await page.goto('./#/pazienti')
+  await go(page, '#/pazienti')
   await page.getByText(/Barbieri Giorgio/).click()
   const pid = page.url().split('#/pazienti/')[1]
 
   // senza consenso la condivisione avvisa
-  await page.goto(`./#/pazienti/${pid}/condividi`)
+  await go(page, `#/pazienti/${pid}/condividi`)
   await expect(page.getByText('Manca il consenso firmato')).toBeVisible()
   await page.getByRole('link', { name: 'Fai firmare il consenso' }).click()
 
@@ -32,7 +32,7 @@ test('consenso firmato, PDF della scheda e registro delle condivisioni', async (
   await expect(page.getByText('Consenso salvato')).toBeVisible()
 
   // PDF del consenso
-  await page.goto(`./#/pazienti/${pid}/consenso`)
+  await go(page, `#/pazienti/${pid}/consenso`)
   const dl1 = page.waitForEvent('download')
   await page.getByRole('button', { name: 'PDF del consenso' }).first().click()
   const pdf1 = info.outputPath('consenso.pdf')
@@ -40,7 +40,7 @@ test('consenso firmato, PDF della scheda e registro delle condivisioni', async (
   expect(readFileSync(pdf1).subarray(0, 5).toString()).toBe('%PDF-')
 
   // condivisione: niente avviso, PDF scaricato, voce nel registro
-  await page.goto(`./#/pazienti/${pid}/condividi`)
+  await go(page, `#/pazienti/${pid}/condividi`)
   await expect(page.getByText('Manca il consenso firmato')).toBeHidden()
   await page.getByLabel('Motivo (facoltativo)').fill('valutazione parodontale')
   const dl2 = page.waitForEvent('download')
@@ -54,7 +54,7 @@ test('consenso firmato, PDF della scheda e registro delle condivisioni', async (
   // il nome del file non contiene il nome del paziente per intero? almeno è un pdf
   expect(d2.suggestedFilename()).toMatch(/\.pdf$/)
 
-  await page.goto('./#/privacy')
+  await go(page, '#/privacy')
   await expect(page.getByText('Dott. Sala').first()).toBeVisible()
   expect(errors).toEqual([])
 })
