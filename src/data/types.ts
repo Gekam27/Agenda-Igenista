@@ -135,6 +135,8 @@ export interface Settings {
   lastBackupAt?: ISODateTime
   /** Blocco automatico dopo N minuti di inattività. */
   autoLockMinutes: number
+  /** Titolare del trattamento dati, scritto nell'informativa (es. nome dell'igienista o dello studio). */
+  privacyController?: string
 }
 
 export type NotificationKind = 'morning' | 'evening' | 'weekly'
@@ -165,4 +167,55 @@ export interface BackupFile {
   vault: unknown
   /** Tutte le tabelle, cifrate con la DEK: "v1.<base64url>". */
   data: string
+}
+
+// ---- Condivisione della scheda e strumenti GDPR ----
+
+/** Parti della scheda che si possono mettere nel PDF per il dentista. */
+export const SHARE_FIELDS = ['anagrafica', 'contatti', 'avvertenze', 'visite', 'indici', 'sondaggio', 'richiamo'] as const
+export type ShareField = (typeof SHARE_FIELDS)[number]
+
+export const RECIPIENT_ROLES = ['dentista', 'ortodontista', 'altro'] as const
+export type RecipientRole = (typeof RECIPIENT_ROLES)[number]
+
+/** Una riga del registro delle condivisioni: cosa è uscito dal telefono, a chi e quando. */
+export interface ShareRecord extends BaseRecord {
+  patientId: string
+  date: ISODate
+  recipient: string
+  recipientRole: RecipientRole
+  purpose?: string
+  fields: ShareField[]
+  /** Foto incluse nel PDF. */
+  photoIds: string[]
+  /** Quante visite sono finite nel PDF. */
+  visitCount: number
+  method: 'pdf'
+  fileName: string
+}
+
+export const SIGNER_ROLES = ['paziente', 'genitore', 'tutore'] as const
+export type SignerRole = (typeof SIGNER_ROLES)[number]
+
+/** Consenso informato al trattamento dei dati, firmato sul telefono. */
+export interface Consent extends BaseRecord {
+  patientId: string
+  date: ISODate
+  /** Versione del testo dell'informativa mostrata. */
+  textVersion: string
+  /** Testo esatto mostrato al momento della firma (prova di cosa è stato firmato). */
+  text: string
+  controller: string
+  signerName: string
+  signerRole: SignerRole
+  choices: {
+    /** Dati sanitari per la cura: obbligatorio per usare la scheda. */
+    cura: true
+    foto: boolean
+    condivisione: boolean
+    promemoria: boolean
+  }
+  /** Firma disegnata, immagine PNG come data URL. */
+  signature: string
+  revokedAt?: ISODateTime
 }
