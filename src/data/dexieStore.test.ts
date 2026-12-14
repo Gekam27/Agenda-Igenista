@@ -167,5 +167,8 @@ describe('GDPR', () => {
     expect(await store.visits.byPatient(p.id)).toHaveLength(0)
     expect(await store.shares.list()).toHaveLength(0)
     expect(await store.consents.list()).toHaveLength(0)
+    // Le cancellazioni sono in coda per gli altri telefoni.
+    const queued = (await store.db.outbox.toArray()).map((e) => e.tbl)
+    for (const t of ['patients', 'visits', 'shares', 'consents']) expect(queued).toContain(t)
   })
 })
