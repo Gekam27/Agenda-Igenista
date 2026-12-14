@@ -31,7 +31,14 @@ test('primo avvio, demo e giro di tutte le schermate', async ({ page, browserNam
     if (body.trim().length < 20) problems.push(`${r}: pagina vuota`)
     if (/undefined|NaN|\[object Object\]|Invalid Date/.test(body)) problems.push(`${r}: testo sospetto: ${body.match(/.{0,40}(undefined|NaN|\[object Object\]|Invalid Date).{0,40}/)?.[0]}`)
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
-    if (overflow > 1) problems.push(`${r}: scroll orizzontale di ${overflow}px`)
+    if (overflow > 1) {
+      // quali elementi escono dallo schermo (per trovare il colpevole)
+      const wide = await page.evaluate(() => [...document.querySelectorAll('body *')]
+        .filter((e) => e.getBoundingClientRect().right > window.innerWidth + 1)
+        .slice(0, 6)
+        .map((e) => `${e.tagName.toLowerCase()}.${[...e.classList].join('.')} "${(e.textContent ?? '').trim().slice(0, 30)}" w=${Math.round(e.getBoundingClientRect().width)}`))
+      problems.push(`${r}: scroll orizzontale di ${overflow}px: ${wide.join(' | ')}`)
+    }
     // su WebKit lo screenshot inietta uno stile che la CSP dell'app rifiuta (falso errore)
     if (browserName !== 'webkit') await page.screenshot({ path: test.info().outputPath(`${r.replace(/[^a-z0-9]+/gi, '_') || 'oggi'}.png`), fullPage: true, caret: 'initial' })
   }
