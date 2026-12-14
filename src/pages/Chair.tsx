@@ -51,8 +51,11 @@ function appendLine(notes: string, line: string): string {
  */
 export function Chair() {
   const { id: patientId = '' } = useParams()
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const apptId = params.get('appt') ?? undefined
+  // Seduta senza appuntamento: dopo il primo salvataggio l'id della visita va nell'indirizzo,
+  // così dopo un blocco automatico (o una ricarica) si riapre la stessa seduta e non una vuota.
+  const visitId = params.get('visita') ?? undefined
   const navigate = useNavigate()
   const toast = useToast()
   useWakeLock()
@@ -71,14 +74,18 @@ export function Chair() {
       apptId ? store.appointments.get(apptId) : Promise.resolve(undefined),
       store.settings.get(),
     ])
-    const existing = apptId ? await store.visits.byAppointment(apptId) : undefined
+    const existing = apptId
+      ? await store.visits.byAppointment(apptId)
+      : visitId
+        ? await store.visits.get(visitId).then((v) => (v?.patientId === patientId ? v : undefined))
+        : undefined
     const date = appt?.date ?? today()
     const all = await store.visits.byPatient(patientId)
     const last = all.find((v) => v.date < date && v.id !== existing?.id)
     const lastPerio = all.find((v) => v.date < date && v.id !== existing?.id && hasPerioData(v.perio))
     const treatment = appt ? await store.treatmentTypes.get(appt.treatmentTypeId) : undefined
     return { patient, appt, settings, existing, last, lastPerio, treatment }
-  }, [patientId, apptId])
+  }, [patientId, apptId, visitId])
 
   const [form, setForm] = useState<Partial<Visit>>()
   const [dirty, setDirty] = useState(false)
@@ -119,13 +126,14 @@ export function Chair() {
   const persist = useCallback((f: Partial<Visit>) => {
     const run = queue.current.catch(() => {}).then(async () => {
       const v = await store.visits.save({ ...(f as Visit), id: savedId.current ?? f.id, notes: f.notes ?? '', perio: hasPerioData(f.perio) ? f.perio : undefined })
+      if (!savedId.current && !apptId) setParams({ visita: v.id }, { replace: true })
       savedId.current = v.id
       setSaved(true)
       return v
     })
     queue.current = run
     return run
-  }, [])
+  }, [apptId, setParams])
 
   // Salvataggio automatico 1,5 s dopo l'ultima modifica.
   useEffect(() => {
