@@ -26,6 +26,7 @@ protezione sono le regole RLS e la cifratura lato client):
 ```
 VITE_SUPABASE_URL=https://<progetto>.supabase.co
 VITE_SUPABASE_ANON_KEY=<chiave anon>
+VITE_VAPID_PUBLIC_KEY=<chiave pubblica VAPID, vedi «Notifica del mattino»>
 ```
 
 La build aggiunge da sola l'indirizzo alla Content-Security-Policy (`connect-src`).
@@ -54,3 +55,53 @@ Ogni link si apre al massimo 5 volte (si può scegliere 1, 3, 5 o 10). Si può a
 aggiungere un **PIN di 6 cifre** da dire a voce o per telefono, mai nello stesso
 messaggio del link: senza PIN la scheda non si decifra, e dopo 5 PIN sbagliati il
 link si revoca da solo (migrazione `0004_link_aperture_pin.sql`).
+
+## Notifica del mattino anche ad app chiusa (iPhone)
+
+Su iPhone una web app chiusa non può svegliarsi da sola: la notifica del mattino
+deve arrivare da un server. Il telefono registra sul cloud solo il proprio
+indirizzo push, l'ora del mattino, il fuso orario e i giorni della settimana in
+cui lavori (presi dagli studi). Il testo è sempre lo stesso, «Buongiorno · Il
+giornale di oggi è pronto»: nessun nome, nessun orario di appuntamento.
+
+### Da fare una volta (Mario), dopo i passi sopra
+
+1. **Chiavi VAPID** (servono a firmare le notifiche). Su un computer con Node:
+   `npx web-push generate-vapid-keys`. Escono una *Public Key* e una *Private Key*.
+   La privata non va mai nel repo né in chat.
+2. **SQL Editor** › esegui `migrations/0005_notifica_mattino.sql`.
+3. **Edge Functions › Deploy a new function › Via editor**: nome
+   `giornale-mattino`, incolla il contenuto di `functions/giornale-mattino/index.ts`,
+   pubblica. Poi nei dettagli della funzione spegni **Verify JWT** (l'accesso è
+   protetto dal segreto del passo 4).
+4. **Edge Functions › Secrets**: aggiungi
+   - `VAPID_PUBLIC_KEY` = chiave pubblica del passo 1
+   - `VAPID_PRIVATE_KEY` = chiave privata del passo 1
+   - `VAPID_SUBJECT` = `mailto:` seguito da un tuo indirizzo email
+   - `CRON_SECRET` = una stringa lunga a caso (es. 40 caratteri da un gestore di password)
+5. **Integrations › Vault** (o SQL Editor) salva due segreti per la sveglia:
+   ```sql
+   select vault.create_secret('https://<progetto>.supabase.co', 'agenda_url');
+   select vault.create_secret('<lo stesso CRON_SECRET del passo 4>', 'agenda_cron_secret');
+   ```
+6. **SQL Editor** › esegui `migrations/0006_cron_mattino.sql`: ogni 5 minuti
+   il database sveglia la funzione, che manda la notifica a chi tocca.
+7. Nel repo, in `.env.production`, aggiungi `VITE_VAPID_PUBLIC_KEY=<chiave pubblica>`
+   (è pubblica per natura) e fai ripartire la pubblicazione dell'app.
+
+### Sul telefono
+
+- iPhone: iOS 16.4 o successivo, app **aggiunta alla schermata Home** e aperta da lì.
+- Sincronizzazione attiva (Impostazioni › Più telefoni) e accesso al cloud fatto.
+- Impostazioni › Notifiche › **Buongiorno anche ad app chiusa**. Ogni telefono va
+  attivato a parte. Cambiando l'ora del mattino o gli studi, il cloud si aggiorna
+  da solo alla prossima apertura dell'app.
+
+### Come controllare
+
+- **Integrations › Cron › Jobs**: `giornale-mattino` deve girare ogni 5 minuti.
+- **Edge Functions › giornale-mattino › Logs**: ogni chiamata risponde con
+  `{ due, sent, gone, failed }`. `gone` = telefoni che hanno tolto il permesso
+  (vengono cancellati da soli).
+- La notifica parte entro 5 minuti dall'ora scelta; se il telefono è spento
+  arriva quando si riaccende (fino a 3 ore dopo, poi si salta il giorno).

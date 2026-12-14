@@ -185,6 +185,8 @@ export interface Settings {
   voiceURI?: string
   /** Velocità della voce, 0.8–1.3 (1 = normale). */
   voiceRate?: number
+  /** Notifica del mattino anche ad app chiusa (Web Push dal cloud) attiva su questo telefono. */
+  pushMorning?: boolean
 }
 
 export const DEFAULT_CHAIR_TEMPLATES: string[] = [
