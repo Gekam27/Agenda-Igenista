@@ -90,8 +90,8 @@ describe('sicurezza', () => {
     expect((await store.db.table('vault').get('attempts')).failures).toBe(0)
   })
 
-  it('la frase segreta deve avere almeno 14 caratteri', async () => {
+  it('la frase segreta deve avere almeno 8 caratteri (scelta di Mario)', async () => {
     const s = createDexieStore({ dbName: `min-${Date.now()}`, fastKdfForTests: true })
-    await expect(s.vault.setUp('tredici car.')).rejects.toThrow(/14/)
+    await expect(s.vault.setUp('sette c')).rejects.toThrow(/8/)
   })
 })
