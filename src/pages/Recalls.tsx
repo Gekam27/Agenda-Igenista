@@ -73,7 +73,7 @@ export function Recalls() {
       )}
 
       <div className="grid-2" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-        <div className="box" style={{ gap: 2 }}><p className="big-number" style={{ fontSize: 34 }}>{count('da_contattare')}</p><p className="muted small">da contattare</p></div>
+        <div className="box" style={{ gap: 2 }}><p className="big-number" style={{ fontSize: 34 }}>{count('da_contattare')}</p><p className="muted small">da sentire</p></div>
         <div className="box" style={{ gap: 2 }}><p className="big-number" style={{ fontSize: 34 }}>{count('contattato')}</p><p className="muted small">contattati</p></div>
         <div className="box" style={{ gap: 2 }}><p className="big-number" style={{ fontSize: 34 }}>{count('prenotato')}</p><p className="muted small">prenotati</p></div>
       </div>
@@ -86,7 +86,7 @@ export function Recalls() {
           if (state === 'prenotato' && items.length && !showDone) {
             return (
               <button key={state} type="button" className="btn btn-block" onClick={() => setShowDone(true)}>
-                Mostra i {items.length} già prenotati
+                {items.length === 1 ? 'Mostra il paziente già prenotato' : `Mostra i ${items.length} già prenotati`}
               </button>
             )
           }
@@ -144,7 +144,7 @@ function RecallCard({ item: x, studios, onMessage }: { item: RecallItem; studios
         <Avatar patient={p} />
         <div className="grow stack-sm" style={{ gap: 2, minWidth: 0 }}>
           <p className="strong truncate">{p.lastName} {p.firstName}</p>
-          <p className="small truncate" style={{ color: x.overdue && x.state === 'da_contattare' ? 'var(--color-danger-text)' : 'var(--color-text-muted)' }}>
+          <p className="small" style={{ color: x.overdue && x.state === 'da_contattare' ? 'var(--color-danger-text)' : 'var(--color-text-muted)' }}>
             {x.overdue ? 'Scaduto' : 'Scade'} a {formatMonth(x.due)} · ultima seduta {formatShort(x.lastVisit.date)}
           </p>
         </div>
