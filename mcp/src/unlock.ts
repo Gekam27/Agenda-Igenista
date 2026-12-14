@@ -179,7 +179,6 @@ function form_(base: string, error?: string): string {
 function unlocked(base: string, session: Session): string {
   const info = session.backupInfo()
   const legend = session.legend()
-  const mode = session.config.mode
   const rows = legend
     .map((r) => `<tr><td><code>${esc(r.code)}</code></td><td>${esc(r.name)}</td><td>${esc(r.birthDate ?? '')}</td></tr>`)
     .join('')
@@ -187,13 +186,9 @@ function unlocked(base: string, session: Session): string {
   <p class="ok">Agenda aperta. Torna sulla tua AI e chiedi quello che ti serve.</p>
   <p class="muted">Backup del ${esc(info?.exportedAt.slice(0, 10) ?? '?')} · si richiude da solo dopo ${session.config.idleMinutes} minuti senza domande.</p>
   <form method="post" action="${base}/blocca"><button type="submit" class="secondary">Chiudi adesso</button></form>
-  ${
-    mode === 'anonima'
-      ? `<h2>Legenda dei codici</h2>
+  <h2>Legenda dei codici</h2>
   <p class="muted">L’AI vede solo questi codici, non i nomi. Questa tabella resta su questo PC.</p>
   <table><thead><tr><th>Codice</th><th>Paziente</th><th>Nascita</th></tr></thead><tbody>${rows}</tbody></table>`
-      : '<p class="muted">Modalità con nomi: l’AI vede nome e cognome dei pazienti (mai codice fiscale, telefono, email).</p>'
-  }`
 }
 
 function page(title: string, body: string): string {

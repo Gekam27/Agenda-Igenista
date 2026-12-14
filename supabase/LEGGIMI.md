@@ -10,7 +10,7 @@ note, date degli appuntamenti né foto leggibili.
    Piano gratuito va bene per iniziare (attenzione: i progetti gratuiti si mettono in
    pausa dopo una settimana senza uso; per l'uso reale conviene il piano Pro, che ha
    anche i backup giornalieri).
-2. **SQL Editor** › incolla ed esegui `migrations/0001_sync_cifrata.sql`, poi `migrations/0002_condivisione_gdpr.sql` e `migrations/0003_link_scheda.sql` (in quest’ordine).
+2. **SQL Editor** › incolla ed esegui `migrations/0001_sync_cifrata.sql`, poi `migrations/0002_condivisione_gdpr.sql`, `migrations/0003_link_scheda.sql` e `migrations/0004_link_aperture_pin.sql` (in quest’ordine).
 3. **Authentication › Sign In / Providers › Email**: lascia attivo. Se tieni la conferma
    email, in **Authentication › URL Configuration** metti come Site URL l'indirizzo
    dell'app (es. `https://gekam27.github.io/Agenda-Igienista/`).
@@ -51,6 +51,11 @@ sta solo dopo il `#` dell'indirizzo: il server non la riceve mai. Il link scade 
 7 giorni (massimo 30, imposto dal database), si può revocare e il registro mostra
 quante volte è stato aperto. Chi lo riceve non ha bisogno di account.
 
+Ogni link si apre al massimo 5 volte (si può scegliere 1, 3, 5 o 10). Si può anche
+aggiungere un **PIN di 6 cifre** da dire a voce o per telefono, mai nello stesso
+messaggio del link: senza PIN la scheda non si decifra, e dopo 5 PIN sbagliati il
+link si revoca da solo (migrazione `0004_link_aperture_pin.sql`).
+
 ## Notifica del mattino anche ad app chiusa (iPhone)
 
 Su iPhone una web app chiusa non può svegliarsi da sola: la notifica del mattino
@@ -64,7 +69,7 @@ giornale di oggi è pronto»: nessun nome, nessun orario di appuntamento.
 1. **Chiavi VAPID** (servono a firmare le notifiche). Su un computer con Node:
    `npx web-push generate-vapid-keys`. Escono una *Public Key* e una *Private Key*.
    La privata non va mai nel repo né in chat.
-2. **SQL Editor** › esegui `migrations/0004_notifica_mattino.sql`.
+2. **SQL Editor** › esegui `migrations/0005_notifica_mattino.sql`.
 3. **Edge Functions › Deploy a new function › Via editor**: nome
    `giornale-mattino`, incolla il contenuto di `functions/giornale-mattino/index.ts`,
    pubblica. Poi nei dettagli della funzione spegni **Verify JWT** (l'accesso è
@@ -79,7 +84,7 @@ giornale di oggi è pronto»: nessun nome, nessun orario di appuntamento.
    select vault.create_secret('https://<progetto>.supabase.co', 'agenda_url');
    select vault.create_secret('<lo stesso CRON_SECRET del passo 4>', 'agenda_cron_secret');
    ```
-6. **SQL Editor** › esegui `migrations/0005_cron_mattino.sql`: ogni 5 minuti
+6. **SQL Editor** › esegui `migrations/0006_cron_mattino.sql`: ogni 5 minuti
    il database sveglia la funzione, che manda la notifica a chi tocca.
 7. Nel repo, in `.env.production`, aggiungi `VITE_VAPID_PUBLIC_KEY=<chiave pubblica>`
    (è pubblica per natura) e fai ripartire la pubblicazione dell'app.

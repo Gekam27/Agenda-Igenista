@@ -1,6 +1,6 @@
 // Supabase Edge Function (Deno): notifica del mattino via Web Push.
 //
-// La chiama pg_cron ogni 5 minuti (migrations/0005_cron_mattino.sql) con
+// La chiama pg_cron ogni 5 minuti (migrations/0006_cron_mattino.sql) con
 // l'intestazione x-agenda-cron. Chiede al database chi deve riceverla adesso
 // (push_due) e manda a ognuno lo stesso testo generico: nessun dato di
 // pazienti esce mai dal telefono (il server non li ha, sono cifrati).

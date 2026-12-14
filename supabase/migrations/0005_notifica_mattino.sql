@@ -3,7 +3,7 @@
 -- Il server conserva solo l'indirizzo push del telefono, l'ora scelta, il fuso
 -- orario e i giorni della settimana. Il testo della notifica è sempre generico
 -- ("Il giornale di oggi è pronto"): nessun dato di pazienti o appuntamenti.
--- Da eseguire una volta in Supabase › SQL Editor, dopo 0001-0003.
+-- Da eseguire una volta in Supabase › SQL Editor, dopo 0001-0004.
 
 create table if not exists public.push_subscriptions (
   id           uuid primary key default gen_random_uuid(),
