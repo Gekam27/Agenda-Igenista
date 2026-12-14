@@ -46,6 +46,12 @@ textarea {
   display: flex;
   flex-direction: column;
 }
+/* Computer e iPad in orizzontale: colonna più larga (le note si scrivono spesso da lì). */
+@media (min-width: 1024px) {
+  :root {
+    --content-max: 760px;
+  }
+}
 .page {
   width: 100%;
   max-width: var(--content-max);

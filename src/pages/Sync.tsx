@@ -118,7 +118,7 @@ const LABEL: Record<SyncStatus['state'], string> = {
 export function RestoreChoice({ onDone }: { onDone?: () => void }) {
   const toast = useToast()
   const act = useAsyncAction(async (choice: 'backup' | 'cloud') => {
-    if (choice === 'backup' && !confirm('I dati del backup sostituiranno quelli nel cloud e sugli altri telefoni collegati. Continuare?')) return
+    if (choice === 'backup' && !confirm('I dati del backup sostituiranno quelli nel cloud e sugli altri dispositivi collegati. Continuare?')) return
     const out = await resolveRestore(choice)
     toast(choice === 'backup' ? 'Il backup ora è anche nel cloud' : 'Dati riscaricati dal cloud')
     if (out === 'locked') location.hash = '#/'
@@ -129,7 +129,7 @@ export function RestoreChoice({ onDone }: { onDone?: () => void }) {
       <p className="callout-title">Sincronizzazione in pausa</p>
       <p className="small">
         Hai ripristinato un backup mentre la sincronizzazione era attiva. Scegli quale versione tenere: altrimenti i dati di
-        questo telefono e quelli del cloud si mescolerebbero.
+        questo dispositivo e quelli del cloud si mescolerebbero.
       </p>
       {act.error && <p className="error-text">{act.error}</p>}
       <button className="btn btn-primary" disabled={act.busy} onClick={() => act.run('backup')}>
@@ -151,14 +151,14 @@ export function SyncSection() {
     await syncEngine.unlink()
     await signOut()
     await syncNow()
-    toast('Telefono scollegato dal cloud')
+    toast('Dispositivo scollegato dal cloud')
   })
 
   if (!cloudConfigured())
     return (
       <section className="box" id="sincronizzazione">
-        <p className="eyebrow">Più telefoni</p>
-        <p className="soft small">La sincronizzazione cifrata tra telefoni non è ancora attiva in questa versione.</p>
+        <p className="eyebrow">Telefono, iPad e computer</p>
+        <p className="soft small">La sincronizzazione cifrata tra telefono, iPad e computer non è ancora attiva in questa versione.</p>
       </section>
     )
 
@@ -166,10 +166,10 @@ export function SyncSection() {
   const last = st.meta?.lastSyncAt ? new Date(st.meta.lastSyncAt) : undefined
   return (
     <section className="box" id="sincronizzazione">
-      <p className="eyebrow">Più telefoni</p>
+      <p className="eyebrow">Telefono, iPad e computer</p>
       <p className="soft small">
-        Tieni l'agenda uguale su più telefoni o tablet. I dati partono già cifrati: il server (in Europa) conserva solo
-        testo illeggibile. Per aprirli su un altro telefono servono la stessa frase segreta e l'accesso con codice.
+        Tieni l'agenda uguale su telefono, iPad e computer: quello che scrivi su uno compare sugli altri in pochi secondi. I dati partono già cifrati: il server (in Europa) conserva solo
+        testo illeggibile. Per aprirli su un altro dispositivo servono la stessa frase segreta e l'accesso con codice.
       </p>
       {on ? (
         <>
@@ -190,7 +190,7 @@ export function SyncSection() {
             <button className="btn" disabled={st.state === 'syncing'} onClick={() => void syncNow()}>Sincronizza adesso</button>
           )}
           {unlink.error && <p className="error-text">{unlink.error}</p>}
-          <button className="btn btn-ghost" disabled={unlink.busy} onClick={() => unlink.run()}>Scollega questo telefono</button>
+          <button className="btn btn-ghost" disabled={unlink.busy} onClick={() => unlink.run()}>Scollega questo dispositivo</button>
         </>
       ) : (
         <button className="btn btn-primary" onClick={() => setSheet('link')}>Attiva la sincronizzazione</button>
@@ -210,7 +210,7 @@ function LinkSheet({ onClose }: { onClose: () => void }) {
   const [conflict, setConflict] = useState<{ email: string; localEmpty: boolean }>()
   const adopt = useAsyncAction(async () => {
     await syncEngine.adoptRemoteVault(await supabaseRemote(), conflict?.email)
-    // Il telefono ora è bloccato: si entra con la frase segreta dell'account.
+    // Il dispositivo ora è bloccato: si entra con la frase segreta dell'account.
   })
   if (conflict)
     return (
@@ -218,16 +218,16 @@ function LinkSheet({ onClose }: { onClose: () => void }) {
         {conflict.localEmpty ? (
           <>
             <p className="soft">
-              L'account contiene già i dati di un altro telefono. Puoi usarli anche qui: questo telefono si blocca e si
-              apre con la frase segreta dell'altro telefono.
+              L'account contiene già i dati di un altro dispositivo. Puoi usarli anche qui: questo dispositivo si blocca e si
+              apre con la frase segreta dell'altro dispositivo.
             </p>
             {adopt.error && <p className="error-text">{adopt.error}</p>}
             <button className="btn btn-primary" disabled={adopt.busy} onClick={() => adopt.run()}>Usa i dati del cloud</button>
           </>
         ) : (
           <p className="soft">
-            L'account contiene i dati di un'altra agenda e questo telefono ha già dei dati suoi: per non mescolarli non
-            facciamo niente. Usa un altro account, oppure fai un backup di questo telefono, cancella i dati e collegalo di nuovo.
+            L'account contiene i dati di un'altra agenda e questo dispositivo ha già dei dati suoi: per non mescolarli non
+            facciamo niente. Usa un altro account, oppure fai un backup di questo dispositivo, cancella i dati e collegalo di nuovo.
           </p>
         )}
         <button className="btn btn-ghost" onClick={async () => { await signOut(); onClose() }}>Annulla</button>
@@ -243,7 +243,7 @@ function LinkSheet({ onClose }: { onClose: () => void }) {
             return
           }
           await syncNow()
-          toast(res === 'joined' ? 'Telefono collegato: dati uniti' : 'Sincronizzazione attiva')
+          toast(res === 'joined' ? 'Dispositivo collegato: dati uniti' : 'Sincronizzazione attiva')
           onClose()
         }}
       />
@@ -251,13 +251,13 @@ function LinkSheet({ onClose }: { onClose: () => void }) {
   )
 }
 
-/** Dal primo avvio: "ho già l'app su un altro telefono". */
+/** Dal primo avvio: "uso già l'app su un altro dispositivo". */
 export function JoinFromCloud({ onCancel, onDone }: { onCancel: () => void; onDone: () => void }) {
   return (
     <div className="stack">
-      <h1 className="title">Collega questo telefono</h1>
+      <h1 className="title">Collega questo dispositivo</h1>
       <p className="soft">
-        Accedi con l'account del cloud usato sull'altro telefono. Poi ti chiederemo la frase segreta di quel telefono:
+        Accedi con l'account del cloud usato sull'altro dispositivo (telefono, iPad o computer). Poi ti chiederemo la frase segreta di quel dispositivo:
         i dati si scaricano e si aprono solo qui.
       </p>
       <CloudLogin
