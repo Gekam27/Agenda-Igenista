@@ -17,7 +17,7 @@ import { LockedError, Session, type Config } from './session'
 import { UnlockPage } from './unlock'
 import type { Views } from './views'
 
-export const VERSION = '0.1.0'
+export const VERSION = '0.2.0'
 
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env, argv: string[] = process.argv.slice(2)): Config {
   const source = (env.AGENDA_BACKUP || argv[0] || '').trim()

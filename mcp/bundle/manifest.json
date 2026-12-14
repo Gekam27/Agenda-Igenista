@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "agenda-igienista",
   "display_name": "Agenda Igienista",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Collega la tua Agenda Igienista alla tua AI, in sola lettura: agenda del giorno, schede pazienti, richiami, statistiche.",
   "long_description": "Legge l'ultimo backup cifrato (.agenda) che esporti dall'app sul telefono e lo copi in una cartella del PC. Lo apri con la tua frase segreta da una pagina del browser del PC: la frase non passa mai dall'AI. L'AI vede i pazienti sempre e solo come codici (es. P-7K2DX4M), senza nomi, telefono, email o codice fiscale. Non può modificare nulla.",
   "author": { "name": "Agenda Igienista" },
