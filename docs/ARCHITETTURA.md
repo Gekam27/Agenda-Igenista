@@ -73,3 +73,18 @@ worker gestisce già l'evento `push`).
 `base.css`. Il colore è riservato agli studi (slot `s1`, `s2`, `s3`, sempre con
 il numero: `StudioBadge`). Tema scuro automatico da `prefers-color-scheme` o
 `data-theme`.
+
+## Sincronizzazione cifrata (opzionale)
+
+`src/sync/`: `engine.ts` (logica, testata con un cloud finto), `cloud.ts`
+(Supabase: accesso con TOTP obbligatorio, adattatore), `index.ts` (giri
+automatici e stato). Ogni scrittura locale mette `[tabella+id]` nella coda
+`outbox` (IndexedDB v2). In sincronizzazione ogni riga viene cifrata una
+seconda volta per intero con la DEK (AAD `sync:tabella:id:v1`), così il server
+non vede neanche date, orari o collegamenti. Foto: file già cifrati nel bucket
+privato `photos/<utente>/<id>/image|thumb`. Download per `rev` crescente;
+conflitti: vince l'`updatedAt` più recente (stessa regola nel trigger SQL).
+Schema e istruzioni: `supabase/`.
+
+Nuove tabelle cifrate: aggiungerle a `PLAIN` in `dexieStore.ts` e al vincolo
+`tbl in (...)` in una nuova migrazione SQL, e chiamare `track()` nelle scritture.
