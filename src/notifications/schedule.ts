@@ -1,5 +1,5 @@
 import type { NotificationKind, Settings } from '../data/types'
-import { addDays, nowHHmm, startOfWeek, toISODate, weekdayOf } from '../domain/dates'
+import { addDays, displayTime, nowHHmm, startOfWeek, toISODate, weekdayOf } from '../domain/dates'
 
 export interface NotificationMessage {
   kind: NotificationKind
@@ -57,7 +57,7 @@ function dayLine(d: DaySummary): string {
     : d.studios > 1
       ? `${d.studios} studi`
       : ''
-  return `${where ? `${where} · ` : ''}${who} dalle ${d.firstTime} alle ${d.endTime}`
+  return `${where ? `${where} · ` : ''}${who} dalle ${displayTime(d.firstTime)} alle ${displayTime(d.endTime)}`
 }
 
 /**

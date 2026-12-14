@@ -100,3 +100,23 @@ export function formatMonth(ym: string): string {
 export function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
+
+/** Numero di settimana ISO 8601. */
+export function isoWeek(date: ISODate): number {
+  const d = fromISODate(date)
+  const day = (d.getDay() + 6) % 7
+  d.setDate(d.getDate() - day + 3)
+  const firstThursday = new Date(d.getFullYear(), 0, 4)
+  return 1 + Math.round(((d.getTime() - firstThursday.getTime()) / 864e5 - 3 + ((firstThursday.getDay() + 6) % 7)) / 7)
+}
+
+const NUM_WORDS = ['Nessun', 'Un', 'Due', 'Tre', 'Quattro', 'Cinque', 'Sei', 'Sette', 'Otto', 'Nove', 'Dieci', 'Undici', 'Dodici']
+/** "Cinque" per 5; oltre 12 resta la cifra. */
+export function numberWord(n: number): string {
+  return NUM_WORDS[n] ?? String(n)
+}
+
+/** Orario da mostrare: "9:00" invece di "09:00". */
+export function displayTime(t: string | undefined): string {
+  return (t ?? '').replace(/^0(\d)/, '$1')
+}

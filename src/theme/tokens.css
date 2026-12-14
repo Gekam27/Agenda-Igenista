@@ -1,69 +1,152 @@
 /*
- * Design token dell'Agenda Igienista.
- * Questo file è del thread grafica: le schermate usano SOLO queste variabili
- * (mai colori o misure scritti a mano), così un nuovo tema si applica qui.
- * Valori iniziali presi dal prototipo.
+ * Design token dell'Agenda Igienista (design system v1, thread grafica).
+ * Copia di /mnt/project-files/design/tokens.css: aggiornare da lì.
+ * In fondo, gli alias usati dai componenti (base.css) mappati su questi token.
  */
+/* Agenda Igienista – design tokens v1 (dicembre 2026)
+   Fonte: canvas "Agenda Igienista – Design system e schermate".
+   Font: Newsreader (titoli, numeri, citazioni) + Inter (interfaccia), da Google Fonts.
+   Colori studio: s1/s2/s3 = segno pieno, -soft = fondo blocchi, -ink = testo su fondo, -badge = cerchio col numero.
+   Regola: il colore studio non compare mai senza il numero dello studio. */
 :root {
-  /* Colori di base */
-  --color-bg: #f4f6f4;
-  --color-surface: #ffffff;
-  --color-border: #e3e8e5;
-  --color-border-strong: #b7c4c0;
-  --color-text: #16211f;
-  --color-text-soft: #33403d;
-  --color-text-muted: #5b6b67;
+  --paper: #F5F3EE;
+  --surface: #FFFFFF;
+  --sunken: #ECE9E2;
+  --line: #DFDBD2;
+  --ink: #1B1F27;
+  --ink-2: #4B5059;
+  --ink-3: #646A73;
+  --inverse: #1B1F27;
+  --on-inverse: #F5F3EE;
+  --focus: #257DE0;
+  --s1: #257DE0;
+  --s1-soft: #E2EDFB;
+  --s1-ink: #1757AC;
+  --s1-badge: #1757AC;
+  --s2: #F47230;
+  --s2-soft: #FDE8DC;
+  --s2-ink: #A3420F;
+  --s2-badge: #A3420F;
+  --s3: #00B894;
+  --s3-soft: #D5F3EA;
+  --s3-ink: #00715B;
+  --s3-badge: #00715B;
+  --badge-fg: #FFFFFF;
+  --good: #006C10;
+  --good-soft: #E2F3E4;
+  --critical: #B42324;
+  --critical-soft: #FCE7E6;
+  --warning: #7A5200;
+  --warning-soft: #FFF3D6;
+  --warning-mark: #FBB315;
+  --shadow: 0 12px 32px rgba(27,31,39,0.16);
+  --font-display: "Besley Variable", "Besley", Georgia, serif;
+  --font-ui: "Schibsted Grotesk Variable", "Schibsted Grotesk", system-ui, sans-serif;
+  --radius-s: 8px; --radius-m: 12px; --radius-l: 16px; --radius-sheet: 24px; --radius-pill: 999px;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 20px; --space-6: 24px; --space-8: 32px;
+  --touch-min: 44px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+  --paper: #121417;
+  --surface: #1B1E22;
+  --sunken: #24282D;
+  --line: #30353B;
+  --ink: #EDEBE6;
+  --ink-2: #B5B8BE;
+  --ink-3: #92969D;
+  --inverse: #EDEBE6;
+  --on-inverse: #121417;
+  --focus: #338CED;
+  --s1: #338CED;
+  --s1-soft: #16263D;
+  --s1-ink: #84B9F3;
+  --s1-badge: #338CED;
+  --s2: #E76624;
+  --s2-soft: #3A2216;
+  --s2-ink: #F6A57C;
+  --s2-badge: #E76624;
+  --s3: #00A888;
+  --s3-soft: #0E2F28;
+  --s3-ink: #4FD3B2;
+  --s3-badge: #00A888;
+  --badge-fg: #121417;
+  --good: #53C556;
+  --good-soft: #16301B;
+  --critical: #F07B7B;
+  --critical-soft: #3B1B1B;
+  --warning: #F5C45A;
+  --warning-soft: #33290F;
+  --warning-mark: #FBB315;
+  --shadow: 0 12px 32px rgba(0,0,0,0.5);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #121417;
+  --surface: #1B1E22;
+  --sunken: #24282D;
+  --line: #30353B;
+  --ink: #EDEBE6;
+  --ink-2: #B5B8BE;
+  --ink-3: #92969D;
+  --inverse: #EDEBE6;
+  --on-inverse: #121417;
+  --focus: #338CED;
+  --s1: #338CED;
+  --s1-soft: #16263D;
+  --s1-ink: #84B9F3;
+  --s1-badge: #338CED;
+  --s2: #E76624;
+  --s2-soft: #3A2216;
+  --s2-ink: #F6A57C;
+  --s2-badge: #E76624;
+  --s3: #00A888;
+  --s3-soft: #0E2F28;
+  --s3-ink: #4FD3B2;
+  --s3-badge: #00A888;
+  --badge-fg: #121417;
+  --good: #53C556;
+  --good-soft: #16301B;
+  --critical: #F07B7B;
+  --critical-soft: #3B1B1B;
+  --warning: #F5C45A;
+  --warning-soft: #33290F;
+  --warning-mark: #FBB315;
+  --shadow: 0 12px 32px rgba(0,0,0,0.5);
+  color-scheme: dark;
+}
 
-  /* Colore principale */
-  --color-primary: #0f766e;
-  --color-primary-hover: #115e59;
-  --color-primary-soft: #cce7e3;
-  --color-on-primary: #ffffff;
-
-  /* Stati */
-  --color-warning-bg: #fff7ed;
-  --color-warning-border: #fed7aa;
-  --color-warning-text: #9a3412;
-  --color-danger-bg: #fef2f2;
-  --color-danger-border: #fecaca;
-  --color-danger-text: #991b1b;
-  --color-success-bg: #dcfce7;
-  --color-success-text: #166534;
-
-  /* Colori proposti per studi e trattamenti */
-  --palette-1: #0f766e;
-  --palette-2: #ea7a2e;
-  --palette-3: #4f46e5;
-  --palette-4: #be185d;
-  --palette-5: #a16207;
-  --palette-6: #0369a1;
-
-  /* Tipografia */
-  --font-body: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --font-display: 'Space Grotesk', 'Inter Variable', system-ui, sans-serif;
+/* ---- Alias per i componenti: cambiare solo i token sopra ---- */
+:root {
+  --color-bg: var(--paper);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-border: var(--line);
+  --color-border-strong: var(--ink-3);
+  --color-text: var(--ink);
+  --color-text-soft: var(--ink-2);
+  --color-text-muted: var(--ink-3);
+  --color-primary: var(--ink);
+  --color-primary-hover: var(--ink-2);
+  --color-on-primary: var(--on-inverse);
+  --color-warning-bg: var(--warning-soft);
+  --color-warning-text: var(--warning);
+  --color-danger-bg: var(--critical-soft);
+  --color-danger-text: var(--critical);
+  --color-success-bg: var(--good-soft);
+  --color-success-text: var(--good);
+  --font-body: var(--font-ui);
   --text-xs: 11px;
   --text-sm: 13px;
   --text-md: 15px;
   --text-lg: 18px;
-  --text-xl: 24px;
-  --text-2xl: 32px;
-
-  /* Spazi, raggi, ombre */
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 20px;
-  --space-6: 28px;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 20px;
-  --radius-pill: 999px;
-  --shadow-sheet: 0 -8px 30px rgb(22 33 31 / 0.18);
-
-  /* Misure dell'app */
-  --touch-min: 44px;
+  --text-xl: 22px;
+  --text-2xl: 30px;
+  --radius-sm: var(--radius-s);
+  --radius-md: var(--radius-m);
+  --radius-lg: var(--radius-l);
+  --radius-xl: var(--radius-sheet);
   --content-max: 560px;
   --nav-height: 64px;
 }

@@ -20,7 +20,7 @@ describe('notifiche', () => {
 
   it('il testo non contiene mai nomi di pazienti', () => {
     const m = morningMessage({ count: 5, firstTime: '09:00', endTime: '15:30', studios: 1, studioNames: ['Studio 1'], prepareCount: 3 })!
-    expect(m.body).toBe('Studio 1 · 5 pazienti dalle 09:00 alle 15:30. 3 cose da preparare.')
+    expect(m.body).toBe('Studio 1 · 5 pazienti dalle 9:00 alle 15:30. 3 cose da preparare.')
     expect(morningMessage(null)).toBeNull()
   })
 
@@ -36,13 +36,13 @@ describe('notifiche', () => {
     await checkAndNotify(unlockedSource(store), show, at('2026-12-14T07:01:00'))
     await checkAndNotify(unlockedSource(store), show, at('2026-12-14T07:02:00'))
     expect(shown).toHaveLength(1)
-    expect(shown[0].body).toBe('Studio 1 · 1 paziente dalle 09:00 alle 09:40. 2 cose da preparare.')
+    expect(shown[0].body).toBe('Studio 1 · 1 paziente dalle 9:00 alle 9:40. 2 cose da preparare.')
 
     // Service worker: cassaforte bloccata, solo dati in chiaro, niente nomi di studio.
     store.vault.lock()
     await store.settings.save({ ...(await store.settings.get()), lastShown: {} })
     await checkAndNotify(lockedSource(store.db), show, at('2026-12-14T07:05:00'))
-    expect(shown[1].body).toBe('1 paziente dalle 09:00 alle 09:40.')
+    expect(shown[1].body).toBe('1 paziente dalle 9:00 alle 9:40.')
     expect(JSON.stringify(shown)).not.toContain('Rossi')
     await store.vault.unlock(passphrase)
   })

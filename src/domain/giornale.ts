@@ -8,7 +8,7 @@ import type {
   TreatmentType,
   Visit,
 } from '../data/types'
-import { addDays, addMinutes } from './dates'
+import { addDays, addMinutes, displayTime } from './dates'
 
 /** Una riga del "giornale": appuntamento con tutto il contesto per prepararsi. */
 export interface GiornaleItem {
@@ -117,8 +117,8 @@ export async function buildGiornale(store: DataStore, date: ISODate): Promise<Gi
   const prepareSummary: string[] = []
   for (const it of items) {
     const name = it.patient ? `${it.patient.firstName} ${it.patient.lastName}` : 'Paziente'
-    for (const p of it.toPrepare) prepareSummary.push(`${it.appointment.time} ${name}: ${p}`)
-    for (const al of it.alerts) prepareSummary.push(`${it.appointment.time} ${name}: ${al}`)
+    for (const p of it.toPrepare) prepareSummary.push(`${displayTime(it.appointment.time)} ${name}: ${p}`)
+    for (const al of it.alerts) prepareSummary.push(`${displayTime(it.appointment.time)} ${name}: ${al}`)
   }
 
   return {

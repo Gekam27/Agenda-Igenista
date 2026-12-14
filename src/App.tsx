@@ -1,122 +1,85 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useEffect, useState } from 'react'
+import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { store, vault } from './data'
+import { ensureDefaultTreatments } from './domain/seed'
+import { startNotificationLoop } from './notifications/client'
+import { Agenda } from './pages/Agenda'
+import { AppointmentForm } from './pages/AppointmentForm'
+import { RecoveryKeyScreen, SetupScreen, UnlockScreen } from './pages/Lock'
+import { Oggi } from './pages/Oggi'
+import { PatientCard } from './pages/PatientCard'
+import { PatientForm, PatientList } from './pages/Patients'
+import { Recap } from './pages/Recap'
+import { Settings } from './pages/Settings'
+import { StudioForm, StudioList, TreatmentList } from './pages/Studios'
+import { VisitForm } from './pages/VisitForm'
+import { ToastProvider } from './ui/Feedback'
+import { useUnlocked } from './ui/hooks'
+import { TabBar } from './ui/TabBar'
 
-function App() {
-  const [count, setCount] = useState(0)
+function ScrollTop() {
+  const { pathname } = useLocation()
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [pathname])
+  return null
+}
 
+function Gate() {
+  const unlocked = useUnlocked()
+  const [setUp, setSetUp] = useState<boolean>()
+  const [recoveryKey, setRecoveryKey] = useState<string | null>(null)
+  useEffect(() => {
+    vault.isSetUp().then(setSetUp)
+    return vault.onChange(() => vault.isSetUp().then(setSetUp))
+  }, [])
+  useEffect(() => {
+    if (unlocked) ensureDefaultTreatments(store).catch(() => {})
+  }, [unlocked])
+
+  if (setUp === undefined) return null
+  if (!setUp) return <SetupScreen onDone={(k) => { setRecoveryKey(k); setSetUp(true) }} />
+  if (recoveryKey) return <RecoveryKeyScreen recoveryKey={recoveryKey} onDone={() => setRecoveryKey(null)} />
+  if (!unlocked) return <UnlockScreen />
   return (
     <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
+      <ScrollTop />
+      <Routes>
+        <Route path="/" element={<Oggi />} />
+        <Route path="/giorno/:date" element={<Oggi />} />
+        <Route path="/agenda" element={<Agenda />} />
+        <Route path="/appuntamento/nuovo" element={<AppointmentForm />} />
+        <Route path="/appuntamento/:id" element={<AppointmentForm />} />
+        <Route path="/pazienti" element={<PatientList />} />
+        <Route path="/pazienti/nuovo" element={<PatientForm />} />
+        <Route path="/pazienti/:id" element={<PatientCard />} />
+        <Route path="/pazienti/:id/modifica" element={<PatientForm />} />
+        <Route path="/pazienti/:id/visita" element={<VisitForm />} />
+        <Route path="/pazienti/:id/visita/:visitId" element={<VisitForm />} />
+        <Route path="/studi" element={<StudioList />} />
+        <Route path="/studi/nuovo" element={<StudioForm />} />
+        <Route path="/studi/:id" element={<StudioForm />} />
+        <Route path="/trattamenti" element={<TreatmentList />} />
+        <Route path="/recap" element={<Recap />} />
+        <Route path="/impostazioni" element={<Settings />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+      <TabBar />
     </>
   )
 }
 
-export default App
+export default function App() {
+  useEffect(() => {
+    startNotificationLoop()
+  }, [])
+  return (
+    <HashRouter>
+      <ToastProvider>
+        <div className="app">
+          <Gate />
+        </div>
+      </ToastProvider>
+    </HashRouter>
+  )
+}

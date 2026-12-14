@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { freshStore } from '../test/helpers'
-import { addDays, ageAt, formatLong, startOfWeek, toMinutes, addMinutes } from './dates'
+import { addDays, ageAt, formatLong, isoWeek, startOfWeek, toMinutes, addMinutes } from './dates'
 import { buildGiornale, nextWorkingDay } from './giornale'
 import { findOverlaps, findPossibleDuplicates, studiosForDate } from './patients'
 import { buildWeeklyRecap, listRecallsDue } from './recap'
@@ -31,6 +31,9 @@ describe('date', () => {
     expect(formatLong('2026-12-14')).toBe('lunedì 14 dicembre')
     expect(toMinutes('09:30')).toBe(570)
     expect(addMinutes('09:30', 45)).toBe('10:15')
+    expect(isoWeek('2026-12-14')).toBe(51)
+    expect(isoWeek('2027-01-01')).toBe(53)
+    expect(isoWeek('2026-01-01')).toBe(1)
   })
 })
 
