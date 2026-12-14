@@ -54,8 +54,18 @@ function Gate() {
   const [setUp, setSetUp] = useState<boolean>()
   const [recoveryKey, setRecoveryKey] = useState<string | null>(null)
   useEffect(() => {
-    vault.isSetUp().then(setSetUp)
-    return vault.onChange(() => vault.isSetUp().then(setSetUp))
+    // Se il blocco all'apertura è spento, la cassaforte si apre da sola.
+    const check = () =>
+      vault
+        .openFromDevice()
+        .catch(() => false)
+        .then(() => vault.isSetUp())
+        .then(setSetUp)
+    check()
+    return vault.onChange(() => {
+      if (!vault.unlocked) check()
+      else vault.isSetUp().then(setSetUp)
+    })
   }, [])
   useEffect(() => {
     if (unlocked) ensureDefaultTreatments(store).catch(() => {})

@@ -1,3 +1,4 @@
+import { PasswordInput } from '../ui/PasswordInput'
 import { useEffect, useState, type FormEvent } from 'react'
 import { store } from '../data'
 import {
@@ -81,7 +82,7 @@ export function CloudLogin({ onDone, allowSignUp = true }: { onDone: (email: str
       </label>
       <label className="field">
         <span>Password del cloud{mode === 'up' ? ' (almeno 12 caratteri, diversa dalla frase segreta)' : ''}</span>
-        <input className="input" type="password" autoComplete={mode === 'up' ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} required />
+        <PasswordInput className="input" autoComplete={mode === 'up' ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} required />
       </label>
       {login.error && <p className="error-text">{login.error}</p>}
       <button className="btn btn-primary" disabled={login.busy}>{login.busy ? 'Un momento…' : mode === 'up' ? 'Crea account' : 'Accedi'}</button>

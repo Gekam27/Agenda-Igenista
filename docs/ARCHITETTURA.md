@@ -47,6 +47,13 @@ storico anche con anni di dati. Per cambiare lo schema si aggiunge
 - **DEK** AES-256-GCM casuale, solo in memoria, non esportabile; si dimentica al blocco.
 - La DEK è salvata incartata due volte: con la frase segreta (Argon2id 64 MiB,
   t=3) e con la chiave di recupero (160 bit, Crockford base32, HKDF).
+- Blocco all'apertura facoltativo (spento di default, scelta di Mario): la DEK
+  sbloccata è salvata in IndexedDB (riga `vault/device`) come `CryptoKey` non
+  esportabile, così l'app si apre da sola. Sul disco i dati restano cifrati e
+  nessuno script può leggere i byte della chiave, ma chi usa il telefono
+  sbloccato apre l'app. La riga non va mai nel cloud né nei backup. Con il
+  blocco attivo la riga tiene solo `requireUnlock: true` e valgono blocco
+  automatico e Face ID.
 - Facoltativo: Face ID / impronta. Una passkey WebAuthn con estensione PRF
   restituisce 32 byte segreti dopo la verifica biometrica; HKDF li trasforma
   nella chiave che incarta di nuovo la DEK (AAD legata all'id della

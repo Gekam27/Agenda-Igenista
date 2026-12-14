@@ -1,3 +1,4 @@
+import { PasswordInput } from '../ui/PasswordInput'
 import { useState, type FormEvent } from 'react'
 import { MIN_PASSPHRASE_LENGTH, store, vault, type BackupFile } from '../data'
 import { getPrf, isCancel } from '../platform/passkey'
@@ -24,7 +25,7 @@ function PassField({ label, value, onChange, autoFocus, autoComplete }: {
   return (
     <label className="field">
       <span>{label}</span>
-      <input className="input" type="password" value={value} onChange={(e) => onChange(e.target.value)} autoFocus={autoFocus} autoComplete={autoComplete} required />
+      <PasswordInput className="input" value={value} onChange={(e) => onChange(e.target.value)} autoFocus={autoFocus} autoComplete={autoComplete} required />
     </label>
   )
 }
@@ -47,9 +48,10 @@ export function SetupScreen({ onDone }: { onDone: (recoveryKey: string | null) =
     <Shell>
       <h1 className="title">Proteggi i dati dei pazienti</h1>
       <p className="soft">
-        Tutto quello che scrivi resta su questo telefono, cifrato. Per aprire l'app serve una frase segreta che
-        conosci solo tu: almeno {MIN_PASSPHRASE_LENGTH} caratteri, meglio quattro parole a caso facili da ricordare,
-        per esempio <em>«gatto lampada fiume settembre»</em> (non usare proprio questa).
+        Tutto quello che scrivi resta sul telefono, cifrato. Scegli una frase segreta di almeno{' '}
+        {MIN_PASSPHRASE_LENGTH} caratteri: serve per i backup, per gli altri dispositivi e se un giorno vorrai
+        chiudere l'app con un blocco. L'app si apre senza chiederla ogni volta: puoi cambiare idea in
+        Impostazioni › Sicurezza.
       </p>
       <form
         className="stack"
