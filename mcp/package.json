@@ -1,0 +1,26 @@
+{
+  "name": "agenda-igienista-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Collega l'Agenda Igienista alla tua AI (Claude Desktop e altri client MCP), in sola lettura.",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "pack": "node scripts/build.mjs && mcpb pack bundle dist/agenda-igienista.mcpb",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "demo-backup": "node --experimental-strip-types scripts/demo-backup.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "hash-wasm": "^4.13.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@anthropic-ai/mcpb": "^2.1.2",
+    "@types/node": "^26.6.6",
+    "esbuild": "^0.28.2",
+    "typescript": "~7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

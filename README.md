@@ -25,6 +25,9 @@ senza rete e tiene tutti i dati **sul telefono, cifrati**.
   della domenica. Mai nomi di pazienti nel testo.
 - **Sicurezza**: frase segreta + chiave di recupero, sblocco con Face ID o impronta, blocco automatico, dati
   cifrati con AES-256-GCM, backup cifrato `.agenda`, promemoria di backup.
+- **Collegamento con la tua AI** (cartella `mcp/`): Claude Desktop (o ChatGPT e
+  altri programmi MCP) legge l'ultimo backup sul PC, in sola lettura e con i
+  pazienti anonimi. Istruzioni: [mcp/LEGGIMI.md](mcp/LEGGIMI.md).
 
 ## Sviluppo
 

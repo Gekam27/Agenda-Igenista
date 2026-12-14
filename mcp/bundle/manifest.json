@@ -1,0 +1,67 @@
+{
+  "manifest_version": "0.3",
+  "name": "agenda-igienista",
+  "display_name": "Agenda Igienista",
+  "version": "0.1.0",
+  "description": "Collega la tua Agenda Igienista alla tua AI, in sola lettura: agenda del giorno, schede pazienti, richiami, statistiche.",
+  "long_description": "Legge l'ultimo backup cifrato (.agenda) che esporti dall'app sul telefono e lo copi in una cartella del PC. Lo apri con la tua frase segreta da una pagina del browser del PC: la frase non passa mai dall'AI. Di predefinito l'AI vede i pazienti solo come codici (es. P-7K2DX), senza nomi, telefono, email o codice fiscale. Non può modificare nulla.",
+  "author": { "name": "Agenda Igienista" },
+  "repository": { "type": "git", "url": "https://github.com/Gekam27/Agenda-Igenista" },
+  "license": "UNLICENSED",
+  "keywords": ["agenda", "igienista", "dentale", "pazienti"],
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.js"],
+      "env": {
+        "AGENDA_BACKUP": "${user_config.cartella_backup}",
+        "AGENDA_MOSTRA_NOMI": "${user_config.mostra_nomi}",
+        "AGENDA_BLOCCO_MINUTI": "${user_config.minuti_blocco}"
+      }
+    }
+  },
+  "tools": [
+    { "name": "apri_agenda", "description": "Controlla il collegamento e apre la pagina di sblocco sul PC." },
+    { "name": "agenda_giorno", "description": "Il giornale di una giornata: appuntamenti, avvertenze, cosa preparare." },
+    { "name": "agenda_periodo", "description": "Appuntamenti tra due date." },
+    { "name": "cerca_pazienti", "description": "Cerca un paziente per codice o nome." },
+    { "name": "scheda_paziente", "description": "Scheda clinica, indici, sondaggio e sedute." },
+    { "name": "richiami", "description": "Chi va richiamato per la prossima igiene." },
+    { "name": "statistiche", "description": "Numeri di un periodo." },
+    { "name": "chiudi_agenda", "description": "Richiude subito l'agenda." }
+  ],
+  "prompts": [
+    { "name": "prepara_domani", "description": "Prepara la giornata di domani", "text": "Guarda la mia agenda di domani con lo strumento agenda_giorno e preparami una scaletta: per ogni paziente cosa preparare, le avvertenze cliniche e cosa controllare rispetto all'ultima seduta. Chiudi con una lista unica delle cose da mettere in borsa." },
+    { "name": "riepilogo_settimana", "description": "Riepilogo della settimana", "text": "Fammi un riepilogo della mia settimana di lavoro usando statistiche e agenda_periodo: quanti pazienti, come sono andati gli indici, cosa è stato annullato. Tono amichevole e breve." },
+    { "name": "chi_richiamare", "description": "Chi devo richiamare?", "text": "Usa lo strumento richiami e dimmi chi devo richiamare questa settimana, dal più urgente. Per ognuno proponi un messaggio WhatsApp breve e cortese (senza dati clinici)." }
+  ],
+  "compatibility": {
+    "platforms": ["darwin", "win32"],
+    "runtimes": { "node": ">=20.0.0" }
+  },
+  "user_config": {
+    "cartella_backup": {
+      "type": "directory",
+      "title": "Cartella dei backup",
+      "description": "La cartella del PC dove copi i file .agenda esportati dall'app (es. Download o una cartella di iCloud/Google Drive). Si usa sempre il più recente.",
+      "required": true,
+      "default": "${DOWNLOADS}"
+    },
+    "mostra_nomi": {
+      "type": "boolean",
+      "title": "Mostra i nomi dei pazienti all'AI",
+      "description": "Spento (consigliato): l'AI vede solo codici come P-7K2DX. Acceso: vede nome e cognome, mai telefono, email o codice fiscale.",
+      "default": false
+    },
+    "minuti_blocco": {
+      "type": "number",
+      "title": "Richiudi dopo (minuti)",
+      "description": "Dopo quanti minuti senza domande l'agenda si richiude e serve di nuovo la frase segreta.",
+      "default": 30,
+      "min": 5,
+      "max": 240
+    }
+  }
+}
