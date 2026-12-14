@@ -84,8 +84,9 @@ export class AgendaDB extends Dexie {
       settings: 'id',
       vault: 'id',
     })
-    // v2: registro delle condivisioni e consensi firmati (strumenti GDPR).
-    this.version(2).stores({
+    // v3: registro delle condivisioni e consensi firmati (strumenti GDPR).
+    // (la v2 è della sincronizzazione; Dexie accetta numeri non consecutivi)
+    this.version(3).stores({
       shares: 'id, date, [patientId+date]',
       consents: 'id, [patientId+date]',
     })

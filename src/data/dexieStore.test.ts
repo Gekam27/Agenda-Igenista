@@ -139,3 +139,33 @@ describe('dexieStore', () => {
     expect(calls).toBe(1)
   })
 })
+
+describe('GDPR', () => {
+  it('registro condivisioni e consensi cifrati; la cancellazione toglie tutto', async () => {
+    const { store, p } = await base()
+    await store.visits.save({ patientId: p.id, date: '2026-06-12', notes: 'x' })
+    await store.shares.add({
+      patientId: p.id, date: '2026-12-14', recipient: 'Dott. Bianchi', recipientRole: 'dentista',
+      fields: ['visite'], photoIds: [], visitCount: 1, method: 'pdf', fileName: 'Scheda-Rossi-M-2026-12-14.pdf',
+    })
+    await store.consents.save({
+      patientId: p.id, date: '2026-12-14', textVersion: '1', text: 'informativa', controller: 'Anna',
+      signerName: 'Marco Rossi', signerRole: 'paziente',
+      choices: { cura: true, foto: true, condivisione: false, promemoria: true }, signature: 'data:image/png;base64,AA',
+    })
+    const dump = JSON.stringify([await store.db.shares.toArray(), await store.db.consents.toArray()])
+    for (const s of ['Bianchi', 'Rossi', 'informativa']) expect(dump).not.toContain(s)
+    expect((await store.shares.byPatient(p.id))[0].recipient).toBe('Dott. Bianchi')
+    expect((await store.consents.byPatient(p.id))[0].choices.condivisione).toBe(false)
+    // Finiscono anche nel backup.
+    const other = await freshStore()
+    await other.store.backup.importAll(await store.backup.exportAll(), { passphrase: 'frase segreta di prova' })
+    expect(await other.store.shares.list()).toHaveLength(1)
+
+    await store.patients.remove(p.id)
+    expect(await store.patients.get(p.id)).toBeUndefined()
+    expect(await store.visits.byPatient(p.id)).toHaveLength(0)
+    expect(await store.shares.list()).toHaveLength(0)
+    expect(await store.consents.list()).toHaveLength(0)
+  })
+})
