@@ -9,7 +9,7 @@ import { buildPrepare } from '../../src/domain/giornale'
 import { comparePerio, hasPerioData, perioSummary } from '../../src/domain/perio'
 import { RECALL_LOOKAHEAD_DAYS, addMonths, recallDue, recallMonthsFor, recallState } from '../../src/domain/recalls'
 import type { Dataset } from './backup'
-import { Privacy, patientCode, type PrivacyMode } from './privacy'
+import { Privacy, patientCode } from './privacy'
 
 const STATUS: Record<Appointment['status'], string> = {
   previsto: 'previsto',
@@ -27,9 +27,9 @@ export class Views {
   private treatments = new Map<string, Dataset['treatmentTypes'][number]>()
   private visitsByPatient = new Map<string, Visit[]>()
 
-  constructor(d: Dataset, mode: PrivacyMode, now: () => ISODate = () => today()) {
+  constructor(d: Dataset, now: () => ISODate = () => today()) {
     this.d = d
-    this.p = new Privacy(mode, d.patients)
+    this.p = new Privacy(d.patients)
     this.now = now
     for (const p of d.patients) this.patients.set(p.id, p)
     for (const s of d.studios) this.studios.set(s.id, s.name)
@@ -107,10 +107,7 @@ export class Views {
   }
 
   private header(): string {
-    const mode =
-      this.p.mode === 'anonima'
-        ? 'Pazienti indicati con un codice (modalità anonima): la legenda dei codici è solo sul PC dell’igienista.'
-        : 'Modalità con nomi attiva.'
+    const mode = 'Pazienti indicati con un codice anonimo: la legenda dei codici è solo sul PC dell’igienista.'
     return `Fonte: backup dell’Agenda Igienista del ${formatDate(this.d.exportedAt.slice(0, 10))} (i dati più recenti potrebbero mancare). ${mode}`
   }
 
@@ -217,10 +214,6 @@ export class Views {
     out.push(`- Studi: ${p.studioIds.map((id) => this.studio(id)).join(', ') || 'nessuno'}`)
     if (p.allergies?.trim()) out.push(`- ⚠️ Allergie: ${this.p.text(p.allergies.trim())}`)
     if (p.medicalNotes?.trim()) out.push(`- Anamnesi e avvertenze: ${this.p.text(p.medicalNotes.trim())}`)
-    if (this.p.mode === 'nomi') {
-      if (p.dentist) out.push(`- Dentista: ${p.dentist}`)
-      if (p.orthodontist) out.push(`- Ortodontista: ${p.orthodontist}`)
-    }
     out.push(`- Sedute registrate: ${visits.length}`)
     if (visits[0]) {
       const due = recallDue(p, visits[0], this.d.settings)

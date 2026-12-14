@@ -16,7 +16,7 @@ import type { BackupFile } from '../../src/data/types'
 import { WrongSecretError } from './backup'
 import { Privacy, patientCode } from './privacy'
 import { Session } from './session'
-import { createServer } from './server'
+import { configFromEnv, createServer } from './server'
 import { UnlockPage } from './unlock'
 
 const PASS = 'frase segreta di prova'
@@ -41,8 +41,8 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-function session(mode: 'anonima' | 'nomi' = 'anonima') {
-  return new Session({ source: dir, mode, idleMinutes: 30, allowTestKdf: true })
+function session() {
+  return new Session({ source: dir, idleMinutes: 30, allowTestKdf: true })
 }
 
 describe('backup dell’app', () => {
@@ -101,16 +101,19 @@ describe('privacy', () => {
     expect(v.patientCard(n.first + ' ' + n.last)).toContain(`# Scheda ${patientCode(n.id)}`)
   })
 
-  it('in modalità nomi mostra nome e cognome ma mai il telefono', async () => {
-    const s = session('nomi')
+  it('la vecchia opzione per mostrare i nomi non ha più effetto', async () => {
+    expect(configFromEnv({ AGENDA_BACKUP: dir, AGENDA_MOSTRA_NOMI: 'true' }, [])).not.toHaveProperty('mode')
+    const s = session()
     await s.unlock({ passphrase: PASS })
     const v = await s.views()
     const n = names[0]
-    expect(v.patientCard(patientCode(n.id))).toContain(`${n.first} ${n.last}`)
+    const card = v.patientCard(patientCode(n.id))
+    expect(card).not.toContain(n.last)
+    expect(card).not.toContain('Dentista')
   })
 
   it('pulisce le note libere', () => {
-    const p = new Privacy('anonima', [{ id: '1', firstName: 'Giulia', lastName: 'Bianchi', studioIds: [], createdAt: '', updatedAt: '' }])
+    const p = new Privacy([{ id: '1', firstName: 'Giulia', lastName: 'Bianchi', studioIds: [], createdAt: '', updatedAt: '' }])
     const out = p.text('Viene con la madre di GIULIA, tel 333 123 4567, mail g.b@esempio.it, CF BNCGLI80A01F205X. Bianchi-ok')
     expect(out).toBe('Viene con la madre di [nome], tel [telefono], mail [email], CF [codice fiscale]. [nome]-ok')
   })
@@ -118,7 +121,7 @@ describe('privacy', () => {
   it('il codice è stabile e diverso tra pazienti', () => {
     expect(patientCode('abc')).toBe(patientCode('abc'))
     expect(patientCode('abc')).not.toBe(patientCode('abd'))
-    expect(patientCode('abc')).toMatch(/^P-[0-9A-Z]{5}$/)
+    expect(patientCode('abc')).toMatch(/^P-[0-9A-Z]{7}$/)
   })
 })
 

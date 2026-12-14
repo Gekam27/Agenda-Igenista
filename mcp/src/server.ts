@@ -8,7 +8,7 @@
  *
  * Configurazione (variabili d'ambiente, le imposta Claude Desktop):
  *   AGENDA_BACKUP        cartella dei backup (o un file .agenda)
- *   AGENDA_MOSTRA_NOMI   "true" per far vedere all'AI nome e cognome (predefinito: no, codici anonimi)
+ *   (I nomi dei pazienti non arrivano mai all'AI: la vecchia AGENDA_MOSTRA_NOMI è ignorata.)
  *   AGENDA_BLOCCO_MINUTI dopo quanti minuti senza domande si richiude (predefinito 30)
  */
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -21,11 +21,9 @@ export const VERSION = '0.1.0'
 
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env, argv: string[] = process.argv.slice(2)): Config {
   const source = (env.AGENDA_BACKUP || argv[0] || '').trim()
-  const names = /^(1|true|si|sì|yes)$/i.test((env.AGENDA_MOSTRA_NOMI ?? '').trim())
   const minutes = Number(env.AGENDA_BLOCCO_MINUTI)
   return {
     source,
-    mode: names ? 'nomi' : 'anonima',
     idleMinutes: Number.isFinite(minutes) && minutes >= 1 && minutes <= 480 ? Math.round(minutes) : 30,
   }
 }
@@ -33,7 +31,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env, argv: string
 const INSTRUCTIONS = `Questo server dà accesso in sola lettura all'agenda di un'igienista dentale (app "Agenda Igienista"): appuntamenti, schede pazienti, sedute, richiami, statistiche.
 - Rispondi in italiano.
 - I dati vengono dall'ultimo backup copiato sul PC: dillo se la domanda riguarda cose più recenti della data del backup.
-- In modalità anonima i pazienti sono indicati con un codice (es. P-7K2DX). Usa i codici così come sono, non inventare nomi. L'igienista ha la legenda dei codici sul suo PC.
+- I pazienti sono sempre indicati con un codice anonimo (es. P-7K2DX4M). Usa i codici così come sono, non inventare nomi. L'igienista ha la legenda dei codici sul suo PC.
 - Se l'agenda è chiusa, lo strumento risponde con un link locale: chiedi all'utente di aprirlo e scrivere lì la frase segreta. NON chiedere MAI la frase segreta o la chiave di recupero in chat.
 - Non puoi modificare l'agenda: per cambiare qualcosa l'igienista usa l'app sul telefono.
 - Sono dati sanitari: non riportarli altrove senza che l'utente lo chieda.`
@@ -131,7 +129,7 @@ export function createServer(session: Session, unlockPage: UnlockPage): McpServe
     {
       title: 'Cerca pazienti',
       description:
-        'Cerca pazienti per codice (es. P-7K2DX) o per nome detto dall’utente. Il confronto col nome avviene sul PC; il risultato mostra i codici, età, studi, ultima seduta e prossimo appuntamento.',
+        'Cerca pazienti per codice (es. P-7K2DX4M) o per nome detto dall’utente. Il confronto col nome avviene sul PC; il risultato mostra i codici, età, studi, ultima seduta e prossimo appuntamento.',
       inputSchema: { testo: z.string().min(2).describe('Codice paziente o nome/cognome.') },
       annotations: readOnly,
     },
@@ -145,7 +143,7 @@ export function createServer(session: Session, unlockPage: UnlockPage): McpServe
       description:
         'Scheda clinica di un paziente: età, studi, allergie e anamnesi, richiamo, andamento di placca e sanguinamento, sondaggio parodontale (con confronto col precedente) e le ultime sedute con le note.',
       inputSchema: {
-        paziente: z.string().min(2).describe('Codice paziente (es. P-7K2DX) o nome/cognome.'),
+        paziente: z.string().min(2).describe('Codice paziente (es. P-7K2DX4M) o nome/cognome.'),
         sedute: z.number().int().min(1).max(50).optional().describe('Quante sedute mostrare (predefinito 10).'),
       },
       annotations: readOnly,

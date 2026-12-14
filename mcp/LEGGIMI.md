@@ -5,7 +5,7 @@ Con questo collegamento la tua AI (per esempio **Claude Desktop** sul PC) può *
 - Usa **il tuo abbonamento** all’AI: nessun costo in più, nessuna AI dentro l’app.
 - È **in sola lettura**: l’AI non può cambiare, aggiungere o cancellare niente.
 - I dati restano **cifrati** sul PC. Li apri tu, con la tua frase segreta, da una pagina del browser. **La frase segreta non passa mai dall’AI.**
-- Di base l’AI **non vede i nomi**: ogni paziente diventa un codice, per esempio `P-7K2DX`. La legenda codice → nome la vedi solo tu, sul PC.
+- L’AI **non vede mai i nomi**: ogni paziente diventa un codice, per esempio `P-7K2DX4M`. La legenda codice → nome la vedi solo tu, sul PC.
 
 ---
 
@@ -20,9 +20,8 @@ Con questo collegamento la tua AI (per esempio **Claude Desktop** sul PC) può *
    <https://github.com/Gekam27/Agenda-Igenista/releases/download/mcp/agenda-igienista.mcpb>
 2. **Fai doppio clic** sul file `agenda-igienista.mcpb`. Si apre Claude Desktop e ti mostra “Agenda Igienista”. Premi **Installa**.
    (Se il doppio clic non funziona: in Claude Desktop vai su *Impostazioni → Estensioni → Impostazioni avanzate → Installa estensione…* e scegli il file.)
-3. Claude ti chiede tre cose:
+3. Claude ti chiede due cose:
    - **Cartella dei backup**: la cartella del PC dove metterai i file `.agenda`. Va bene *Download*, ma è più comodo una cartella di iCloud Drive o Google Drive (vedi sotto).
-   - **Mostra i nomi dei pazienti all’AI**: lascialo **spento** (consigliato).
    - **Richiudi dopo (minuti)**: dopo quanto tempo senza domande l’agenda si richiude da sola. 30 va bene.
 4. Fatto. Controlla che “Agenda Igienista” sia **attiva** in *Impostazioni → Estensioni*.
 
@@ -45,7 +44,7 @@ Con questo collegamento la tua AI (per esempio **Claude Desktop** sul PC) può *
    - “Preparami la giornata di domani: cosa devo portare e a cosa stare attenta?”
    - “Chi devo richiamare questa settimana? Scrivimi i messaggi WhatsApp.”
    - “Fammi il riepilogo della settimana.”
-   - “Come sta andando P-7K2DX? Confronta il sondaggio con quello prima.”
+   - “Come sta andando P-7K2DX4M? Confronta il sondaggio con quello prima.”
    - “Quali pazienti di mercoledì hanno allergie o prendono anticoagulanti?”
 4. Nel menu **+** di Claude trovi anche tre domande pronte: *Prepara la giornata di domani*, *Riepilogo della settimana*, *Chi devo richiamare?*
 5. Quando hai finito puoi dire “chiudi l’agenda”, oppure lasciare che si richiuda da sola.
@@ -54,7 +53,7 @@ Con questo collegamento la tua AI (per esempio **Claude Desktop** sul PC) può *
 
 ### I codici dei pazienti
 
-Nella pagina del browser, dopo lo sblocco, c’è la **legenda dei codici**: `P-7K2DX → Rossi Mario`. Resta sul tuo PC.
+Nella pagina del browser, dopo lo sblocco, c’è la **legenda dei codici**: `P-7K2DX4M → Rossi Mario`. Resta sul tuo PC.
 Se a Claude scrivi un nome (“come sta Mario Rossi?”), la ricerca avviene sul PC e Claude riceve solo il codice. Il nome che hai scritto tu nella chat però l’ha letto: se vuoi la massima riservatezza, usa i codici.
 
 ---
@@ -62,7 +61,7 @@ Se a Claude scrivi un nome (“come sta Mario Rossi?”), la ricerca avviene sul
 ## Privacy (da leggere)
 
 - Quando chiedi qualcosa, i dati che servono per rispondere **vengono inviati al servizio della tua AI** (per Claude: Anthropic). Sono dati sanitari.
-- Per questo, di base, all’AI **non arrivano**: nome e cognome, data di nascita (solo l’età), codice fiscale, telefono, email, indirizzo, foto. Dalle **note libere** vengono tolti i nomi dei pazienti, numeri di telefono, email e codici fiscali.
+- Per questo all’AI **non arrivano mai** (non c’è un’opzione per cambiarlo): nome e cognome, data di nascita (solo l’età), dentista e ortodontista, codice fiscale, telefono, email, indirizzo, foto. Dalle **note libere** vengono tolti i nomi dei pazienti, numeri di telefono, email e codici fiscali.
 - **Arrivano** invece le informazioni cliniche utili: allergie, anamnesi, indici, sondaggio, note delle sedute. Un filtro automatico non è perfetto: **non scrivere nelle note dati che identificano qualcuno** (nomi di familiari, indirizzi…).
 - Nelle impostazioni privacy del tuo account AI **disattiva l’uso delle chat per addestrare i modelli**.
 - Se i pazienti sono “dello studio” (lo studio è titolare dei dati), chiedi allo studio se va bene usare un’AI esterna per lavorarci, anche con i codici.
@@ -75,7 +74,7 @@ Se a Claude scrivi un nome (“come sta Mario Rossi?”), la ricerca avviene sul
   1. Scarica il file del server: <https://github.com/Gekam27/Agenda-Igenista/releases/download/mcp/agenda-igienista-server.js> e mettilo in una cartella fissa (per esempio *Documenti*).
   2. In ChatGPT: *Impostazioni → MCP servers → Add server → STDIO*.
   3. Comando: `node`. Argomento: il percorso del file scaricato (per esempio `C:\Users\Nome\Documents\agenda-igienista-server.js` o `/Users/nome/Documents/agenda-igienista-server.js`).
-  4. Variabile d’ambiente `AGENDA_BACKUP` = la cartella dei backup. Facoltative: `AGENDA_MOSTRA_NOMI` = `true`, `AGENDA_BLOCCO_MINUTI` = `30`.
+  4. Variabile d’ambiente `AGENDA_BACKUP` = la cartella dei backup. Facoltativa: `AGENDA_BLOCCO_MINUTI` = `30`.
   5. Salva e riavvia ChatGPT. Le voci del menu possono cambiare nome con gli aggiornamenti di ChatGPT.
 - **Altri programmi compatibili con MCP** (Cursor, VS Code, LM Studio, Claude Code…): stessa cosa, con Node.js e questa configurazione:
 
