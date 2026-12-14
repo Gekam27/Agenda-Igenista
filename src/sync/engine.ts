@@ -1,0 +1,301 @@
+/**
+ * Sincronizzazione cifrata tra dispositivi.
+ *
+ * Il cloud riceve ogni riga di IndexedDB (già con il suo payload cifrato)
+ * cifrata UNA SECONDA VOLTA per intero con la DEK, AAD "sync:<tabella>:<id>:v1".
+ * Così il server non vede nemmeno date, orari, stato o collegamenti tra record:
+ * solo tabella, id, data di modifica e se è cancellato.
+ * Le foto viaggiano come file separati, già cifrati con la loro chiave.
+ *
+ * Conflitti: vince la modifica più recente (updatedAt del record; per le
+ * cancellazioni l'ora della cancellazione). Il server applica la stessa regola
+ * (trigger in supabase/migrations), quindi l'ordine di arrivo non conta.
+ *
+ * Flusso di una sincronizzazione: cassaforte → invio della coda (outbox) →
+ * download di tutto ciò che è cambiato dopo l'ultimo "rev" visto.
+ */
+import type { AgendaStore, OutboxEntry, SyncMetaRow } from '../data/dexieStore'
+import { SYNC_TABLES } from '../data/dexieStore'
+import { aad, decryptJson, encryptJson } from '../data/crypto/crypto'
+import { validateKdf, type VaultRecord } from '../data/crypto/vault'
+
+export interface RemoteRecord {
+  tbl: string
+  id: string
+  /** ISO datetime. */
+  updatedAt: string
+  deleted: boolean
+  payload: string
+  rev: number
+}
+
+export interface RemoteVault {
+  record: VaultRecord
+  dekCheck: string
+  updatedAt: string
+}
+
+/** Quello che serve dal cloud. Implementazione reale: supabaseRemote.ts. */
+export interface SyncRemote {
+  userId(): string
+  getVault(): Promise<RemoteVault | null>
+  putVault(v: RemoteVault): Promise<void>
+  push(records: Omit<RemoteRecord, 'rev'>[]): Promise<void>
+  /** Record con rev > afterRev, in ordine di rev. */
+  pull(afterRev: number, limit: number): Promise<RemoteRecord[]>
+  putBlob(path: string, bytes: Uint8Array<ArrayBuffer>): Promise<void>
+  getBlob(path: string): Promise<Uint8Array<ArrayBuffer> | undefined>
+  removeBlobs(paths: string[]): Promise<void>
+}
+
+export interface SyncMeta {
+  id: 'sync'
+  userId: string
+  email?: string
+  /** Ultimo rev scaricato. */
+  cursor: number
+  /** updatedAt della cassaforte cloud già applicata qui. */
+  vaultUpdatedAt?: string
+  lastSyncAt?: string
+}
+
+export type LinkResult = 'uploaded' | 'joined' | 'other-vault'
+
+export interface SyncResult {
+  pushed: number
+  pulled: number
+}
+
+const PUSH_BATCH = 100
+const PULL_BATCH = 500
+const CHECK_VALUE = 'agenda-igienista'
+const CHECK_AAD = aad('vault', 'check')
+
+const t = (iso: string | undefined) => (iso ? Date.parse(iso) : 0)
+const blobPath = (uid: string, id: string, which: 'image' | 'thumb') => `${uid}/${id}/${which}`
+
+export interface SyncEngineOptions {
+  /** Solo test: accetta i parametri Argon2id leggeri. */
+  allowTestKdf?: boolean
+}
+
+export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {}) {
+  const { db, vault } = store
+  let running: Promise<SyncResult> | null = null
+
+  async function getMeta(): Promise<SyncMeta | undefined> {
+    return (await db.syncMeta.get('sync')) as SyncMeta | undefined
+  }
+  async function setMeta(patch: Partial<SyncMeta>) {
+    const cur = await getMeta()
+    await db.syncMeta.put({ ...(cur ?? {}), ...patch, id: 'sync' } as SyncMetaRow)
+  }
+
+  async function dekCheck(): Promise<string> {
+    return encryptJson(vault.key(), CHECK_VALUE, CHECK_AAD)
+  }
+  async function sameDek(check: string): Promise<boolean> {
+    try {
+      return (await decryptJson<string>(vault.key(), check, CHECK_AAD)) === CHECK_VALUE
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Collega questo telefono all'account (app già sbloccata).
+   * - account vuoto: carica la cassaforte e tutti i dati;
+   * - stessa cassaforte: unisce i dati locali con quelli del cloud;
+   * - cassaforte diversa: non tocca niente, decide l'utente (vedi adoptRemoteVault).
+   */
+  async function link(remote: SyncRemote, email?: string): Promise<LinkResult> {
+    vault.key()
+    const rv = await remote.getVault()
+    if (rv && !(await sameDek(rv.dekCheck))) return 'other-vault'
+    if (!rv) {
+      const updatedAt = new Date().toISOString()
+      await remote.putVault({ record: await vault.record(), dekCheck: await dekCheck(), updatedAt })
+      await setMeta({ userId: remote.userId(), email, cursor: 0, vaultUpdatedAt: updatedAt })
+    } else {
+      await setMeta({ userId: remote.userId(), email, cursor: 0, vaultUpdatedAt: rv.updatedAt })
+    }
+    await store.enqueueAll()
+    // La cassaforte del cloud è già quella giusta: non va riscritta con la copia locale.
+    await db.outbox.delete(['vault', 'vault'])
+    await sync(remote)
+    return rv ? 'joined' : 'uploaded'
+  }
+
+  /**
+   * Nuovo telefono (o telefono vuoto): sostituisce i dati locali con la
+   * cassaforte del cloud. Poi si sblocca con la frase segreta dell'account
+   * e la prossima sincronizzazione scarica tutto.
+   */
+  async function adoptRemoteVault(remote: SyncRemote, email?: string): Promise<void> {
+    const rv = await remote.getVault()
+    if (!rv) throw new Error('Su questo account non ci sono ancora dati.')
+    validateKdf(rv.record?.kdf, !!opts.allowTestKdf)
+    if (rv.record.id !== 'vault' || typeof rv.record.dekByPassphrase !== 'string') {
+      throw new Error('Dati del cloud non validi.')
+    }
+    await store.backup.wipe()
+    await db.transaction('rw', db.vault, db.syncMeta, async () => {
+      await db.vault.put(rv.record)
+      await db.syncMeta.put({ id: 'sync', userId: remote.userId(), email, cursor: 0, vaultUpdatedAt: rv.updatedAt })
+    })
+    vault.lock()
+    store.notifyChanged()
+  }
+
+  async function unlink(): Promise<void> {
+    await db.syncMeta.clear()
+    store.notifyChanged()
+  }
+
+  // ---------------- Cassaforte ----------------
+  async function syncVault(remote: SyncRemote, meta: SyncMeta) {
+    const pending = await db.outbox.get(['vault', 'vault'])
+    const rv = await remote.getVault()
+    if (rv && !(await sameDek(rv.dekCheck))) {
+      throw new Error("L'account contiene un'altra agenda: ricollega la sincronizzazione.")
+    }
+    const remoteNewer = rv && t(rv.updatedAt) > t(meta.vaultUpdatedAt) && (!pending || t(rv.updatedAt) > t(pending.at))
+    if (remoteNewer && rv) {
+      // Frase segreta o chiave di recupero cambiate su un altro telefono.
+      validateKdf(rv.record?.kdf, !!opts.allowTestKdf)
+      await db.vault.put(rv.record)
+      await db.outbox.delete(['vault', 'vault'])
+      await setMeta({ vaultUpdatedAt: rv.updatedAt })
+    } else if (pending) {
+      await remote.putVault({ record: await vault.record(), dekCheck: await dekCheck(), updatedAt: pending.at })
+      await removeIfUnchanged(pending)
+      await setMeta({ vaultUpdatedAt: pending.at })
+    }
+  }
+
+  // ---------------- Invio ----------------
+  async function removeIfUnchanged(e: OutboxEntry) {
+    await db.transaction('rw', db.outbox, async () => {
+      const cur = await db.outbox.get([e.tbl, e.id])
+      if (cur && cur.at === e.at) await db.outbox.delete([e.tbl, e.id])
+    })
+  }
+
+  async function push(remote: SyncRemote): Promise<number> {
+    const uid = remote.userId()
+    const entries = (await db.outbox.toArray()).filter((e) => SYNC_TABLES.includes(e.tbl))
+    let n = 0
+    for (let i = 0; i < entries.length; i += PUSH_BATCH) {
+      const batch = entries.slice(i, i + PUSH_BATCH)
+      const out: Omit<RemoteRecord, 'rev'>[] = []
+      for (const e of batch) {
+        const row = (await db.table(e.tbl).get(e.id)) as Record<string, unknown> | undefined
+        if (!row) {
+          if (e.tbl === 'photos') await remote.removeBlobs([blobPath(uid, e.id, 'image'), blobPath(uid, e.id, 'thumb')])
+          out.push({ tbl: e.tbl, id: e.id, updatedAt: e.at, deleted: true, payload: '' })
+          continue
+        }
+        const { image, thumb, ...rest } = row
+        if (e.tbl === 'photos') {
+          await remote.putBlob(blobPath(uid, e.id, 'image'), image as Uint8Array<ArrayBuffer>)
+          await remote.putBlob(blobPath(uid, e.id, 'thumb'), thumb as Uint8Array<ArrayBuffer>)
+        }
+        out.push({
+          tbl: e.tbl,
+          id: e.id,
+          updatedAt: (row.updatedAt as string) || e.at,
+          deleted: false,
+          payload: await encryptJson(vault.key(), e.tbl === 'photos' ? rest : row, aad(`sync:${e.tbl}`, e.id)),
+        })
+      }
+      await remote.push(out)
+      for (const e of batch) await removeIfUnchanged(e)
+      n += out.length
+    }
+    return n
+  }
+
+  // ---------------- Download ----------------
+  async function apply(remote: SyncRemote, r: RemoteRecord): Promise<boolean> {
+    if (!SYNC_TABLES.includes(r.tbl)) return false
+    const table = db.table(r.tbl)
+    const local = (await table.get(r.id)) as { updatedAt?: string } | undefined
+    const pending = await db.outbox.get([r.tbl, r.id])
+    const rt = t(r.updatedAt)
+    if (local && t(local.updatedAt) >= rt) return false
+    if (pending && t(pending.at) >= rt) return false
+
+    if (r.deleted) {
+      if (!local) {
+        if (pending) await db.outbox.delete([r.tbl, r.id])
+        return false
+      }
+      await db.transaction('rw', table, db.outbox, async () => {
+        await table.delete(r.id)
+        await db.outbox.delete([r.tbl, r.id])
+      })
+      return true
+    }
+
+    const row = await decryptJson<Record<string, unknown>>(vault.key(), r.payload, aad(`sync:${r.tbl}`, r.id))
+    if (row.id !== r.id) throw new Error('Record del cloud non coerente.')
+    if (r.tbl === 'photos') {
+      const lp = local as { image?: Uint8Array; thumb?: Uint8Array } | undefined
+      const uid = remote.userId()
+      const image = lp?.image ?? (await remote.getBlob(blobPath(uid, r.id, 'image')))
+      const thumb = lp?.thumb ?? (await remote.getBlob(blobPath(uid, r.id, 'thumb')))
+      if (!image || !thumb) throw new Error('Foto non ancora disponibile nel cloud, riprovo più tardi.')
+      row.image = image
+      row.thumb = thumb
+    }
+    await db.transaction('rw', table, db.outbox, async () => {
+      await table.put(row)
+      await db.outbox.delete([r.tbl, r.id])
+    })
+    return true
+  }
+
+  async function pull(remote: SyncRemote, meta: SyncMeta): Promise<number> {
+    let cursor = meta.cursor ?? 0
+    let changed = 0
+    for (;;) {
+      const recs = await remote.pull(cursor, PULL_BATCH)
+      for (const r of recs) {
+        if (await apply(remote, r)) changed++
+        cursor = Math.max(cursor, r.rev)
+      }
+      await setMeta({ cursor })
+      if (recs.length < PULL_BATCH) break
+    }
+    return changed
+  }
+
+  /** Una sincronizzazione completa. Chiamate sovrapposte condividono la stessa. */
+  function sync(remote: SyncRemote): Promise<SyncResult> {
+    if (!running) {
+      running = (async () => {
+        vault.key()
+        const meta = await getMeta()
+        if (!meta) throw new Error('Sincronizzazione non attiva.')
+        if (meta.userId !== remote.userId()) throw new Error('Account diverso da quello collegato.')
+        await syncVault(remote, meta)
+        const pushed = await push(remote)
+        const pulled = await pull(remote, (await getMeta())!)
+        await setMeta({ lastSyncAt: new Date().toISOString() })
+        if (pulled) store.notifyChanged()
+        return { pushed, pulled }
+      })().finally(() => {
+        running = null
+      })
+    }
+    return running
+  }
+
+  async function pendingCount(): Promise<number> {
+    return db.outbox.count()
+  }
+
+  return { link, adoptRemoteVault, unlink, sync, getMeta, pendingCount }
+}
+
+export type SyncEngine = ReturnType<typeof createSyncEngine>
