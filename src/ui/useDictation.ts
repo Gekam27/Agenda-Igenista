@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { markActivity } from '../platform/activity'
 
 /**
  * Dettatura con la Web Speech API del browser (italiano).
@@ -118,6 +119,7 @@ export function useDictation(onText: (text: string) => void) {
       let partial = ''
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const res = e.results[i]
+        markActivity() // parlare conta come attività: niente blocco a metà dettatura
         if (res.isFinal) cb.current(tidyDictation(res[0].transcript))
         else partial += res[0].transcript
       }

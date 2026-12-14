@@ -1,4 +1,5 @@
 import { store, vault } from '../data'
+import { effectiveLockMinutes, inChair, lastActivity, markActivity } from './activity'
 
 /** In background l'app si blocca dopo 1 minuto, indipendentemente dall'inattività. */
 const BACKGROUND_LOCK_MS = 60_000
@@ -11,14 +12,13 @@ const BACKGROUND_LOCK_MS = 60_000
  *   l'anteprima nel selettore delle app non mostra dati dei pazienti.
  */
 export function startAutoLock() {
-  let last = Date.now()
   let hiddenAt: number | null = null
   let minutes = 5
   let bgTimer: ReturnType<typeof setTimeout> | undefined
   const refresh = () => store.settings.get().then((s) => (minutes = s.autoLockMinutes || 5))
   refresh()
   store.subscribe(refresh)
-  const touch = () => (last = Date.now())
+  const touch = markActivity
   for (const ev of ['pointerdown', 'keydown', 'scroll', 'touchstart']) {
     window.addEventListener(ev, touch, { passive: true, capture: true })
   }
@@ -56,7 +56,7 @@ export function startAutoLock() {
   })
 
   setInterval(() => {
-    if (vault.unlocked && Date.now() - last > minutes * 60_000) vault.lock()
+    if (vault.unlocked && Date.now() - lastActivity() > effectiveLockMinutes(minutes, inChair()) * 60_000) vault.lock()
   }, 15_000)
   vault.onChange(() => {
     touch()
