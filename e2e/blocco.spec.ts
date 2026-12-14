@@ -1,10 +1,11 @@
 import { expect, test } from '@playwright/test'
-import { go, setUpVault, unlock, watchErrors } from './helpers'
+import { enableLock, go, setUpVault, unlock, watchErrors } from './helpers'
 
 test('blocco automatico: 5 minuti di solito, 20 in poltrona', async ({ page }) => {
   const errors = watchErrors(page)
   await page.clock.install({ time: new Date('2026-12-14T08:00:00') })
   await setUpVault(page)
+  await enableLock(page)
   await go(page, '#/pazienti/nuovo')
   await page.getByLabel('Nome', { exact: true }).fill('Ada')
   await page.getByLabel('Cognome').fill('Blocco')
@@ -42,6 +43,7 @@ test('blocco automatico: 5 minuti di solito, 20 in poltrona', async ({ page }) =
 
 test('poltrona: se l’app va in background le note si salvano subito', async ({ page }) => {
   await setUpVault(page)
+  await enableLock(page)
   await go(page, '#/pazienti/nuovo')
   await page.getByLabel('Nome', { exact: true }).fill('Bea')
   await page.getByLabel('Cognome').fill('Sfondo')

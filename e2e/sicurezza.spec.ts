@@ -1,10 +1,11 @@
 import { expect, test } from '@playwright/test'
-import { go, PASS, loadDemo, setUpVault, unlock, watchErrors } from './helpers'
+import { enableLock, go, PASS, loadDemo, setUpVault, unlock, watchErrors } from './helpers'
 
 test('blocco, frase sbagliata, sblocco e recupero con la chiave', async ({ page }) => {
   const errors = watchErrors(page)
   const key = await setUpVault(page)
   await loadDemo(page)
+  await enableLock(page)
 
   // frase troppo corta al primo avvio è già coperta dai test unitari; qui il blocco
   await page.getByRole('button', { name: 'Blocca adesso' }).click()

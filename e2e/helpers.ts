@@ -60,3 +60,11 @@ export async function go(page: Page, hash: string) {
     setTimeout(done, 50)
   }), h)
 }
+
+/** Il blocco all'apertura è facoltativo (spento di serie): lo accende per i test che lo provano. */
+export async function enableLock(page: Page) {
+  await go(page, '/impostazioni#sicurezza')
+  const box = page.getByRole('checkbox', { name: /Chiedi frase segreta o Face ID all'apertura/ })
+  await box.click()
+  await expect(page.getByText("Blocco all'apertura attivo")).toBeVisible({ timeout: 30_000 })
+}

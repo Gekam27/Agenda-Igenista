@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { go, PASS, setUpVault, watchErrors } from './helpers'
+import { enableLock, go, PASS, setUpVault, watchErrors } from './helpers'
 
 /** Face ID con un autenticatore virtuale (WebAuthn + PRF): attiva, blocca, apri col viso, disattiva. */
 test('Face ID: attiva, sblocca, disattiva', async ({ page, browserName }) => {
@@ -15,6 +15,7 @@ test('Face ID: attiva, sblocca, disattiva', async ({ page, browserName }) => {
     },
   })
   await setUpVault(page)
+  await enableLock(page)
   await go(page, '#/impostazioni')
   await page.getByRole('button', { name: 'Attiva Face ID o impronta' }).click()
   const sheet = page.getByRole('dialog')
