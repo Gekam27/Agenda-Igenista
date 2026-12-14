@@ -67,7 +67,7 @@ describe('sblocco con passkey (Face ID)', () => {
     const { store, passphrase } = await freshStore()
     await store.vault.addPasskey(passphrase, fakePasskey())
     const file = await store.backup.exportAll()
-    expect('passkeys' in file.vault).toBe(false)
+    expect('passkeys' in (file.vault as object)).toBe(false)
     expect(JSON.stringify(file)).not.toContain('dekByPasskey')
     await store.backup.importAll(file, { passphrase })
     expect(await store.vault.passkeys()).toEqual([])
