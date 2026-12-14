@@ -3,6 +3,7 @@ import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-d
 import { store, vault } from './data'
 import { ensureDefaultTreatments } from './domain/seed'
 import { startNotificationLoop } from './notifications/client'
+import { refreshMorningPush } from './notifications/push'
 import { startAutoSync } from './sync'
 import { Agenda } from './pages/Agenda'
 import { AiExport } from './pages/AiExport'
@@ -58,6 +59,7 @@ function Gate() {
   }, [])
   useEffect(() => {
     if (unlocked) ensureDefaultTreatments(store).catch(() => {})
+    if (unlocked) refreshMorningPush(store).catch(() => {})
   }, [unlocked])
 
   if (setUp === undefined) return null

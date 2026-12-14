@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { store, vault, MIN_PASSPHRASE_LENGTH, type BackupFile, type Settings as AppSettings } from '../data'
 import { loadDemoData } from '../domain/seed'
 import { notificationPermission, requestPermission, supportsBackgroundNotifications, testNotification } from '../notifications/client'
+import { disablePush, enablePush, pushAvailability, pushWeekdays, refreshMorningPush } from '../notifications/push'
 import { PageHeader, Sheet, useToast } from '../ui/Feedback'
 import { downloadBlob } from '../ui/format'
 import { useAsyncAction, useQuery } from '../ui/hooks'
@@ -123,11 +124,21 @@ function Notifications({ s, save }: { s: AppSettings; save: (p: Partial<AppSetti
   const row = (label: string, enabled: boolean, time: string, key: 'morning' | 'evening' | 'weekly') => (
     <div className="row-between">
       <label className="checkbox grow">
-        <input type="checkbox" checked={enabled} onChange={(e) => save({ [`${key}Enabled`]: e.target.checked } as Partial<AppSettings>)} />
+        <input type="checkbox" checked={enabled} onChange={async (e) => {
+          const on = e.target.checked
+          // Spento il buongiorno: si spegne anche quello che arriva dal cloud.
+          if (key === 'morning' && !on && s.pushMorning) {
+            await disablePush().catch(() => {})
+            await save({ morningEnabled: false, pushMorning: false })
+          } else await save({ [`${key}Enabled`]: on } as Partial<AppSettings>)
+        }} />
         {label}
       </label>
       <input className="input" style={{ width: 132, flex: "none" }} type="time" value={time} aria-label={`Ora: ${label}`}
-        onChange={(e) => save({ [`${key}Time`]: e.target.value } as Partial<AppSettings>)} />
+        onChange={async (e) => {
+          await save({ [`${key}Time`]: e.target.value } as Partial<AppSettings>)
+          if (key === 'morning' && s.pushMorning) refreshMorningPush(store)
+        }} />
     </div>
   )
   return (
@@ -150,13 +161,57 @@ function Notifications({ s, save }: { s: AppSettings; save: (p: Partial<AppSetti
           <Icon name="bell" size={18} /> Attiva le notifiche
         </button>
       )}
-      {perm === 'granted' && !supportsBackgroundNotifications() && (
+      <MorningPush s={s} save={save} />
+      {perm === 'granted' && !supportsBackgroundNotifications() && !s.pushMorning && (
         <p className="muted">
           Su questo telefono le notifiche arrivano quando l’app è aperta o in background. Per riceverle anche ad app
-          chiusa su iPhone servirà il servizio cloud (prossima versione).
+          chiusa attiva qui sopra «Anche ad app chiusa».
         </p>
       )}
     </section>
+  )
+}
+
+/** Notifica del mattino ad app chiusa: arriva dal cloud, utile soprattutto su iPhone. */
+function MorningPush({ s, save }: { s: AppSettings; save: (p: Partial<AppSettings>) => Promise<void> }) {
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const avail = pushAvailability()
+  if (avail === 'not-configured' && !s.pushMorning) return null
+  const toggle = async (on: boolean) => {
+    setBusy(true)
+    setErr('')
+    try {
+      if (on) {
+        await enablePush(s.morningTime, pushWeekdays(await store.studios.list()))
+        await save({ pushMorning: true, morningEnabled: true })
+        toast('Notifica del mattino attiva anche ad app chiusa')
+      } else {
+        await disablePush()
+        await save({ pushMorning: false })
+        toast('Notifica ad app chiusa disattivata')
+      }
+    } catch (e) {
+      setErr((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="stack-sm">
+      <label className="checkbox">
+        <input type="checkbox" checked={!!s.pushMorning} disabled={busy || (avail !== 'ok' && !s.pushMorning)} onChange={(e) => toggle(e.target.checked)} />
+        Buongiorno anche ad app chiusa
+      </label>
+      <p className="muted small">
+        Arriva dal cloud all’ora del mattino, nei giorni in cui sei in studio, con un testo generico: «Il giornale di oggi è pronto».
+        Il server non sa nulla dei tuoi pazienti.
+      </p>
+      {avail === 'install-first' && <p className="soft small">Su iPhone aggiungi prima l’app alla schermata Home (Condividi › Aggiungi a Home) e aprila da lì.</p>}
+      {avail === 'unsupported' && <p className="soft small">Questo browser non supporta le notifiche push.</p>}
+      {err && <p className="error-text small">{err}</p>}
+    </div>
   )
 }
 
