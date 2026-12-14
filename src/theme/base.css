@@ -1317,3 +1317,26 @@ body.chair-on .form-actions {
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
   mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
 }
+
+/* Campo password con l'occhio per mostrarla o nasconderla */
+.password-field {
+  position: relative;
+  display: block;
+}
+.password-field .input {
+  padding-right: calc(var(--touch-min) + 4px);
+}
+.password-field .eye {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: var(--touch-min);
+  height: 100%;
+  min-height: var(--touch-min);
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: none;
+  color: var(--color-text-soft, var(--color-text));
+  cursor: pointer;
+}
