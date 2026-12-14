@@ -9,7 +9,9 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "build:e2e-sync": "VITE_SUPABASE_URL=https://finto.supabase.co VITE_SUPABASE_ANON_KEY=finta vite build --outDir dist-sync",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "@fontsource-variable/besley": "^5.3.1",

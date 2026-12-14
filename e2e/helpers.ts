@@ -11,6 +11,8 @@ export function watchErrors(page: Page): string[] {
     const t = m.text()
     // Il service worker in preview può non registrarsi in modo pulito: non è un bug dell'app.
     if (/service ?worker|sw\.js/i.test(t)) return
+    // risposte HTTP di errore provocate apposta dal test (es. codice sbagliato): le controlla il test stesso
+    if (/^Failed to load resource: the server responded with a status of 4\d\d/.test(t)) return
     errors.push(`console: ${t}`)
   })
   return errors

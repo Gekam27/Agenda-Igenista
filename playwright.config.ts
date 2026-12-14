@@ -2,6 +2,8 @@ import { defineConfig, devices } from '@playwright/test'
 
 // Test end-to-end nel browser, sulla build di produzione (vite preview).
 // Telefono (iPhone-like, viewport 390x844), tema chiaro e scuro.
+const phone = { ...devices['Pixel 7'], viewport: { width: 390, height: 844 } }
+
 export default defineConfig({
   testDir: 'e2e',
   timeout: 90_000,
@@ -17,12 +19,25 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   projects: [
-    { name: 'telefono-chiaro', use: { ...devices['Pixel 7'], viewport: { width: 390, height: 844 }, colorScheme: 'light' } },
-    { name: 'telefono-scuro', use: { ...devices['Pixel 7'], viewport: { width: 390, height: 844 }, colorScheme: 'dark' } },
+    { name: 'telefono-chiaro', testIgnore: /sync\.spec/, use: { ...phone, colorScheme: 'light' } },
+    { name: 'telefono-scuro', testIgnore: /sync\.spec/, use: { ...phone, colorScheme: 'dark' } },
+    // build con il cloud configurato verso un Supabase finto (npm run build:e2e-sync)
+    {
+      name: 'sync',
+      testMatch: /sync\.spec/,
+      use: { ...phone, colorScheme: 'light', baseURL: 'http://localhost:4174/', serviceWorkers: 'block' },
+    },
   ],
-  webServer: {
-    command: 'npx vite preview --host localhost --port 4173 --strictPort',
-    url: 'http://localhost:4173/',
-    reuseExistingServer: !process.env.CI,
-  },
+  webServer: [
+    {
+      command: 'npx vite preview --host localhost --port 4173 --strictPort',
+      url: 'http://localhost:4173/',
+      reuseExistingServer: !process.env.CI,
+    },
+    {
+      command: 'node e2e/serve.mjs dist-sync 4174',
+      url: 'http://localhost:4174/',
+      reuseExistingServer: !process.env.CI,
+    },
+  ],
 })
