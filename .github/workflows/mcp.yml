@@ -2,6 +2,7 @@
 # in Claude Desktop (agenda-igienista.mcpb).
 # Su main lo pubblica nella release "mcp", con un link fisso:
 # https://github.com/Gekam27/Agenda-Igenista/releases/download/mcp/agenda-igienista.mcpb
+# (più agenda-igienista-server.js per ChatGPT e gli altri programmi MCP)
 name: Collegamento AI (MCP)
 on:
   push:
@@ -34,10 +35,15 @@ jobs:
         working-directory: mcp
       - run: npm run pack
         working-directory: mcp
+      # Lo stesso server in un solo file, per ChatGPT e gli altri programmi MCP.
+      - run: cp bundle/server/index.js dist/agenda-igienista-server.js
+        working-directory: mcp
       - uses: actions/upload-artifact@v4
         with:
           name: agenda-igienista-mcpb
-          path: mcp/dist/agenda-igienista.mcpb
+          path: |
+            mcp/dist/agenda-igienista.mcpb
+            mcp/dist/agenda-igienista-server.js
 
   publish:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -54,4 +60,4 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release view mcp >/dev/null 2>&1 || gh release create mcp --title "Collegamento con la tua AI" --notes "File da installare in Claude Desktop: doppio clic su agenda-igienista.mcpb. Istruzioni: mcp/LEGGIMI.md" --target "$GITHUB_SHA"
-          gh release upload mcp agenda-igienista.mcpb --clobber
+          gh release upload mcp agenda-igienista.mcpb agenda-igienista-server.js --clobber

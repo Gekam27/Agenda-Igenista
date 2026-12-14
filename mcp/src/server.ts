@@ -48,7 +48,7 @@ export function createServer(session: Session, unlockPage: UnlockPage): McpServe
       return 'Non è stata indicata la cartella dei backup. Nelle impostazioni dell’estensione "Agenda Igienista" scegli la cartella dove salvi i file .agenda.'
     }
     if (!loc) {
-      return `Nella cartella indicata (${session.config.source}) non c’è nessun backup .agenda. Dall’app sul telefono: Impostazioni → Esporta backup, poi copia il file in quella cartella.`
+      return `Nella cartella indicata (${session.config.source}) non c’è nessun backup .agenda. Dall’app sul telefono: Impostazioni → Fai il backup adesso, poi copia il file in quella cartella.`
     }
     // Apre il browser al massimo una volta al minuto, per non tempestare l'utente.
     let url: string
