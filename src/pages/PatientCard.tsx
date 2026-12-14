@@ -11,6 +11,12 @@ import { StudioBadge, StudioChip } from '../ui/studio'
 import { useObjectUrl, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { prepareImage } from '../ui/images'
+import { TreatmentChip } from '../ui/TreatmentChip'
+
+/** Minuscola dopo i due punti, senza toccare sigle come "RX" o "OPT". */
+function lcFirst(t: string): string {
+  return /^[A-ZÀ-Ý][a-zà-ÿ]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t
+}
 
 const KIND_LABEL: Record<PhotoKind, string> = {
   profilo: 'Profilo',
@@ -83,7 +89,7 @@ export function PatientCard() {
 
       {(patient.allergies || patient.medicalNotes) && (
         <section className="callout callout-danger" aria-label="Avvertenze">
-          <p className="callout-title">Attenzione</p>
+          <p className="callout-title"><Icon name="attenzione" size={20} strokeWidth={2} /> Attenzione</p>
           {patient.allergies && <p className="small"><span className="strong">Allergie:</span> {patient.allergies}</p>}
           {patient.medicalNotes && <p className="small pre-line">{patient.medicalNotes}</p>}
         </section>
@@ -134,7 +140,17 @@ export function PatientCard() {
                   {i < shownVisits.length - 1 && <div className="timeline-line" />}
                 </div>
                 <div className="timeline-body">
-                  <p className="serif strong" style={{ fontSize: 18 }}>{capitalize(formatDate(v.date))}{t ? ` · ${t.name}` : ''}{v.studioId ? ` · ${studios.get(v.studioId)?.name ?? ''}` : ''}</p>
+                  <p className="visit-date">{capitalize(formatDate(v.date))}</p>
+                  {(t || v.studioId) && (
+                    <div className="row wrap" style={{ gap: 8 }}>
+                      {t && <TreatmentChip treatment={t} />}
+                      {v.studioId && studios.get(v.studioId) && (
+                        <span className="row visit-studio" style={{ gap: 5 }}>
+                          <StudioBadge studio={studios.get(v.studioId)} size={16} /> {studios.get(v.studioId)!.name}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   {v.notes && <p className="quote pre-line">“{v.notes}”</p>}
                   {(v.plaqueIndex != null || v.bleedingIndex != null) && (
                     <p className="muted">
@@ -144,7 +160,7 @@ export function PatientCard() {
                     </p>
                   )}
                   {v.probing && <p className="muted pre-line">Sondaggio: {v.probing}</p>}
-                  {v.nextTime && <p className="small" style={{ color: 'var(--color-warning-text)' }}>Prossima volta: {v.nextTime}</p>}
+                  {v.nextTime && <p className="small" style={{ color: 'var(--color-warning-text)' }}>Prossima volta: {lcFirst(v.nextTime)}</p>}
                 </div>
               </Link>
             )
@@ -156,9 +172,13 @@ export function PatientCard() {
           </button>
         )}
         {appts.some((a) => a.status === 'non_presentato') && (
-          <p className="muted">
-            Non presentato: {appts.filter((a) => a.status === 'non_presentato').map((a) => formatShort(a.date)).join(', ')}
-          </p>
+          <div className="row wrap" style={{ gap: 6 }}>
+            {appts.filter((a) => a.status === 'non_presentato').map((a) => (
+              <span key={a.id} className="chip chip-critical">
+                <Icon name="non-presentato" size={14} strokeWidth={2} /> Non presentato · {formatShort(a.date)}
+              </span>
+            ))}
+          </div>
         )}
       </section>
 
@@ -175,7 +195,7 @@ function Info({ label, value, href }: { label: string; value?: string; href?: st
   return (
     <div>
       <p className="muted" style={{ fontSize: 12 }}>{label}</p>
-      {href ? <a href={href} className="strong small">{value}</a> : <p className="small" style={{ fontWeight: 500 }}>{value || '—'}</p>}
+      {href ? <a href={href} className="info-value">{value}</a> : <p className="info-value">{value || '—'}</p>}
     </div>
   )
 }
@@ -207,45 +227,74 @@ function ProfilePhoto({ patientId }: { patientId: string }) {
 function PhotoSection({ patientId, photos, profilePhotoId }: { patientId: string; photos: Photo[]; profilePhotoId?: string }) {
   const input = useRef<HTMLInputElement>(null)
   const [kind, setKind] = useState<PhotoKind>('intraorale')
+  const [pending, setPending] = useState<File[]>()
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState<Photo>()
   const toast = useToast()
-  const onFiles = async (files: FileList | null) => {
-    if (!files?.length) return
+  // Il tipo si sceglie dopo lo scatto, in un foglio che compare subito.
+  const save = async () => {
+    if (!pending?.length) return
     setBusy(true)
     try {
-      for (const f of Array.from(files)) {
+      for (const f of pending) {
         const { image, thumb } = await prepareImage(f)
         await store.photos.add({ patientId, kind, date: today(), image, thumb })
       }
-      toast(files.length === 1 ? 'Foto aggiunta' : `${files.length} foto aggiunte`)
+      toast(pending.length === 1 ? 'Foto aggiunta' : `${pending.length} foto aggiunte`)
+      setPending(undefined)
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Errore con la foto')
     } finally {
       setBusy(false)
-      if (input.current) input.current.value = ''
     }
   }
+  const pick = () => input.current?.click()
   const list = photos.filter((p) => p.id !== profilePhotoId)
   return (
     <section className="box">
       <div className="row-between">
         <p className="eyebrow">Foto e documenti</p>
-        <span className="muted">{list.length}</span>
+        {list.length > 0 && (
+          <button type="button" className="btn btn-ghost small" onClick={pick}><Icon name="plus" size={18} /> Aggiungi</button>
+        )}
       </div>
-      <div className="row" style={{ gap: 8 }}>
-        <select className="input" style={{ flex: 1 }} value={kind} onChange={(e) => setKind(e.target.value as PhotoKind)} aria-label="Tipo di foto">
-          {PHOTO_KINDS.filter((k) => k !== 'profilo').map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
-        </select>
-        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => input.current?.click()}>
-          <Icon name="camera" size={18} /> {busy ? 'Salvo…' : 'Aggiungi'}
-        </button>
-        <input ref={input} type="file" accept="image/*" multiple hidden onChange={(e) => onFiles(e.target.files)} />
-      </div>
-      {list.length > 0 && (
+      <input
+        ref={input}
+        type="file"
+        accept="image/*"
+        multiple
+        hidden
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? [])
+          e.target.value = ''
+          if (files.length) setPending(files)
+        }}
+      />
+      {list.length > 0 ? (
         <div className="grid-3">
           {list.map((p) => <PhotoTile key={p.id} photo={p} onOpen={() => setOpen(p)} />)}
         </div>
+      ) : (
+        <div className="empty-state">
+          <span className="empty-icon"><Icon name="foto" size={24} /></span>
+          <p className="strong">Ancora nessuna foto</p>
+          <p className="muted">Foto intraorali, radiografie e documenti restano cifrati su questo telefono.</p>
+          <button type="button" className="btn" onClick={pick}><Icon name="camera" size={18} /> Aggiungi foto</button>
+        </div>
+      )}
+      {pending && (
+        <Sheet title={pending.length === 1 ? 'Che foto è?' : `Che foto sono? (${pending.length})`} onClose={() => !busy && setPending(undefined)}>
+          <div className="segmented" role="radiogroup" aria-label="Tipo di foto">
+            {PHOTO_KINDS.filter((k) => k !== 'profilo').map((k) => (
+              <button key={k} type="button" role="radio" aria-checked={kind === k} className={`btn ${kind === k ? 'btn-dark' : ''}`} onClick={() => setKind(k)}>
+                {KIND_LABEL[k]}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="btn btn-primary btn-block" disabled={busy} onClick={save}>
+            {busy ? 'Salvo…' : 'Salva'}
+          </button>
+        </Sheet>
       )}
       {open && <PhotoViewer photo={open} onClose={() => setOpen(undefined)} />}
     </section>

@@ -68,7 +68,7 @@ export function Agenda() {
       </div>
 
       {(studios?.length ?? 0) > 1 && (
-        <div className="segmented" role="group" aria-label="Filtra per studio">
+        <div className="segmented studio-filter" role="group" aria-label="Filtra per studio">
           <button type="button" className={`btn ${!studioId ? 'btn-dark' : ''}`} aria-pressed={!studioId} onClick={() => set({ studio: '' })}>
             Tutti
           </button>
