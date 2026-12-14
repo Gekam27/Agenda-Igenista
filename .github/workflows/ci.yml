@@ -18,3 +18,62 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Il browser si tiene in cache; le librerie di sistema ci sono già sui runner ubuntu
+      # (apt a volte è lentissimo: si usa solo se il browser non parte).
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - run: npx playwright install chromium
+      - run: npm run build
+      - run: npm run build:e2e-sync
+      - run: npx playwright test e2e/giornata.spec.ts --project=telefono-chiaro --retries=0 --reporter=dot || npx playwright install-deps chromium
+      - run: npx playwright test
+      - name: Dettagli dei test falliti
+        if: failure()
+        run: for f in test-results/*/error-context.md; do echo "=== $f"; sed -n '/^# Page snapshot/,/^# Test source/p' "$f" | grep -v ' img' | head -120; done
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+  e2e-iphone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      E2E_IPHONE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps webkit
+      - run: npm run build
+      - run: npm run build:e2e-sync
+      - run: npx playwright test --project=iphone
+      - name: Dettagli dei test falliti
+        if: failure()
+        run: for f in test-results/*/error-context.md; do echo "=== $f"; sed -n '/^# Page snapshot/,/^# Test source/p' "$f" | grep -v ' img' | head -120; done
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report-iphone
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7

@@ -51,8 +51,11 @@ function appendLine(notes: string, line: string): string {
  */
 export function Chair() {
   const { id: patientId = '' } = useParams()
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const apptId = params.get('appt') ?? undefined
+  // Seduta senza appuntamento: dopo il primo salvataggio l'id della visita va nell'indirizzo,
+  // così dopo un blocco automatico (o una ricarica) si riapre la stessa seduta e non una vuota.
+  const visitId = params.get('visita') ?? undefined
   const navigate = useNavigate()
   const toast = useToast()
   useWakeLock()
@@ -71,14 +74,18 @@ export function Chair() {
       apptId ? store.appointments.get(apptId) : Promise.resolve(undefined),
       store.settings.get(),
     ])
-    const existing = apptId ? await store.visits.byAppointment(apptId) : undefined
+    const existing = apptId
+      ? await store.visits.byAppointment(apptId)
+      : visitId
+        ? await store.visits.get(visitId).then((v) => (v?.patientId === patientId ? v : undefined))
+        : undefined
     const date = appt?.date ?? today()
     const all = await store.visits.byPatient(patientId)
     const last = all.find((v) => v.date < date && v.id !== existing?.id)
     const lastPerio = all.find((v) => v.date < date && v.id !== existing?.id && hasPerioData(v.perio))
     const treatment = appt ? await store.treatmentTypes.get(appt.treatmentTypeId) : undefined
     return { patient, appt, settings, existing, last, lastPerio, treatment }
-  }, [patientId, apptId])
+  }, [patientId, apptId, visitId])
 
   const [form, setForm] = useState<Partial<Visit>>()
   const [dirty, setDirty] = useState(false)
@@ -106,7 +113,10 @@ export function Chair() {
     )
   }, [data, form, patientId])
 
+  // Conta le modifiche: un salvataggio finito non deve «pulire» quelle fatte mentre salvava.
+  const edits = useRef(0)
   const upd = useCallback((p: Partial<Visit>) => {
+    edits.current++
     setForm((f) => ({ ...f, ...p }))
     setDirty(true)
   }, [])
@@ -116,24 +126,49 @@ export function Chair() {
   const persist = useCallback((f: Partial<Visit>) => {
     const run = queue.current.catch(() => {}).then(async () => {
       const v = await store.visits.save({ ...(f as Visit), id: savedId.current ?? f.id, notes: f.notes ?? '', perio: hasPerioData(f.perio) ? f.perio : undefined })
+      if (!savedId.current && !apptId) setParams({ visita: v.id }, { replace: true })
       savedId.current = v.id
       setSaved(true)
       return v
     })
     queue.current = run
     return run
-  }, [])
+  }, [apptId, setParams])
+
+  // Se l'app va in background (telefono bloccato, altra app) si salva subito:
+  // in background i timer si fermano e dopo 1 minuto l'app si blocca.
+  const latest = useRef({ form, dirty })
+  useEffect(() => {
+    latest.current = { form, dirty }
+  }, [form, dirty])
+  useEffect(() => {
+    const flush = (e: Event) => {
+      const { form: f, dirty: d } = latest.current
+      if ((e.type === 'pagehide' || document.visibilityState === 'hidden') && f && d) {
+        const at = edits.current
+        persist(f).then(() => { if (edits.current === at) setDirty(false) }, () => {})
+      }
+    }
+    document.addEventListener('visibilitychange', flush)
+    window.addEventListener('pagehide', flush)
+    return () => {
+      document.removeEventListener('visibilitychange', flush)
+      window.removeEventListener('pagehide', flush)
+    }
+  }, [persist])
 
   // Salvataggio automatico 1,5 s dopo l'ultima modifica.
   useEffect(() => {
     if (!dirty || !form) return
     const t = window.setTimeout(() => {
-      persist(form).then(() => setDirty(false), () => {})
+      const at = edits.current
+      persist(form).then(() => { if (edits.current === at) setDirty(false) }, () => {})
     }, 1500)
     return () => window.clearTimeout(t)
   }, [form, dirty, persist])
 
   const dict = useDictation(useCallback((text: string) => setForm((f) => {
+    edits.current++
     setDirty(true)
     const notes = f?.notes ?? ''
     return { ...f, notes: notes && !/[\s\n]$/.test(notes) ? `${notes} ${text}` : notes + text }

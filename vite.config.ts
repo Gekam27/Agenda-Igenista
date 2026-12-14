@@ -102,6 +102,6 @@ export default defineConfig(({ mode }) => ({
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
     // mcp/ ha i suoi test e le sue dipendenze (cd mcp && npm test).
-    exclude: [...configDefaults.exclude, 'mcp/**'],
+    exclude: [...configDefaults.exclude, 'mcp/**', 'e2e/**'],
   },
 }))

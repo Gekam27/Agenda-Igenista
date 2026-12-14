@@ -40,7 +40,10 @@ export function AiExport() {
   const patientId = params.get('paziente') ?? undefined
   const scope = (params.get('tipo') as AiScope | null) ?? (patientId ? 'paziente' : 'giorno')
   const date = params.get('data') ?? today()
-  const [request, setRequest] = useState(AI_PROMPTS[scope][0])
+  // La domanda vale per il tipo scelto: cambiando tipo (anche da un link) torna quella proposta.
+  const [custom, setCustom] = useState<{ scope: AiScope; text: string }>()
+  const request = custom?.scope === scope ? custom.text : AI_PROMPTS[scope][0]
+  const setRequest = (text: string) => setCustom({ scope, text })
 
   const set = (next: Record<string, string>) => {
     const p = new URLSearchParams(params)
@@ -97,7 +100,7 @@ export function AiExport() {
         {(['giorno', 'settimana', ...(patientId ? (['paziente'] as const) : [])] as AiScope[]).map((s) => (
           <button key={s} type="button" role="radio" aria-checked={scope === s} className={`btn ${scope === s ? 'btn-dark' : ''}`} onClick={() => {
               set({ tipo: s })
-              setRequest(AI_PROMPTS[s][0])
+              setCustom(undefined)
             }}>
             {SCOPE_LABEL[s]}
           </button>
