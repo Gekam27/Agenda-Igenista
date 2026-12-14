@@ -73,11 +73,12 @@ export function PatientCard() {
 
   return (
     <main className="page">
-      <div className="row-between">
-        <button className="btn btn-ghost" onClick={() => navigate(-1)}><Icon name="back" size={18} /> Indietro</button>
+      {/* Pulsanti compatti: con il font di iPhone i tre in riga uscivano dallo schermo */}
+      <div className="row-between" style={{ gap: 8 }}>
+        <button className="btn btn-ghost" style={{ paddingInline: 4 }} onClick={() => navigate(-1)}><Icon name="back" size={18} /> Indietro</button>
         <div className="row" style={{ gap: 8 }}>
-          <Link className="btn" to={`/pazienti/${id}/vista`} aria-label="Mostra al paziente"><Icon name="mostra" size={18} /> Mostra</Link>
-          <Link className="btn" to={`/pazienti/${id}/modifica`}><Icon name="edit" size={18} /> Modifica</Link>
+          <Link className="btn" style={{ paddingInline: 12 }} to={`/pazienti/${id}/vista`} aria-label="Mostra al paziente"><Icon name="mostra" size={18} /> Mostra</Link>
+          <Link className="btn" style={{ paddingInline: 12 }} to={`/pazienti/${id}/modifica`}><Icon name="edit" size={18} /> Modifica</Link>
         </div>
       </div>
 
