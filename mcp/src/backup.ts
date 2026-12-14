@@ -20,7 +20,7 @@ import {
   importRawKey,
   type KdfParams,
 } from '../../src/data/crypto/crypto'
-import type { Appointment, BackupFile, Patient, Settings, Studio, TreatmentType, Visit } from '../../src/data/types'
+import type { AiNote, Appointment, BackupFile, Patient, Settings, Studio, TreatmentType, Visit } from '../../src/data/types'
 
 /** Dati decifrati, tutti in memoria. Le foto non vengono mai lette. */
 export interface Dataset {
@@ -30,6 +30,7 @@ export interface Dataset {
   patients: Patient[]
   appointments: Appointment[]
   visits: Visit[]
+  aiNotes: AiNote[]
   settings?: Partial<Settings>
 }
 
@@ -40,13 +41,13 @@ interface VaultRecordLike {
   dekByRecovery: string
 }
 
-interface Row {
+export interface Row {
   id: string
   payload: string
   [plain: string]: unknown
 }
 
-const TABLES = ['studios', 'treatmentTypes', 'patients', 'appointments', 'visits'] as const
+export const TABLES = ['studios', 'treatmentTypes', 'patients', 'appointments', 'visits', 'aiNotes'] as const
 const WRAP_AAD = aad('vault', 'dek')
 
 /** File di backup troppo grandi non si aprono (limite di sicurezza: 200 MB). */
@@ -131,25 +132,32 @@ export async function decryptBackup(file: BackupFile, dek: CryptoKey): Promise<D
   } catch {
     throw new WrongSecretError()
   }
+  return decodeTables(tables, dek, file.exportedAt, (tables.settings as unknown as Partial<Settings>[] | undefined)?.[0])
+}
+
+/** Righe come in IndexedDB (colonne in chiaro + `payload` cifrato) → oggetti completi. */
+export async function decodeRow(table: string, row: Row, dek: CryptoKey): Promise<Record<string, unknown>> {
+  const { payload, ...plain } = row
+  const secret = await decryptJson<Record<string, unknown>>(dek, payload, aad(table, row.id))
+  return { ...secret, ...plain }
+}
+
+export async function decodeTables(
+  tables: Record<string, Row[] | undefined>,
+  dek: CryptoKey,
+  exportedAt: string,
+  settings?: Partial<Settings>,
+): Promise<Dataset> {
   const out: Record<string, unknown[]> = {}
-  for (const t of TABLES) {
-    const rows = tables[t] ?? []
-    out[t] = await Promise.all(
-      rows.map(async (row) => {
-        const { payload, ...plain } = row
-        const secret = await decryptJson<Record<string, unknown>>(dek, payload, aad(t, row.id))
-        return { ...secret, ...plain }
-      }),
-    )
-  }
-  const settings = (tables.settings as unknown as Partial<Settings>[] | undefined)?.[0]
+  for (const t of TABLES) out[t] = await Promise.all((tables[t] ?? []).map((row) => decodeRow(t, row, dek)))
   return {
-    exportedAt: file.exportedAt,
+    exportedAt,
     studios: out.studios as Studio[],
     treatmentTypes: out.treatmentTypes as TreatmentType[],
     patients: out.patients as Patient[],
     appointments: out.appointments as Appointment[],
     visits: out.visits as Visit[],
+    aiNotes: out.aiNotes as AiNote[],
     settings,
   }
 }
