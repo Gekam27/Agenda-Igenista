@@ -125,6 +125,21 @@ export async function deriveFromRecoveryKey(recoveryKey: string, salt: string): 
   )
 }
 
+/**
+ * Chiave che incarta la DEK a partire dall'uscita PRF di una passkey (32 byte
+ * casuali generati dall'autenticatore, mai salvati): basta HKDF.
+ */
+export async function deriveFromPrf(prfOutput: Uint8Array<ArrayBuffer>, salt: string): Promise<CryptoKey> {
+  const base = await subtle.importKey('raw', prfOutput, 'HKDF', false, ['deriveKey'])
+  return subtle.deriveKey(
+    { name: 'HKDF', hash: 'SHA-256', salt: fromB64Url(salt), info: enc.encode('agenda-igienista passkey v1') },
+    base,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt'],
+  )
+}
+
 // Alfabeto Crockford base32: niente I, L, O, U per evitare errori di lettura su carta.
 const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 
