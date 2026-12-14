@@ -165,10 +165,13 @@ describe('server MCP', () => {
 
     const form = await fetch(url)
     expect(form.headers.get('content-security-policy')).toContain("default-src 'none'")
+    // Con no-referrer i browser mandano "Origin: null" e il modulo verrebbe rifiutato.
+    expect(form.headers.get('referrer-policy')).toBe('same-origin')
     const ok = await fetch(`${url}/sblocca`, {
       method: 'POST',
       redirect: 'manual',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      // Come un browser vero: Origin della pagina stessa.
+      headers: { Origin: new URL(url).origin, 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ segreto: PASS, tipo: 'frase' }),
     })
     expect(ok.status).toBe(303)
