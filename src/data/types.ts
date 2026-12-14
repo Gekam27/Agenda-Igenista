@@ -260,6 +260,10 @@ export interface ShareRecord extends BaseRecord {
   linkId?: string
   linkExpiresAt?: ISODateTime
   linkRevokedAt?: ISODateTime
+  /** Aperture massime del link. */
+  linkMaxOpens?: number
+  /** PIN del link (da dire a voce): resta qui, cifrato, se serve ripeterlo. */
+  linkPin?: string
 }
 
 export const SIGNER_ROLES = ['paziente', 'genitore', 'tutore'] as const
