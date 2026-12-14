@@ -19,8 +19,9 @@ test('appuntamento: sposta, non presentato, annulla', async ({ page }) => {
   await page.getByRole('textbox', { name: 'Giorno' }).fill('2026-12-15')
   await page.getByLabel('Ora').fill('18:00')
   await page.getByRole('button', { name: /Salva|Aggiungi/ }).click()
+  await expect(page).not.toHaveURL(/appuntamento\//)
   await go(page, '#/')
-  await expect(day.getByText(name)).toBeHidden()
+  await expect(day.getByRole('button', { name: new RegExp(name) })).toBeHidden()
   await go(page, '#/giorno/2026-12-15')
   await expect(day.getByText(name)).toBeVisible()
   await expect(day.getByText('18:00', { exact: true })).toBeVisible()
@@ -36,7 +37,7 @@ test('appuntamento: sposta, non presentato, annulla', async ({ page }) => {
   // annulla: sparisce dal giorno
   await day.getByRole('button', { name: new RegExp(name) }).click()
   await page.getByRole('button', { name: 'Annulla appuntamento' }).click()
-  await expect(day.getByText(name)).toBeHidden()
+  await expect(day.getByRole('button', { name: new RegExp(name) })).toBeHidden()
   expect(errors).toEqual([])
 })
 

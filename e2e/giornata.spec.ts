@@ -12,7 +12,7 @@ test('studio, paziente, appuntamento e seduta da zero', async ({ page }) => {
   await page.getByLabel('Nome').fill('Studio Test')
   await page.getByLabel('Indirizzo').fill('Via Verdi 1, Milano')
   await page.getByRole('button', { name: 'Salva' }).click()
-  await expect(page.getByText('Studio Test')).toBeVisible()
+  await expect(page.getByText('Studio Test').first()).toBeVisible()
 
   await go(page, '#/pazienti/nuovo')
   await page.getByLabel('Nome', { exact: true }).fill('Anna')
@@ -28,6 +28,7 @@ test('studio, paziente, appuntamento e seduta da zero', async ({ page }) => {
   await page.getByRole('button', { name: /Anna Prova/ }).first().click()
   await page.getByLabel('Ora').fill('10:30')
   await page.getByRole('button', { name: 'Aggiungi' }).click()
+  await expect(page).not.toHaveURL(/appuntamento\//)
 
   // compare in Oggi con l'avvertenza allergia
   await go(page, '#/')

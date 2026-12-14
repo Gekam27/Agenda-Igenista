@@ -48,6 +48,7 @@ test('richiami: WhatsApp e appuntamento nel giorno proposto', async ({ page }) =
   await expect(page.getByText('Anna Richiamo')).toBeVisible()
   await expect(page.getByRole('alert')).toBeHidden() // il posto proposto è libero
   await page.getByRole('button', { name: 'Aggiungi' }).click()
+  await expect(page).not.toHaveURL(/appuntamento\//)
   await go(page, '#/richiami')
   await expect(page.locator('.card', { hasText: 'Richiamo Anna' })).toBeHidden()
   expect(errors).toEqual([])
