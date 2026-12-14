@@ -70,7 +70,7 @@ export function SetupScreen({ onDone }: { onDone: (recoveryKey: string | null) =
       </button>
       {cloudConfigured() && (
         <button type="button" className="btn btn-ghost" onClick={() => setJoin(true)}>
-          Uso già l'app su un altro telefono (sincronizzazione)
+          Uso già l'app su un altro dispositivo (telefono, iPad o computer)
         </button>
       )}
     </Shell>
