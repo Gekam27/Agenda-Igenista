@@ -10,7 +10,6 @@ test('appuntamento: sposta, non presentato, annulla', async ({ page }) => {
   const day = page.getByRole('region', { name: 'La giornata' })
   const cards = day.locator('.day-line')
   await expect(cards.first()).toBeVisible()
-  const n = await cards.count()
   const name = (await cards.first().locator('p.strong').nth(1).textContent())!
 
   // sposta a domani alle 18
@@ -21,7 +20,7 @@ test('appuntamento: sposta, non presentato, annulla', async ({ page }) => {
   await page.getByLabel('Ora').fill('18:00')
   await page.getByRole('button', { name: /Salva|Aggiungi/ }).click()
   await page.goto('./#/')
-  await expect(cards).toHaveCount(n - 1)
+  await expect(day.getByText(name)).toBeHidden()
   await page.goto('./#/giorno/2026-12-15')
   await expect(day.getByText(name)).toBeVisible()
   await expect(day.getByText('18:00', { exact: true })).toBeVisible()
