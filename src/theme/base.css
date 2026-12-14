@@ -879,3 +879,14 @@ textarea.input {
   width: 1px;
   margin-left: calc(var(--space-5) - 6px - 1px);
 }
+
+/* Giornale letto ad alta voce */
+.listen-btn {
+  align-self: flex-start;
+  gap: 8px;
+}
+.listen-btn[aria-pressed="true"] {
+  background: var(--inverse);
+  color: var(--on-inverse);
+  border-color: var(--inverse);
+}
