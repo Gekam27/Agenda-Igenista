@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { store, vault, MIN_PASSPHRASE_LENGTH, type BackupFile, type Settings as AppSettings } from '../data'
 import { loadDemoData } from '../domain/seed'
@@ -20,9 +20,15 @@ export function Settings() {
   const { data: s } = useQuery(() => store.settings.get(), [])
   const toast = useToast()
   const { hash } = useLocation()
+  // Scorre alla sezione del link (#backup, #demo…) UNA volta sola, appena la pagina è pronta.
+  // Prima scorreva a ogni salvataggio: toccando voce o velocità si finiva in fondo alla pagina.
+  const scrolledFor = useRef<string | null>(null)
+  const ready = !!s
   useEffect(() => {
-    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' })
-  }, [hash, s])
+    if (!ready || !hash || scrolledFor.current === hash) return
+    scrolledFor.current = hash
+    document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' })
+  }, [hash, ready])
   if (!s) return <main className="page" aria-busy="true" />
   const save = async (patch: Partial<AppSettings>) => {
     await store.settings.save({ ...s, ...patch })
