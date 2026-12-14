@@ -13,6 +13,7 @@ import { speak, speechAvailable, useItalianVoices } from '../ui/speech'
 import { createPasskey, isCancel, passkeySupport, PasskeyUnsupportedError } from '../platform/passkey'
 import { SyncSection } from './Sync'
 import { syncNow } from '../sync'
+import { NativeDateTime } from '../ui/NativeDateTime'
 
 export function Settings() {
   const { data: s } = useQuery(() => store.settings.get(), [])
@@ -127,7 +128,7 @@ function Notifications({ s, save }: { s: AppSettings; save: (p: Partial<AppSetti
         <input type="checkbox" checked={enabled} onChange={(e) => save({ [`${key}Enabled`]: e.target.checked } as Partial<AppSettings>)} />
         {label}
       </label>
-      <input className="input" style={{ width: 132, flex: "none" }} type="time" lang="it-IT" value={time} aria-label={`Ora: ${label}`}
+      <NativeDateTime className="input" style={{ width: 132, flex: "none" }} type="time" value={time} aria-label={`Ora: ${label}`}
         onChange={(e) => save({ [`${key}Time`]: e.target.value } as Partial<AppSettings>)} />
     </div>
   )

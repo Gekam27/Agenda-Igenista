@@ -9,6 +9,7 @@ import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { PerioEditor } from '../ui/perio/PerioEditor'
 import { hasPerioData, perioSummary } from '../domain/perio'
+import { NativeDateTime } from '../ui/NativeDateTime'
 
 /** Richiamo tra N mesi da una data, come 'YYYY-MM'. */
 function recallIn(date: string, months: number): string {
@@ -108,7 +109,7 @@ export function VisitForm() {
         <div className="grid-2">
           <label className="field">
             <span>Data</span>
-            <input className="input" type="date" lang="it-IT" value={form.date} onChange={(e) => upd({ date: e.target.value })} required />
+            <NativeDateTime className="input" type="date" value={form.date} onChange={(e) => upd({ date: e.target.value })} required />
           </label>
           <label className="field">
             <span>Tipo di seduta</span>
