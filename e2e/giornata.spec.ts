@@ -12,6 +12,7 @@ test('studio, paziente, appuntamento e seduta da zero', async ({ page }) => {
   await page.getByLabel('Nome').fill('Studio Test')
   await page.getByLabel('Indirizzo').fill('Via Verdi 1, Milano')
   await page.getByRole('button', { name: 'Salva' }).click()
+  await expect(page).not.toHaveURL(/studi\/nuovo/)
   await expect(page.getByText('Studio Test').first()).toBeVisible()
 
   await go(page, '#/pazienti/nuovo')
