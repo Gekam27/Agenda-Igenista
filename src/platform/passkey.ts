@@ -71,7 +71,7 @@ function deviceLabel(): string {
   if (/Android/.test(ua)) return 'Android'
   if (/Macintosh/.test(ua)) return 'Mac'
   if (/Windows/.test(ua)) return 'Windows'
-  return 'Questo dispositivo'
+  return 'questo dispositivo'
 }
 
 /**
