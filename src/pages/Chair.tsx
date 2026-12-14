@@ -135,6 +135,28 @@ export function Chair() {
     return run
   }, [apptId, setParams])
 
+  // Se l'app va in background (telefono bloccato, altra app) si salva subito:
+  // in background i timer si fermano e dopo 1 minuto l'app si blocca.
+  const latest = useRef({ form, dirty })
+  useEffect(() => {
+    latest.current = { form, dirty }
+  }, [form, dirty])
+  useEffect(() => {
+    const flush = (e: Event) => {
+      const { form: f, dirty: d } = latest.current
+      if ((e.type === 'pagehide' || document.visibilityState === 'hidden') && f && d) {
+        const at = edits.current
+        persist(f).then(() => { if (edits.current === at) setDirty(false) }, () => {})
+      }
+    }
+    document.addEventListener('visibilitychange', flush)
+    window.addEventListener('pagehide', flush)
+    return () => {
+      document.removeEventListener('visibilitychange', flush)
+      window.removeEventListener('pagehide', flush)
+    }
+  }, [persist])
+
   // Salvataggio automatico 1,5 s dopo l'ultima modifica.
   useEffect(() => {
     if (!dirty || !form) return

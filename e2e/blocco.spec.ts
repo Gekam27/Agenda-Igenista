@@ -39,3 +39,25 @@ test('blocco automatico: 5 minuti di solito, 20 in poltrona', async ({ page }) =
   await expect(page.getByText(/Nota prima della pausa e dopo\./)).toBeVisible()
   expect(errors).toEqual([])
 })
+
+test('poltrona: se l’app va in background le note si salvano subito', async ({ page }) => {
+  await setUpVault(page)
+  await page.goto('./#/pazienti/nuovo')
+  await page.getByLabel('Nome', { exact: true }).fill('Bea')
+  await page.getByLabel('Cognome').fill('Sfondo')
+  await page.getByRole('button', { name: 'Salva' }).click()
+  await expect(page.getByRole('heading', { name: 'Bea Sfondo' })).toBeVisible()
+  const pid = page.url().split('#/pazienti/')[1]
+  await page.goto(`./#/pazienti/${pid}/poltrona`)
+  await page.getByRole('textbox', { name: 'Note della seduta' }).fill('Scritta un attimo prima di uscire')
+  // subito in background (prima del salvataggio automatico), poi ricarica
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await page.waitForTimeout(800)
+  await page.reload()
+  await unlock(page)
+  await page.goto(`./#/pazienti/${pid}`)
+  await expect(page.getByText(/Scritta un attimo prima di uscire/)).toBeVisible({ timeout: 30_000 })
+})
