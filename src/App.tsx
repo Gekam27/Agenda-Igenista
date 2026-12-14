@@ -4,6 +4,7 @@ import { store, vault } from './data'
 import { ensureDefaultTreatments } from './domain/seed'
 import { startNotificationLoop } from './notifications/client'
 import { Agenda } from './pages/Agenda'
+import { Chair } from './pages/Chair'
 import { AppointmentForm } from './pages/AppointmentForm'
 import { RecoveryKeyScreen, SetupScreen, UnlockScreen } from './pages/Lock'
 import { Oggi } from './pages/Oggi'
@@ -59,6 +60,7 @@ function Gate() {
         <Route path="/pazienti/:id/modifica" element={<PatientForm />} />
         <Route path="/pazienti/:id/visita" element={<VisitForm />} />
         <Route path="/pazienti/:id/visita/:visitId" element={<VisitForm />} />
+        <Route path="/pazienti/:id/poltrona" element={<Chair />} />
         <Route path="/studi" element={<StudioList />} />
         <Route path="/studi/nuovo" element={<StudioForm />} />
         <Route path="/studi/:id" element={<StudioForm />} />

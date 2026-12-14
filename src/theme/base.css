@@ -952,4 +952,286 @@ textarea.input {
   font-size: 22px;
   line-height: 1.15;
   text-wrap: balance;
+/* Sondaggio parodontale */
+.perio-chart {
+  overflow-x: auto;
+  margin: 0 calc(-1 * var(--space-4));
+  padding: 0 var(--space-4);
+  -webkit-overflow-scrolling: touch;
+}
+.perio-chart svg {
+  display: block;
+  width: 100%;
+  min-width: 600px;
+  height: auto;
+}
+.pc-side {
+  font: 700 10px var(--font-ui);
+  fill: var(--color-text-muted);
+}
+.pc-body {
+  fill: var(--color-surface);
+  stroke: var(--color-border-strong);
+  stroke-width: 1;
+  cursor: pointer;
+}
+.pc-body.pc-missing {
+  fill: none;
+  stroke-dasharray: 3 3;
+}
+.pc-body.pc-current {
+  stroke: var(--focus);
+  stroke-width: 2.5;
+}
+.pc-num {
+  font: 600 12px var(--font-ui);
+  fill: var(--color-text);
+  text-anchor: middle;
+  cursor: pointer;
+  user-select: none;
+}
+.pc-site {
+  cursor: pointer;
+}
+.pc-cell {
+  stroke: none;
+}
+.pc-val {
+  font: 700 11px var(--font-ui);
+  text-anchor: middle;
+  fill: var(--ink);
+  pointer-events: none;
+}
+.pc-none { fill: var(--sunken); }
+.pc-healthy { fill: var(--good-soft); }
+.pc-moderate { fill: var(--warning-mark); }
+.pc-deep { fill: var(--critical); }
+.pc-deep + .pc-val { fill: #fff; }
+.pc-trend-better { fill: var(--good); }
+.pc-trend-better + .pc-val { fill: var(--paper); }
+.pc-trend-worse { fill: var(--critical); }
+.pc-trend-worse + .pc-val { fill: #fff; }
+.pc-trend-same, .pc-trend-new { fill: var(--sunken); }
+.pc-sel {
+  stroke: var(--focus);
+  stroke-width: 2.5;
+}
+.pc-bop { fill: var(--critical); }
+.pc-mid {
+  stroke: var(--color-border);
+  stroke-dasharray: 2 3;
+}
+.perio-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+.perio-keys {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: var(--space-2);
+}
+.perio-key {
+  min-height: 52px;
+  font-size: 20px;
+  font-family: var(--font-display);
+  border-radius: var(--radius-md);
+  padding: 0;
+  border-width: 2px;
+}
+.pk-ok { border-color: var(--good); }
+.pk-mid { border-color: var(--warning-mark); }
+.pk-deep { border-color: var(--critical); }
+.perio-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+.btn-bop-on {
+  background: var(--critical);
+  border-color: var(--critical);
+  color: #fff;
+}
+.perio-where {
+  font-size: var(--text-md);
+}
+.perio-tooth {
+  font-size: 1.5em;
+  margin: 0 4px;
+}
+.perio-sites {
+  display: flex;
+  gap: 4px;
+}
+.perio-site-chip {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.1;
+  height: 44px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-weight: 700;
+  cursor: pointer;
+}
+.perio-site-chip.gap {
+  margin-left: 8px;
+}
+.perio-site-chip.active {
+  border: 2px solid var(--focus);
+}
+.perio-big .perio-chart svg {
+  min-width: 720px;
+}
+.perio-big .perio-key {
+  min-height: 72px;
+  font-size: 28px;
+}
+.perio-big .perio-actions .btn {
+  min-height: 60px;
+  font-size: 17px;
+}
+
+/* Modalità "in poltrona": grande, ad alto contrasto, tasti per i guanti */
+body.chair-on .tabbar {
+  display: none;
+}
+.chair {
+  --color-text-soft: var(--ink);
+  --color-text-muted: var(--ink-2);
+  --color-border: var(--ink-3);
+  font-size: 19px;
+  padding-bottom: 40px;
+  gap: var(--space-5);
+}
+.chair-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.chair-btn {
+  min-height: 60px;
+  font-size: 18px;
+  padding: 10px 22px;
+  border-width: 2px;
+}
+.chair-saved {
+  color: var(--color-text-muted);
+}
+.chair-name {
+  font-family: var(--font-display);
+  font-size: 38px;
+  line-height: 1.1;
+  font-weight: 600;
+}
+.chair-meta {
+  font-size: 20px;
+  color: var(--ink-2);
+  margin-top: 4px;
+}
+.chair-alert {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-l);
+  background: var(--critical-soft);
+  color: var(--critical);
+  border: 2px solid var(--critical);
+  font-size: 19px;
+  font-weight: 600;
+}
+.chair-box {
+  border: 2px solid var(--line);
+  border-radius: var(--radius-l);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.chair-label {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.chair-todo {
+  font-weight: 700;
+  color: var(--warning);
+}
+.chair-soft {
+  font-size: 16px;
+}
+.chair-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+.chair-mic {
+  min-height: 96px;
+  font-size: 21px;
+  border-radius: var(--radius-l);
+  border-width: 2px;
+  border-color: var(--ink);
+  gap: var(--space-3);
+}
+.chair-mic.on {
+  background: var(--critical);
+  border-color: var(--critical);
+  color: #fff;
+}
+.chair-interim {
+  font-style: italic;
+  color: var(--ink-2);
+}
+.chair-notes,
+.chair-input {
+  font-size: 20px;
+  line-height: 1.45;
+  border-width: 2px;
+}
+.chair-templates {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+.chair-template {
+  justify-content: flex-start;
+  text-align: left;
+  min-height: 64px;
+  border-radius: var(--radius-m);
+  border-width: 2px;
+  font-size: 16px;
+  line-height: 1.25;
+  padding: 8px 12px;
+}
+.chair-steppers {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-3);
+}
+.chair-stepper .row {
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.chair-step {
+  width: 64px;
+  height: 64px;
+  font-size: 30px;
+  border-width: 2px;
+  padding: 0;
+}
+.chair-value {
+  font-family: var(--font-display);
+  font-size: 28px;
+  font-weight: 600;
+}
+.chair-finish {
+  min-height: 72px;
+  font-size: 21px;
+  border-radius: var(--radius-l);
 }

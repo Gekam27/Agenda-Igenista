@@ -19,6 +19,32 @@ const CSP = [
   "form-action 'none'",
 ].join('; ')
 
+/**
+ * Intestazioni HTTP per l'indirizzo dedicato (Cloudflare Pages legge dist/_headers;
+ * GitHub Pages lo ignora). Stessa CSP del <meta>, più ciò che solo
+ * un'intestazione può fare (frame-ancestors). Vedi docs/INDIRIZZO-DEDICATO.md.
+ */
+const HEADERS = `/*
+  Content-Security-Policy: ${CSP}; frame-ancestors 'none'
+  Strict-Transport-Security: max-age=31536000
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: geolocation=(), payment=(), usb=()
+  Cross-Origin-Opener-Policy: same-origin
+
+/
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache
+/sw.js
+  Cache-Control: no-cache
+/manifest.webmanifest
+  Cache-Control: no-cache
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+`
+
 export default defineConfig({
   base: './',
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
@@ -30,6 +56,9 @@ export default defineConfig({
       apply: 'build',
       transformIndexHtml: (html: string) =>
         html.replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`),
+      generateBundle() {
+        this.emitFile({ type: 'asset', fileName: '_headers', source: HEADERS })
+      },
     },
     VitePWA({
       strategies: 'injectManifest',

@@ -337,7 +337,7 @@ function AppointmentRow({ item, date, isNext, last, onOpen, onDone }: {
           {noShow && <span className="chip chip-critical" style={{ alignSelf: 'flex-start' }}><Icon name="non-presentato" size={14} strokeWidth={2} /> Non presentato</span>}
           {isNext && (
             <div className="grid-2 next-actions" style={{ gap: 8 }}>
-              <Link className="btn" to={`/pazienti/${a.patientId}`}>Apri scheda</Link>
+              <Link className="btn" to={`/pazienti/${a.patientId}/poltrona?appt=${a.id}`}><Icon name="igiene" size={18} /> In poltrona</Link>
               <button type="button" className="btn btn-primary" onClick={onDone}><Icon name="fatto" size={18} strokeWidth={2.25} /> Segna fatta</button>
             </div>
           )}
@@ -365,6 +365,9 @@ function AppointmentSheet({ item, onClose, onVisit }: { item: GiornaleItem; onCl
         <button className="btn btn-primary btn-block" onClick={onVisit}>
           <Icon name="fatto" size={18} /> {a.status === 'fatto' ? 'Apri le note della seduta' : 'Seduta fatta: scrivi le note'}
         </button>
+        <Link className="btn btn-block" to={`/pazienti/${a.patientId}/poltrona?appt=${a.id}`}>
+          <Icon name="igiene" size={18} /> In poltrona: inizia la seduta
+        </Link>
         <Link className="btn btn-block" to={`/pazienti/${a.patientId}`}>Apri la scheda del paziente</Link>
         <div className="grid-2">
           <Link className="btn" to={`/appuntamento/${a.id}`}>Sposta o modifica</Link>

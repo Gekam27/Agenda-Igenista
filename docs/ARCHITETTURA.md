@@ -47,6 +47,11 @@ storico anche con anni di dati. Per cambiare lo schema si aggiunge
 - **DEK** AES-256-GCM casuale, solo in memoria, non esportabile; si dimentica al blocco.
 - La DEK è salvata incartata due volte: con la frase segreta (Argon2id 64 MiB,
   t=3) e con la chiave di recupero (160 bit, Crockford base32, HKDF).
+- Facoltativo: Face ID / impronta. Una passkey WebAuthn con estensione PRF
+  restituisce 32 byte segreti dopo la verifica biometrica; HKDF li trasforma
+  nella chiave che incarta di nuovo la DEK (AAD legata all'id della
+  credenziale). Per attivarla serve la frase segreta. Le passkey non vanno nei
+  backup e un ripristino le azzera. Codice: `src/platform/passkey.ts`.
 - Ogni riga: colonne in chiaro solo per indici e notifiche (id, FK, date,
   orari, durata, stato) + `payload` = `"v1." + base64url(IV ‖ ciphertext)`,
   AAD `"tabella:id:v1"`.

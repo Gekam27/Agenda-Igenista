@@ -23,7 +23,7 @@ senza rete e tiene tutti i dati **sul telefono, cifrati**.
   richiami da fissare.
 - **Notifiche**: il giornale di domani (sera), buongiorno (mattino), recap
   della domenica. Mai nomi di pazienti nel testo.
-- **Sicurezza**: frase segreta + chiave di recupero, blocco automatico, dati
+- **Sicurezza**: frase segreta + chiave di recupero, sblocco con Face ID o impronta, blocco automatico, dati
   cifrati con AES-256-GCM, backup cifrato `.agenda`, promemoria di backup.
 
 ## Sviluppo
@@ -37,4 +37,5 @@ npm run build      # build di produzione in dist/
 ```
 
 Requisiti: Node 22. Architettura e regole per chi lavora sul codice:
-[docs/ARCHITETTURA.md](docs/ARCHITETTURA.md).
+[docs/ARCHITETTURA.md](docs/ARCHITETTURA.md). Spostare l'app su un indirizzo
+dedicato: [docs/INDIRIZZO-DEDICATO.md](docs/INDIRIZZO-DEDICATO.md).
