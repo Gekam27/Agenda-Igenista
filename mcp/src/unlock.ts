@@ -21,9 +21,11 @@ export class UnlockPage {
   private server: Server | null = null
   private port = 0
   private token = newToken()
+  private openBrowser: boolean
 
-  constructor(session: Session) {
+  constructor(session: Session, opts: { openBrowser?: boolean } = {}) {
     this.session = session
+    this.openBrowser = opts.openBrowser ?? true
     // A ogni blocco il vecchio link smette di valere.
     session.onLock(() => {
       this.token = newToken()
@@ -38,6 +40,7 @@ export class UnlockPage {
   /** Prova ad aprire il link nel browser predefinito (se non ci riesce, l'utente clicca il link). */
   async open(): Promise<string> {
     const u = await this.url()
+    if (!this.openBrowser) return u
     try {
       const [cmd, args] =
         process.platform === 'darwin'

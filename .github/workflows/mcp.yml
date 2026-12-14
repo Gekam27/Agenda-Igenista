@@ -1,0 +1,57 @@
+# Collegamento con l'AI (cartella mcp/): prova e crea il file da installare
+# in Claude Desktop (agenda-igienista.mcpb).
+# Su main lo pubblica nella release "mcp", con un link fisso:
+# https://github.com/Gekam27/Agenda-Igenista/releases/download/mcp/agenda-igienista.mcpb
+name: Collegamento AI (MCP)
+on:
+  push:
+    branches: [main]
+    paths: ['mcp/**', 'src/data/**', 'src/domain/**', '.github/workflows/mcp.yml']
+  pull_request:
+    paths: ['mcp/**', 'src/data/**', 'src/domain/**', '.github/workflows/mcp.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            mcp/package-lock.json
+      # Il server riusa il codice dell'app (src/): servono anche le sue dipendenze per i test.
+      - run: npm ci
+      - run: npm ci
+        working-directory: mcp
+      - run: npm run typecheck
+        working-directory: mcp
+      - run: npm test
+        working-directory: mcp
+      - run: npm run pack
+        working-directory: mcp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agenda-igienista-mcpb
+          path: mcp/dist/agenda-igienista.mcpb
+
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: agenda-igienista-mcpb
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view mcp >/dev/null 2>&1 || gh release create mcp --title "Collegamento con la tua AI" --notes "File da installare in Claude Desktop: doppio clic su agenda-igienista.mcpb. Istruzioni: mcp/LEGGIMI.md" --target "$GITHUB_SHA"
+          gh release upload mcp agenda-igienista.mcpb --clobber
