@@ -753,3 +753,11 @@ textarea.input {
 .sunken-link:hover {
   color: var(--ink);
 }
+
+/* Velo neutro quando l'app va in background (niente dati nell'anteprima). */
+.privacy-shield {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: var(--paper);
+}

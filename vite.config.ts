@@ -5,11 +5,32 @@ import pkg from './package.json' with { type: 'json' }
 
 // base relativo: l'app funziona sia alla radice di un dominio sia in una sottocartella
 // (es. GitHub Pages /agenda-igienista/).
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+  "style-src 'self'",
+  "img-src 'self' blob: data:",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "worker-src 'self'",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join('; ')
+
 export default defineConfig({
   base: './',
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   plugins: [
     react(),
+    {
+      // CSP solo nella build: in sviluppo Vite inietta script inline per l'HMR.
+      name: 'agenda-csp',
+      apply: 'build',
+      transformIndexHtml: (html: string) =>
+        html.replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`),
+    },
     VitePWA({
       strategies: 'injectManifest',
       srcDir: 'src/sw',

@@ -43,7 +43,8 @@ export function SetupScreen({ onDone }: { onDone: (recoveryKey: string | null) =
       <h1 className="title">Proteggi i dati dei pazienti</h1>
       <p className="soft">
         Tutto quello che scrivi resta su questo telefono, cifrato. Per aprire l'app serve una frase segreta che
-        conosci solo tu: scegline una lunga e facile da ricordare, per esempio quattro parole a caso.
+        conosci solo tu: almeno {MIN_PASSPHRASE_LENGTH} caratteri, meglio quattro parole a caso facili da ricordare,
+        per esempio <em>«gatto lampada fiume settembre»</em> (non usare proprio questa).
       </p>
       <form
         className="stack"

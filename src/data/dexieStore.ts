@@ -23,7 +23,7 @@ import {
   randomBytes,
   toB64Url,
 } from './crypto/crypto'
-import { Vault, type VaultRecord } from './crypto/vault'
+import { Vault, validateKdf, type AttemptState, type VaultRecord } from './crypto/vault'
 
 /**
  * Database locale su IndexedDB, CIFRATO.
@@ -114,7 +114,15 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   const dbName = opts.dbName ?? 'agenda-igienista'
   const db = new AgendaDB(dbName)
   const vault = new Vault(
-    { load: () => db.vault.get('vault'), save: async (r) => void (await db.vault.put(r)) },
+    {
+      load: () => db.vault.get('vault'),
+      save: async (r) => void (await db.vault.put(r)),
+      loadAttempts: async () => {
+        const r = (await db.table('vault').get('attempts')) as (AttemptState & { id: string }) | undefined
+        return r && { failures: r.failures, waitUntil: r.waitUntil }
+      },
+      saveAttempts: async (st) => void (await db.table('vault').put({ id: 'attempts', ...st })),
+    },
     opts.fastKdfForTests ? { algo: 'argon2id', memorySize: 1024, iterations: 1, parallelism: 1 } : undefined,
   )
 
@@ -384,7 +392,9 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         const enc = await encode('photos', JSON.parse(JSON.stringify(next)) as typeof next)
         await db.photos.put({ ...row, ...enc })
         changed()
-        return next
+        const out: Record<string, unknown> = { ...next }
+        delete out.fileKey
+        return out as unknown as typeof photo
       },
       async remove(id) {
         await db.photos.delete(id)
@@ -436,6 +446,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         }
         // Si apre il backup con una cassaforte temporanea in memoria.
         let rec = file.vault as VaultRecord
+        validateKdf(rec?.kdf, !!opts.fastKdfForTests)
         const temp = new Vault(
           { load: async () => rec, save: async (r) => void (rec = r) },
           opts.fastKdfForTests ? { algo: 'argon2id', memorySize: 1024, iterations: 1, parallelism: 1 } : undefined,

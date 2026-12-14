@@ -2,7 +2,7 @@ import { createDexieStore, type AgendaStore } from './dexieStore'
 
 export type { DataStore, Draft } from './store'
 export * from './types'
-export { LockedError, WrongSecretError, MIN_PASSPHRASE_LENGTH } from './crypto/vault'
+export { LockedError, WrongSecretError, TooManyAttemptsError, MIN_PASSPHRASE_LENGTH } from './crypto/vault'
 
 /**
  * Lo store usato dall'app. Unico punto da cambiare per passare a un

@@ -1,13 +1,20 @@
 import { store, vault } from '../data'
 
+/** In background l'app si blocca dopo 1 minuto, indipendentemente dall'inattività. */
+const BACKGROUND_LOCK_MS = 60_000
+
 /**
- * Blocco automatico: dopo N minuti senza tocchi, o se l'app resta in
- * background più di N minuti, la chiave dei dati viene dimenticata.
+ * Blocco automatico:
+ * - dopo N minuti senza tocchi (impostazione, default 5) la chiave dei dati viene dimenticata;
+ * - se l'app resta in background più di 1 minuto, si blocca;
+ * - appena l'app va in background un velo neutro copre lo schermo, così
+ *   l'anteprima nel selettore delle app non mostra dati dei pazienti.
  */
 export function startAutoLock() {
   let last = Date.now()
   let hiddenAt: number | null = null
   let minutes = 5
+  let bgTimer: ReturnType<typeof setTimeout> | undefined
   const refresh = () => store.settings.get().then((s) => (minutes = s.autoLockMinutes || 5))
   refresh()
   store.subscribe(refresh)
@@ -15,16 +22,44 @@ export function startAutoLock() {
   for (const ev of ['pointerdown', 'keydown', 'scroll', 'touchstart']) {
     window.addEventListener(ev, touch, { passive: true, capture: true })
   }
+
+  const shield = document.createElement('div')
+  shield.className = 'privacy-shield'
+  shield.setAttribute('aria-hidden', 'true')
+  const showShield = (on: boolean) => {
+    if (on && vault.unlocked) {
+      if (!shield.isConnected) document.body.appendChild(shield)
+    } else shield.remove()
+  }
+
+  const onHidden = () => {
+    if (hiddenAt === null) hiddenAt = Date.now()
+    showShield(true)
+    clearTimeout(bgTimer)
+    bgTimer = setTimeout(() => vault.lock(), BACKGROUND_LOCK_MS)
+  }
+  const onVisible = () => {
+    clearTimeout(bgTimer)
+    if (hiddenAt !== null && Date.now() - hiddenAt > BACKGROUND_LOCK_MS) vault.lock()
+    hiddenAt = null
+    showShield(false)
+    touch()
+  }
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') hiddenAt = Date.now()
-    else {
-      if (hiddenAt && Date.now() - hiddenAt > minutes * 60_000) vault.lock()
-      hiddenAt = null
-      touch()
-    }
+    if (document.visibilityState === 'hidden') onHidden()
+    else onVisible()
   })
+  // iOS: pagehide arriva a volte prima di visibilitychange.
+  window.addEventListener('pagehide', onHidden)
+  window.addEventListener('pageshow', () => {
+    if (document.visibilityState === 'visible') onVisible()
+  })
+
   setInterval(() => {
     if (vault.unlocked && Date.now() - last > minutes * 60_000) vault.lock()
   }, 15_000)
-  vault.onChange(touch)
+  vault.onChange(() => {
+    touch()
+    if (!vault.unlocked) shield.remove()
+  })
 }

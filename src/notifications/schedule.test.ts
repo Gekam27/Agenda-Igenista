@@ -43,7 +43,7 @@ describe('notifiche', () => {
     await store.settings.save({ ...(await store.settings.get()), lastShown: {} })
     await checkAndNotify(lockedSource(store.db), show, at('2026-12-14T07:05:00'))
     expect(shown[1].body).toBe('1 paziente dalle 9:00 alle 9:40.')
-    expect(JSON.stringify(shown)).not.toContain('Rossi')
+    for (const name of ['Rossi', 'Marco']) expect(JSON.stringify(shown)).not.toContain(name)
     await store.vault.unlock(passphrase)
   })
 })

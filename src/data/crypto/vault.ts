@@ -40,6 +40,64 @@ export interface VaultRecord {
 export interface VaultStorage {
   load(): Promise<VaultRecord | undefined>
   save(rec: VaultRecord): Promise<void>
+  /** Tentativi sbagliati: persistono, così ricaricare la pagina non azzera l'attesa. */
+  loadAttempts?(): Promise<AttemptState | undefined>
+  saveAttempts?(state: AttemptState): Promise<void>
+}
+
+export interface AttemptState {
+  failures: number
+  /** Epoch ms: prima di quest'ora non si accettano altri tentativi. */
+  waitUntil: number
+}
+
+/** Dopo 5 errori: 30 s, poi 1 min, poi 5 min per ogni ulteriore errore. */
+export function waitAfterFailures(failures: number): number {
+  if (failures < 5) return 0
+  if (failures === 5) return 30_000
+  if (failures === 6) return 60_000
+  return 5 * 60_000
+}
+
+export class TooManyAttemptsError extends Error {
+  readonly waitMs: number
+  constructor(waitMs: number) {
+    const s = Math.ceil(waitMs / 1000)
+    super(`Troppi tentativi. Riprova tra ${s >= 60 ? `${Math.ceil(s / 60)} min` : `${s} s`}.`)
+    this.name = 'TooManyAttemptsError'
+    this.waitMs = waitMs
+  }
+}
+
+/**
+ * I parametri KDF arrivano anche da file esterni (backup): limiti stretti
+ * per non farsi bloccare il telefono o accettare una derivazione debole.
+ */
+export function validateKdf(kdf: KdfParams, allowTestParams = false): void {
+  const MiB = 1024
+  const minMemory = allowTestParams ? 1 * MiB : 19 * MiB
+  const ok =
+    kdf?.algo === 'argon2id' &&
+    Number.isInteger(kdf.memorySize) &&
+    kdf.memorySize >= minMemory &&
+    kdf.memorySize <= 256 * MiB &&
+    Number.isInteger(kdf.iterations) &&
+    kdf.iterations >= 1 &&
+    kdf.iterations <= 10 &&
+    Number.isInteger(kdf.parallelism) &&
+    kdf.parallelism >= 1 &&
+    kdf.parallelism <= 4 &&
+    typeof kdf.salt === 'string' &&
+    safeLen(kdf.salt) === 16
+  if (!ok) throw new Error('Parametri di sicurezza del file non validi.')
+}
+
+function safeLen(b64: string): number {
+  try {
+    return fromB64Url(b64).length
+  } catch {
+    return -1
+  }
 }
 
 export class LockedError extends Error {
@@ -56,7 +114,12 @@ export class WrongSecretError extends Error {
   }
 }
 
-export const MIN_PASSPHRASE_LENGTH = 10
+export const MIN_PASSPHRASE_LENGTH = 14
+
+function checkPassphrase(passphrase: string) {
+  if (passphrase.length < MIN_PASSPHRASE_LENGTH)
+    throw new Error(`La frase segreta deve avere almeno ${MIN_PASSPHRASE_LENGTH} caratteri.`)
+}
 
 const WRAP_AAD = aad('vault', 'dek')
 
@@ -102,8 +165,7 @@ export class Vault {
   /** Primo avvio: crea la DEK e ritorna la chiave di recupero da mostrare UNA volta. */
   async setUp(passphrase: string): Promise<{ recoveryKey: string }> {
     if (await this.storage.load()) throw new Error('La cassaforte esiste già.')
-    if (passphrase.length < MIN_PASSPHRASE_LENGTH)
-      throw new Error(`La frase segreta deve avere almeno ${MIN_PASSPHRASE_LENGTH} caratteri.`)
+    checkPassphrase(passphrase)
     const raw = await exportRawKey(await generateKey())
     const kdf: KdfParams = { ...(this.kdfOverride ?? DEFAULT_KDF), salt: toB64Url(randomBytes(16)) }
     const recoveryKey = newRecoveryKey()
@@ -125,33 +187,64 @@ export class Vault {
 
   async unlock(passphrase: string): Promise<void> {
     const rec = await this.mustLoad()
-    try {
-      this.dek = await toDek(await unwrapRaw(rec.dekByPassphrase, await deriveFromPassphrase(passphrase, rec.kdf)))
-    } catch {
-      throw new WrongSecretError()
-    }
+    const raw = await this.rawWithPassphrase(rec, passphrase)
+    this.dek = await toDek(raw)
     this.emit()
+  }
+
+  /** Millisecondi di attesa prima del prossimo tentativo (0 = si può provare). */
+  async waitMs(): Promise<number> {
+    const st = await this.storage.loadAttempts?.()
+    return st ? Math.max(0, st.waitUntil - Date.now()) : 0
+  }
+
+  private async guarded<T>(attempt: () => Promise<T>): Promise<T> {
+    const wait = await this.waitMs()
+    if (wait > 0) throw new TooManyAttemptsError(wait)
+    try {
+      const out = await attempt()
+      if (this.storage.saveAttempts) await this.storage.saveAttempts({ failures: 0, waitUntil: 0 })
+      return out
+    } catch (e) {
+      if (e instanceof WrongSecretError && this.storage.saveAttempts) {
+        const prev = (await this.storage.loadAttempts?.())?.failures ?? 0
+        const failures = prev + 1
+        await this.storage.saveAttempts({ failures, waitUntil: Date.now() + waitAfterFailures(failures) })
+      }
+      throw e
+    }
   }
 
   /** Frase dimenticata: si entra con la chiave di recupero e si sceglie una nuova frase. */
   async recover(recoveryKey: string, newPassphrase: string): Promise<void> {
+    checkPassphrase(newPassphrase)
     const rec = await this.mustLoad()
-    let raw: Uint8Array<ArrayBuffer>
+    const raw = await this.guarded(async () => {
+      try {
+        return await unwrapRaw(rec.dekByRecovery, await deriveFromRecoveryKey(recoveryKey, rec.recoverySalt))
+      } catch {
+        throw new WrongSecretError('Chiave di recupero')
+      }
+    })
     try {
-      raw = await unwrapRaw(rec.dekByRecovery, await deriveFromRecoveryKey(recoveryKey, rec.recoverySalt))
-    } catch {
-      throw new WrongSecretError('Chiave di recupero')
+      await this.rewrapPassphrase(rec, raw, newPassphrase)
+    } catch (e) {
+      raw.fill(0)
+      throw e
     }
-    await this.rewrapPassphrase(rec, raw, newPassphrase)
     this.dek = await toDek(raw)
     this.emit()
   }
 
   async changePassphrase(current: string, next: string): Promise<void> {
     const rec = await this.mustLoad()
+    checkPassphrase(next)
     const raw = await this.rawWithPassphrase(rec, current)
-    await this.rewrapPassphrase(rec, raw, next)
-    raw.fill(0)
+    try {
+      await this.rewrapPassphrase(rec, raw, next)
+    } finally {
+      raw.fill(0)
+    }
   }
 
   /** Nuova chiave di recupero (la vecchia smette di funzionare). */
@@ -160,12 +253,15 @@ export class Vault {
     const raw = await this.rawWithPassphrase(rec, passphrase)
     const recoveryKey = newRecoveryKey()
     const recoverySalt = toB64Url(randomBytes(16))
-    await this.storage.save({
-      ...rec,
-      recoverySalt,
-      dekByRecovery: await wrapRaw(raw, await deriveFromRecoveryKey(recoveryKey, recoverySalt)),
-    })
-    raw.fill(0)
+    try {
+      await this.storage.save({
+        ...rec,
+        recoverySalt,
+        dekByRecovery: await wrapRaw(raw, await deriveFromRecoveryKey(recoveryKey, recoverySalt)),
+      })
+    } finally {
+      raw.fill(0)
+    }
     return recoveryKey
   }
 
@@ -186,16 +282,18 @@ export class Vault {
   }
 
   private async rawWithPassphrase(rec: VaultRecord, passphrase: string) {
-    try {
-      return await unwrapRaw(rec.dekByPassphrase, await deriveFromPassphrase(passphrase, rec.kdf))
-    } catch {
-      throw new WrongSecretError()
-    }
+    validateKdf(rec.kdf, !!this.kdfOverride)
+    return this.guarded(async () => {
+      try {
+        return await unwrapRaw(rec.dekByPassphrase, await deriveFromPassphrase(passphrase, rec.kdf))
+      } catch {
+        throw new WrongSecretError()
+      }
+    })
   }
 
   private async rewrapPassphrase(rec: VaultRecord, raw: Uint8Array<ArrayBuffer>, passphrase: string) {
-    if (passphrase.length < MIN_PASSPHRASE_LENGTH)
-      throw new Error(`La frase segreta deve avere almeno ${MIN_PASSPHRASE_LENGTH} caratteri.`)
+    checkPassphrase(passphrase)
     const kdf: KdfParams = { ...(this.kdfOverride ?? DEFAULT_KDF), salt: toB64Url(randomBytes(16)) }
     await this.storage.save({
       ...rec,
