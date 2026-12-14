@@ -12,7 +12,7 @@ import { PerioEditor } from '../ui/perio/PerioEditor'
 import { useDictation } from '../ui/useDictation'
 import { holdForChair } from '../platform/activity'
 
-const ACK_KEY = 'dettatura-avviso-letto'
+const ACK_KEY = 'dettatura-locale-avviso-letto'
 
 /** Tiene lo schermo acceso finché la pagina è aperta (dove il telefono lo permette). */
 function useWakeLock() {
@@ -214,7 +214,7 @@ export function Chair() {
               <rect x="9" y="3" width="6" height="11" rx="3" />
               <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
             </svg>
-            {dict.listening ? 'Sto ascoltando… tocca per fermare' : 'Detta le note'}
+            {dict.preparing ? 'Scarico l’italiano sul telefono…' : dict.listening ? 'Sto ascoltando… tocca per fermare' : 'Detta le note'}
           </button>
           {dict.listening && dict.interim && <p className="chair-interim">{dict.interim}</p>}
           {dict.error && <p className="error-text chair-soft">{dict.error}</p>}
@@ -280,8 +280,8 @@ export function Chair() {
 
       {askDictation && (
         <Sheet title="Prima di dettare" onClose={() => setAskDictation(false)}>
-          <p>La dettatura usa il riconoscimento vocale del telefono. Su alcuni telefoni l’audio viene elaborato dai server di Apple o Google.</p>
-          <p className="soft">Per sicurezza non dettare nome, cognome o altri dati che identificano il paziente: sono già nella scheda. In alternativa puoi usare il microfono della tastiera.</p>
+          <p>La dettatura funziona solo sul telefono: l’audio non esce mai dal dispositivo. La prima volta il browser può scaricare il pacchetto per l’italiano.</p>
+          <p className="soft">Se il tuo browser non sa riconoscere la voce senza internet, la dettatura resta spenta e ti diciamo di usare il microfono della tastiera. Non dettare comunque nome, cognome o altri dati che identificano il paziente: sono già nella scheda.</p>
           <button
             type="button"
             className="btn btn-primary btn-block"

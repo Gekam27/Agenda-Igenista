@@ -4,9 +4,10 @@ import { markActivity } from '../platform/activity'
 /**
  * Dettatura con la Web Speech API del browser (italiano).
  *
- * Privacy: dove il browser lo permette si chiede il riconoscimento sul
- * dispositivo (processLocally); altrimenti l'audio può passare dai server di
- * Apple o Google. Per questo la prima volta si mostra un avviso.
+ * Privacy (revisione di sicurezza, dicembre 2026): SOLO riconoscimento sul
+ * dispositivo (processLocally = true). Se il browser non lo offre, la
+ * dettatura nell'app non parte e si rimanda al microfono della tastiera:
+ * l'audio non deve mai passare dai server di Apple o Google tramite l'app.
  */
 
 // Tipi minimi: la Web Speech API non è ancora nei tipi DOM di TypeScript.
@@ -23,14 +24,43 @@ interface SR {
   start(): void
   stop(): void
 }
-type SRCtor = (new () => SR) & { available?: (o: { langs: string[]; processLocally: boolean }) => Promise<string> }
+type Availability = 'available' | 'downloadable' | 'downloading' | 'unavailable'
+type SROptions = { langs: string[]; processLocally: boolean }
+type SRCtor = (new () => SR) & {
+  available?: (o: SROptions) => Promise<Availability>
+  install?: (o: SROptions) => Promise<boolean>
+}
 
 function ctor(): SRCtor | undefined {
   const w = window as unknown as { SpeechRecognition?: SRCtor; webkitSpeechRecognition?: SRCtor }
   return w.SpeechRecognition ?? w.webkitSpeechRecognition
 }
 
-export const dictationSupported = () => typeof window !== 'undefined' && !!ctor()
+/** C'è un riconoscimento vocale che può lavorare solo sul telefono (non è detto che l'italiano sia già scaricato). */
+export const dictationSupported = () => typeof window !== 'undefined' && typeof ctor()?.available === 'function'
+
+export const KEYBOARD_HINT =
+  'Su questo telefono la dettatura dell’app non può funzionare senza internet, quindi è spenta per privacy. Tocca il campo delle note e usa il microfono della tastiera.'
+
+/**
+ * Prepara il riconoscimento italiano sul dispositivo, scaricandolo se serve.
+ * true = si può dettare senza che l'audio esca dal telefono.
+ */
+export async function ensureLocalRecognition(C: SRCtor | undefined, onDownload?: () => void): Promise<boolean> {
+  if (!C?.available) return false
+  const opts = { langs: ['it-IT'], processLocally: true }
+  try {
+    const state = await C.available(opts)
+    if (state === 'available') return true
+    if ((state === 'downloadable' || state === 'downloading') && C.install) {
+      onDownload?.()
+      return (await C.install(opts)) && (await C.available(opts)) === 'available'
+    }
+  } catch {
+    /* API presente ma non funzionante: come se mancasse */
+  }
+  return false
+}
 
 /** Punteggiatura detta a voce: "punto", "virgola", "a capo". */
 export function tidyDictation(text: string): string {
@@ -50,7 +80,7 @@ const ERRORS: Record<string, string> = {
   'not-allowed': 'Il microfono non è consentito: abilitalo nelle impostazioni del browser.',
   'service-not-allowed': 'La dettatura non è disponibile in questo browser.',
   'audio-capture': 'Nessun microfono trovato.',
-  network: 'La dettatura richiede la rete su questo telefono.',
+  network: KEYBOARD_HINT,
   'language-not-supported': 'Italiano non disponibile per la dettatura.',
 }
 
@@ -58,6 +88,7 @@ export function useDictation(onText: (text: string) => void) {
   const [listening, setListening] = useState(false)
   const [interim, setInterim] = useState('')
   const [error, setError] = useState<string>()
+  const [preparing, setPreparing] = useState(false)
   const rec = useRef<SR | null>(null)
   const want = useRef(false)
   const cb = useRef(onText)
@@ -74,17 +105,16 @@ export function useDictation(onText: (text: string) => void) {
 
   const start = useCallback(async () => {
     const C = ctor()
-    if (!C) return setError('La dettatura non è disponibile in questo browser: usa il microfono della tastiera.')
     setError(undefined)
+    const local = await ensureLocalRecognition(C, () => setPreparing(true)).finally(() => setPreparing(false))
+    if (!C || !local) return setError(KEYBOARD_HINT)
     const r = new C()
     r.lang = 'it-IT'
     r.continuous = true
     r.interimResults = true
-    try {
-      if (C.available && (await C.available({ langs: ['it-IT'], processLocally: true })) === 'available') r.processLocally = true
-    } catch {
-      /* non supportato: si usa il servizio del browser */
-    }
+    r.processLocally = true
+    // Un browser che ignora la richiesta (proprietà assente) potrebbe usare i server: non si parte.
+    if (r.processLocally !== true) return setError(KEYBOARD_HINT)
     r.onresult = (e) => {
       let partial = ''
       for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -124,5 +154,5 @@ export function useDictation(onText: (text: string) => void) {
     rec.current?.stop()
   }, [])
 
-  return { listening, interim, error, start, stop, supported: dictationSupported() }
+  return { listening, interim, error, preparing, start, stop, supported: dictationSupported() }
 }
