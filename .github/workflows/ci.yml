@@ -35,9 +35,9 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - run: npx playwright install chromium
-      - run: npx playwright test e2e/giornata.spec.ts --project=telefono-chiaro --retries=0 --reporter=dot || npx playwright install-deps chromium
       - run: npm run build
       - run: npm run build:e2e-sync
+      - run: npx playwright test e2e/giornata.spec.ts --project=telefono-chiaro --retries=0 --reporter=dot || npx playwright install-deps chromium
       - run: npx playwright test
       - uses: actions/upload-artifact@v4
         if: failure()
