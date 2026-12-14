@@ -1,0 +1,85 @@
+import { useEffect, useState } from 'react'
+import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { store, vault } from './data'
+import { ensureDefaultTreatments } from './domain/seed'
+import { startNotificationLoop } from './notifications/client'
+import { Agenda } from './pages/Agenda'
+import { AppointmentForm } from './pages/AppointmentForm'
+import { RecoveryKeyScreen, SetupScreen, UnlockScreen } from './pages/Lock'
+import { Oggi } from './pages/Oggi'
+import { PatientCard } from './pages/PatientCard'
+import { PatientForm, PatientList } from './pages/Patients'
+import { Recap } from './pages/Recap'
+import { Settings } from './pages/Settings'
+import { StudioForm, StudioList, TreatmentList } from './pages/Studios'
+import { VisitForm } from './pages/VisitForm'
+import { ToastProvider } from './ui/Feedback'
+import { useUnlocked } from './ui/hooks'
+import { TabBar } from './ui/TabBar'
+
+function ScrollTop() {
+  const { pathname } = useLocation()
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [pathname])
+  return null
+}
+
+function Gate() {
+  const unlocked = useUnlocked()
+  const [setUp, setSetUp] = useState<boolean>()
+  const [recoveryKey, setRecoveryKey] = useState<string | null>(null)
+  useEffect(() => {
+    vault.isSetUp().then(setSetUp)
+    return vault.onChange(() => vault.isSetUp().then(setSetUp))
+  }, [])
+  useEffect(() => {
+    if (unlocked) ensureDefaultTreatments(store).catch(() => {})
+  }, [unlocked])
+
+  if (setUp === undefined) return null
+  if (!setUp) return <SetupScreen onDone={(k) => { setRecoveryKey(k); setSetUp(true) }} />
+  if (recoveryKey) return <RecoveryKeyScreen recoveryKey={recoveryKey} onDone={() => setRecoveryKey(null)} />
+  if (!unlocked) return <UnlockScreen />
+  return (
+    <>
+      <ScrollTop />
+      <Routes>
+        <Route path="/" element={<Oggi />} />
+        <Route path="/giorno/:date" element={<Oggi />} />
+        <Route path="/agenda" element={<Agenda />} />
+        <Route path="/appuntamento/nuovo" element={<AppointmentForm />} />
+        <Route path="/appuntamento/:id" element={<AppointmentForm />} />
+        <Route path="/pazienti" element={<PatientList />} />
+        <Route path="/pazienti/nuovo" element={<PatientForm />} />
+        <Route path="/pazienti/:id" element={<PatientCard />} />
+        <Route path="/pazienti/:id/modifica" element={<PatientForm />} />
+        <Route path="/pazienti/:id/visita" element={<VisitForm />} />
+        <Route path="/pazienti/:id/visita/:visitId" element={<VisitForm />} />
+        <Route path="/studi" element={<StudioList />} />
+        <Route path="/studi/nuovo" element={<StudioForm />} />
+        <Route path="/studi/:id" element={<StudioForm />} />
+        <Route path="/trattamenti" element={<TreatmentList />} />
+        <Route path="/recap" element={<Recap />} />
+        <Route path="/impostazioni" element={<Settings />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+      <TabBar />
+    </>
+  )
+}
+
+export default function App() {
+  useEffect(() => {
+    startNotificationLoop()
+  }, [])
+  return (
+    <HashRouter>
+      <ToastProvider>
+        <div className="app">
+          <Gate />
+        </div>
+      </ToastProvider>
+    </HashRouter>
+  )
+}

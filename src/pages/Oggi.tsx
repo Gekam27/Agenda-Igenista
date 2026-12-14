@@ -1,0 +1,350 @@
+import { useEffect, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { store } from '../data'
+import type { AppointmentStatus } from '../data/types'
+import {
+  addDays,
+  ageAt,
+  capitalize,
+  formatDate,
+  formatLong,
+  fromISODate,
+  isoWeek,
+  nowHHmm,
+  numberWord,
+  toMinutes,
+  today,
+  displayTime as T,
+} from '../domain/dates'
+import { buildGiornale, nextWorkingDay, type Giornale, type GiornaleItem } from '../domain/giornale'
+import { fullName } from '../domain/patients'
+import { Avatar } from '../ui/Avatar'
+import { Empty, Sheet, useToast } from '../ui/Feedback'
+import { STATUS_LABEL } from '../ui/format'
+import { useQuery } from '../ui/hooks'
+import { Icon } from '../ui/Icon'
+import { StudioBadge } from '../ui/studio'
+import { TreatmentChip } from '../ui/TreatmentChip'
+
+function headline(g: Giornale): string {
+  if (!g.count) return 'Nessun appuntamento.'
+  const who = `${numberWord(g.count)} ${g.count === 1 ? 'paziente' : 'pazienti'}`
+  const where =
+    g.studios.length === 1
+      ? `allo ${g.studios[0].studio?.name ?? 'studio'}`
+      : `tra ${g.studios.map((s) => s.studio?.name ?? 'studio').join(' e ')}`
+  return `${who} ${where}, dalle ${T(g.firstTime)} alle ${T(g.endTime)}.`
+}
+
+/** Spunte del "da preparare": restano sul telefono, solo indici (nessun dato clinico). */
+function usePrepChecks(date: string) {
+  const key = `prep:${date}`
+  const [checked, setChecked] = useState<number[]>(() => JSON.parse(localStorage.getItem(key) ?? '[]'))
+  useEffect(() => {
+    setChecked(JSON.parse(localStorage.getItem(key) ?? '[]'))
+  }, [key])
+  const toggle = (i: number) => {
+    const next = checked.includes(i) ? checked.filter((x) => x !== i) : [...checked, i]
+    setChecked(next)
+    localStorage.setItem(key, JSON.stringify(next))
+  }
+  return { checked, toggle }
+}
+
+/** La pagina "giornale" di un giorno. Senza parametro è oggi. */
+export function Oggi() {
+  const { date: param } = useParams()
+  const date = param ?? today()
+  const isToday = date === today()
+  const navigate = useNavigate()
+  const { data: g } = useQuery(() => buildGiornale(store, date), [date])
+  const { data: next } = useQuery(() => nextWorkingDay(store, date), [date])
+  const { data: studiosCount } = useQuery(async () => (await store.studios.list()).length, [])
+  const { data: settings } = useQuery(() => store.settings.get(), [])
+  const [selected, setSelected] = useState<GiornaleItem>()
+  const prep = usePrepChecks(date)
+  const [now, setNow] = useState(() => nowHHmm())
+  useEffect(() => {
+    const t = setInterval(() => setNow(nowHHmm()), 60_000)
+    return () => clearInterval(t)
+  }, [])
+
+  if (!g) return <main className="page" aria-busy="true" />
+
+  const backupDays = settings?.lastBackupAt ? Math.floor((Date.parse(today()) - Date.parse(settings.lastBackupAt.slice(0, 10))) / 864e5) : Infinity
+  const showBackupReminder = (studiosCount ?? 0) > 0 && backupDays >= 7
+  const nextId = isToday
+    ? g.items.find((it) => it.appointment.status === 'previsto' && it.endTime > now)?.appointment.id
+    : undefined
+  const single = g.studios.length === 1 ? g.studios[0].studio : undefined
+  const prepItems = g.items.flatMap((it) =>
+    [...it.alerts.map((t) => ({ t, alert: true })), ...it.toPrepare.map((t) => ({ t, alert: false }))].map((x) => ({
+      ...x,
+      who: `${it.patient ? fullName(it.patient) : 'Paziente'} · ${T(it.appointment.time)}`,
+    })),
+  )
+
+  return (
+    <main className="page" style={{ gap: 22 }}>
+      <header className="stack" style={{ gap: 14 }}>
+        <div className="row-between">
+          <p className="eyebrow">{capitalize(`${formatLong(date)} ${date.slice(0, 4)}`)}</p>
+          <div className="row" style={{ gap: 0, marginRight: -10 }}>
+            <Link className="btn btn-ghost" style={{ padding: '0 10px' }} to={`/giorno/${addDays(date, -1)}`} aria-label="Giorno prima"><Icon name="indietro" /></Link>
+            {!isToday && <Link className="btn btn-ghost" style={{ padding: '0 6px' }} to="/">Oggi</Link>}
+            <Link className="btn btn-ghost" style={{ padding: '0 10px' }} to={`/giorno/${addDays(date, 1)}`} aria-label="Giorno dopo"><Icon name="avanti" /></Link>
+          </div>
+        </div>
+        <div className="masthead">
+          <p className="masthead-title">{isToday ? 'Il Giornale di oggi' : date === addDays(today(), 1) ? 'Il Giornale di domani' : 'Il Giornale'}</p>
+          <p className="eyebrow num">Sett. {isoWeek(date)}</p>
+        </div>
+        <h1 className="title">{headline(g)}</h1>
+        {g.count > 0 && (
+          <>
+            <div className="row" style={{ gap: 10 }}>
+              {g.studios.map((s) => <StudioBadge key={s.studio?.id} studio={s.studio} size={28} />)}
+              <div className="grow">
+                <p className="strong">{g.studios.map((s) => s.studio?.name ?? 'Studio').join(' + ')}</p>
+                {single?.address && <p className="soft">{single.address}</p>}
+              </div>
+              <Link className="btn" to={`/agenda?date=${date}`}>Agenda</Link>
+            </div>
+            <div className="stats-row">
+              <div><p className="stat-value">{g.count}</p><p className="stat-label">{g.count === 1 ? 'paziente' : 'pazienti'}</p></div>
+              <div><p className="stat-value">{T(g.firstTime)}</p><p className="stat-label">primo</p></div>
+              <div><p className="stat-value">{T(g.endTime)}</p><p className="stat-label">fine</p></div>
+            </div>
+          </>
+        )}
+      </header>
+
+      {studiosCount === 0 && (
+        <div className="callout callout-warning">
+          <p className="callout-title">Per iniziare</p>
+          <p className="small">Aggiungi gli studi in cui lavori, oppure prova l'app con dati di esempio.</p>
+          <div className="row wrap">
+            <Link className="btn btn-primary" to="/studi/nuovo">Aggiungi uno studio</Link>
+            <Link className="btn" to="/impostazioni#demo">Dati di esempio</Link>
+          </div>
+        </div>
+      )}
+
+      {showBackupReminder && (
+        <div className="callout callout-warning" style={{ color: 'var(--color-text)' }}>
+          <p className="callout-title" style={{ color: 'var(--warning)' }}>È ora di fare il backup</p>
+          <p className="small">
+            {backupDays === Infinity ? 'Non hai ancora fatto un backup.' : `L'ultimo backup è di ${backupDays} giorni fa.`} I dati sono solo
+            su questo telefono: se si perde, il backup è l'unica copia.
+          </p>
+          <Link className="btn" to="/impostazioni#backup" style={{ alignSelf: 'flex-start' }}>Fai il backup</Link>
+        </div>
+      )}
+
+      {prepItems.length > 0 && (
+        <section className="callout callout-warning" style={{ paddingBottom: 6, gap: 0 }} aria-label="Da preparare">
+          <div className="callout-title" style={{ color: 'var(--warning)', marginBottom: 4 }}>
+            <Icon name="preparare" size={20} strokeWidth={2} />
+            <span className="grow">Da preparare</span>
+            <span className="small num">{prep.checked.filter((i) => i < prepItems.length).length} di {prepItems.length}</span>
+          </div>
+          {prepItems.map((p, i) => (
+            <label key={i} className={`prep-item${prep.checked.includes(i) ? ' done' : ''}`}>
+              <input type="checkbox" checked={prep.checked.includes(i)} onChange={() => prep.toggle(i)} />
+              <span className="stack-sm" style={{ gap: 2 }}>
+                <span className="prep-text" style={{ fontWeight: 500 }}>{p.t}</span>
+                <span className="muted">
+                  {p.alert && (
+                    <span style={{ color: 'var(--critical)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <Icon name="attenzione" size={14} strokeWidth={2} /> Attenzione ·{' '}
+                    </span>
+                  )}
+                  {p.who}
+                </span>
+              </span>
+            </label>
+          ))}
+        </section>
+      )}
+
+      {g.count === 0 && studiosCount !== 0 && (
+        <Empty>
+          <Link className="btn btn-primary" to={`/appuntamento/nuovo?date=${date}`}><Icon name="aggiungi" size={18} /> Nuovo appuntamento</Link>
+        </Empty>
+      )}
+
+      {g.count > 0 && (
+        <section className="stack" style={{ gap: 14 }} aria-label="La giornata">
+          <div className="section-head">
+            <h2 className="eyebrow">La giornata</h2>
+            <Link className="btn btn-ghost" to={`/appuntamento/nuovo?date=${date}`}><Icon name="aggiungi" size={18} /> Aggiungi</Link>
+          </div>
+          <div>
+            {g.items.map((it, i) => {
+              const prev = g.items[i - 1]
+              const gap = prev ? toMinutes(it.appointment.time) - toMinutes(prev.endTime) : 0
+              return (
+                <div key={it.appointment.id}>
+                  {gap >= 60 && <Pause from={prev!.endTime} to={it.appointment.time} minutes={gap} />}
+                  <AppointmentRow
+                    item={it}
+                    date={date}
+                    isNext={it.appointment.id === nextId}
+                    last={i === g.items.length - 1}
+                    onOpen={() => setSelected(it)}
+                    onDone={() => navigate(`/pazienti/${it.appointment.patientId}/visita?appt=${it.appointment.id}`)}
+                  />
+                </div>
+              )
+            })}
+          </div>
+          {g.cancelled.length > 0 && <p className="muted">Annullati: {g.cancelled.map((a) => T(a.time)).join(', ')}</p>}
+        </section>
+      )}
+
+      {next && (
+        <Link to={`/giorno/${next.date}`} className="sunken-link">
+          <div className="grow stack-sm">
+            <p className="eyebrow" style={{ fontSize: 11 }}>
+              {next.date === addDays(date, 1) ? `Domani · ${formatLong(next.date)}` : capitalize(formatLong(next.date))}
+            </p>
+            <NextStudios ids={next.studioIds} label={`${next.count} ${next.count === 1 ? 'paziente' : 'pazienti'} dalle ${T(next.firstTime)}`} />
+          </div>
+          <Icon name="avanti" size={20} />
+        </Link>
+      )}
+
+      {selected && (
+        <AppointmentSheet
+          item={selected}
+          onClose={() => setSelected(undefined)}
+          onVisit={() => navigate(`/pazienti/${selected.appointment.patientId}/visita?appt=${selected.appointment.id}`)}
+        />
+      )}
+    </main>
+  )
+}
+
+function NextStudios({ ids, label }: { ids: string[]; label: string }) {
+  const { data: studios } = useQuery(async () => (await store.studios.list({ includeArchived: true })).filter((s) => ids.includes(s.id)), [ids.join()])
+  return (
+    <p className="row strong" style={{ gap: 8 }}>
+      {studios?.map((s) => <StudioBadge key={s.id} studio={s} />)}
+      {studios?.map((s) => s.name).join(' + ')} · {label}
+    </p>
+  )
+}
+
+function Pause({ from, to, minutes }: { from: string; to: string; minutes: number }) {
+  const h = Math.floor(minutes / 60)
+  const label = h >= 2 ? `${numberWord(h).toLowerCase()} ore libere` : minutes >= 90 ? 'un’ora e mezza libera' : 'un’ora libera'
+  return (
+    <div className="day-line">
+      <div style={{ paddingTop: 10, textAlign: 'right' }}><p className="muted num">{T(from)}</p></div>
+      <div style={{ display: 'flex', justifyContent: 'center' }}><span aria-hidden="true" style={{ width: 1, background: 'var(--line)' }} /></div>
+      <div style={{ paddingBottom: 12 }}>
+        <p className="soft" style={{ border: '1px dashed var(--line)', borderRadius: 12, padding: '10px 14px' }}>Pausa · {label} fino alle {T(to)}</p>
+      </div>
+    </div>
+  )
+}
+
+function AppointmentRow({ item, date, isNext, last, onOpen, onDone }: {
+  item: GiornaleItem; date: string; isNext: boolean; last: boolean; onOpen: () => void; onDone: () => void
+}) {
+  const { appointment: a, patient, treatment, lastVisit } = item
+  const done = a.status === 'fatto'
+  const noShow = a.status === 'non_presentato'
+  const metaParts: string[] = []
+  if (patient?.birthDate) metaParts.push(`${ageAt(patient.birthDate, date)} anni`)
+  if (item.previousVisits === 0) metaParts.push('nuovo paziente')
+  else if (patient?.allergies) metaParts.push(`allergia: ${patient.allergies}`)
+  else if (item.previousVisits) metaParts.push(`${item.previousVisits} ${item.previousVisits === 1 ? 'visita' : 'visite'} prima`)
+  return (
+    <div className="day-line">
+      <div className="day-line-time">
+        <p className="num strong">{T(a.time)}</p>
+        <p className="muted num" style={{ fontSize: 12 }}>{a.durationMin} min</p>
+      </div>
+      <div className="day-line-rail">
+        <span className={`node${done ? ' done' : isNext ? ' next' : ''}`} aria-hidden="true" />
+        {!last && <span className="rail" aria-hidden="true" />}
+      </div>
+      <div className="day-line-card">
+        <div className={`card${isNext ? ' next' : ''}`} style={{ opacity: done || noShow ? 0.72 : 1 }}>
+          <button type="button" onClick={onOpen} className="row" style={{ border: 0, background: 'none', padding: 0, textAlign: 'left', cursor: 'pointer', font: 'inherit', color: 'inherit' }}>
+            <Avatar patient={patient} />
+            <div className="grow stack-sm" style={{ gap: 2 }}>
+              <p className="strong" style={{ fontSize: 16 }}>{patient ? fullName(patient) : 'Paziente eliminato'}</p>
+              <p className="muted">{metaParts.join(' · ')}</p>
+            </div>
+          </button>
+          <div className="row-between wrap" style={{ gap: 6 }}>
+            <TreatmentChip treatment={treatment} />
+            {isNext && date === today() && toMinutes(a.time) - toMinutes(nowHHmm()) <= 120 && (
+              <span className="chip" style={{ background: 'var(--inverse)', color: 'var(--on-inverse)' }}>
+                {toMinutes(a.time) > toMinutes(nowHHmm()) ? `Tra ${toMinutes(a.time) - toMinutes(nowHHmm())} min` : 'Adesso'}
+              </span>
+            )}
+          </div>
+          {item.alerts.length > 0 && (
+            <p className="small strong row" style={{ color: 'var(--critical)', gap: 6, alignItems: 'flex-start' }}>
+              <Icon name="attenzione" size={16} strokeWidth={2} /> {item.alerts.join(' · ')}
+            </p>
+          )}
+          {lastVisit && (
+            <div className="stack-sm" style={{ gap: 3 }}>
+              <p className="eyebrow" style={{ fontSize: 11 }}>Ultima visita · {fromISODate(lastVisit.date).getDate()} {formatDate(lastVisit.date).split(' ')[1]}{lastVisit.date.slice(0, 4) !== date.slice(0, 4) ? ` ${lastVisit.date.slice(0, 4)}` : ''}</p>
+              {lastVisit.notes && <p className="quote">“{lastVisit.notes}”</p>}
+            </div>
+          )}
+          {done && (
+            <p className="small strong row" style={{ color: 'var(--good)', gap: 6 }}>
+              <Icon name="fatto" size={16} strokeWidth={2.25} /> Fatta · <button type="button" onClick={onDone} className="btn-ghost" style={{ border: 0, background: 'none', padding: 0, font: 'inherit', color: 'inherit', textDecoration: 'underline', cursor: 'pointer' }}>note</button>
+            </p>
+          )}
+          {noShow && <p className="small strong" style={{ color: 'var(--critical)' }}>Non presentato</p>}
+          {isNext && (
+            <div className="grid-2" style={{ gap: 8 }}>
+              <Link className="btn" to={`/pazienti/${a.patientId}`}>Apri scheda</Link>
+              <button type="button" className="btn btn-primary" onClick={onDone}><Icon name="fatto" size={18} strokeWidth={2.25} /> Segna fatta</button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function AppointmentSheet({ item, onClose, onVisit }: { item: GiornaleItem; onClose: () => void; onVisit: () => void }) {
+  const toast = useToast()
+  const { appointment: a, patient } = item
+  const setStatus = async (s: AppointmentStatus) => {
+    await store.appointments.setStatus(a.id, s)
+    toast(`Segnato come “${STATUS_LABEL[s].toLowerCase()}”`)
+    onClose()
+  }
+  return (
+    <Sheet title={patient ? fullName(patient) : 'Appuntamento'} onClose={onClose}>
+      <p className="soft">
+        {capitalize(formatLong(a.date))} alle {T(a.time)} · {a.durationMin} min · {item.studio?.name} · {STATUS_LABEL[a.status]}
+      </p>
+      {a.notes && <p className="small pre-line">{a.notes}</p>}
+      <div className="stack">
+        <button className="btn btn-primary btn-block" onClick={onVisit}>
+          <Icon name="fatto" size={18} /> {a.status === 'fatto' ? 'Apri le note della seduta' : 'Seduta fatta: scrivi le note'}
+        </button>
+        <Link className="btn btn-block" to={`/pazienti/${a.patientId}`}>Apri la scheda del paziente</Link>
+        <div className="grid-2">
+          <Link className="btn" to={`/appuntamento/${a.id}`}>Sposta o modifica</Link>
+          {a.status !== 'non_presentato' ? (
+            <button className="btn" onClick={() => setStatus('non_presentato')}>Non presentato</button>
+          ) : (
+            <button className="btn" onClick={() => setStatus('previsto')}>Torna “previsto”</button>
+          )}
+        </div>
+        <button className="btn btn-danger" onClick={() => setStatus('annullato')}>Annulla appuntamento</button>
+      </div>
+    </Sheet>
+  )
+}

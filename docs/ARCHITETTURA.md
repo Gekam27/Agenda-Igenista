@@ -1,0 +1,75 @@
+# Architettura
+
+## Scelte
+
+| Tema | Scelta | Perché |
+| --- | --- | --- |
+| App | PWA, Vite + React + TypeScript | un solo codice per iPhone e Android, niente store |
+| Navigazione | `HashRouter` | funziona su qualsiasi hosting statico, anche in sottocartella |
+| Dati | IndexedDB tramite Dexie, sul telefono | la v1 non ha server: nessun dato sanitario lascia il dispositivo |
+| Cifratura | Web Crypto AES-256-GCM, Argon2id (hash-wasm) | piano del thread sicurezza |
+| Offline | service worker (vite-plugin-pwa, `injectManifest`) | l'app si apre senza rete |
+| Font | self-hosted (@fontsource) | nessuna richiesta a terzi, CSP rigida possibile |
+
+## Cartelle
+
+```
+src/
+  data/            livello dati: l'unica cosa che le schermate usano
+    store.ts       interfaccia DataStore (contratto)
+    dexieStore.ts  implementazione IndexedDB cifrata
+    crypto/        primitive (crypto.ts) e cassaforte delle chiavi (vault.ts)
+    types.ts       modello dati
+  domain/          logica pura e testata: giornale, recap, omonimi, date, dati di esempio
+  notifications/   quando e cosa notificare (schedule.ts), da dove leggere (sources.ts), client
+  platform/        blocco automatico, archivio persistente
+  sw/sw.ts         service worker: cache offline, notifiche periodiche, push
+  theme/           tokens.css (del thread grafica) + base.css (componenti)
+  ui/              componenti condivisi e hook
+  pages/           schermate
+```
+
+## Livello dati
+
+Le schermate non toccano mai Dexie: chiamano `store.*` (vedi `DataStore`).
+Un backend cloud (es. Supabase in UE) sarà una nuova implementazione di
+`DataStore`, senza cambiare le schermate. `store.subscribe` notifica ogni
+modifica (anche tra schede via `BroadcastChannel`); l'hook `useQuery` rilegge.
+
+Modello: `Studio`, `TreatmentType`, `Patient`, `Appointment`, `Visit`,
+`Photo`, `Settings`. Date `YYYY-MM-DD`, orari `HH:mm`, id UUID. Gli indici
+composti `[studioId+date]` e `[patientId+date]` tengono veloci giornata e
+storico anche con anni di dati. Per cambiare lo schema si aggiunge
+`this.version(n+1)` in `AgendaDB` con eventuale `.upgrade()`.
+
+## Cifratura
+
+- **DEK** AES-256-GCM casuale, solo in memoria, non esportabile; si dimentica al blocco.
+- La DEK è salvata incartata due volte: con la frase segreta (Argon2id 64 MiB,
+  t=3) e con la chiave di recupero (160 bit, Crockford base32, HKDF).
+- Ogni riga: colonne in chiaro solo per indici e notifiche (id, FK, date,
+  orari, durata, stato) + `payload` = `"v1." + base64url(IV ‖ ciphertext)`,
+  AAD `"tabella:id:v1"`.
+- Foto: chiave per file (nel payload, quindi incartata dalla DEK); immagine e
+  miniatura cifrate con AAD `photos:id:image|thumb:v1`. Ridimensionate su
+  canvas: EXIF rimosso.
+- Backup `.agenda`: record della cassaforte + tutte le tabelle cifrate con la
+  DEK. Mai in chiaro. Si apre con la frase o la chiave di recupero.
+- Ricerca, omonimi e statistiche girano sul client dopo la decifratura.
+
+## Notifiche
+
+`dueNotifications()` decide cosa mostrare; `checkAndNotify()` mostra e segna
+la data per non ripetere. Due fonti: `unlockedSource` (app aperta, con nomi
+degli studi) e `lockedSource` (service worker ad app chiusa: solo colonne in
+chiaro). Su Android/Chrome installato la Periodic Background Sync sveglia il
+service worker; su iPhone ad app chiusa servirà Web Push da server (il service
+worker gestisce già l'evento `push`).
+
+## Tema
+
+`theme/tokens.css` è una copia dei token del design system
+(`/mnt/project-files/design/tokens.css`) più un blocco di alias usati da
+`base.css`. Il colore è riservato agli studi (slot `s1`, `s2`, `s3`, sempre con
+il numero: `StudioBadge`). Tema scuro automatico da `prefers-color-scheme` o
+`data-theme`.

@@ -1,0 +1,264 @@
+import { useEffect, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
+import { store, vault, MIN_PASSPHRASE_LENGTH, type BackupFile, type Settings as AppSettings } from '../data'
+import { loadDemoData } from '../domain/seed'
+import { notificationPermission, requestPermission, supportsBackgroundNotifications, testNotification } from '../notifications/client'
+import { PageHeader, Sheet, useToast } from '../ui/Feedback'
+import { downloadBlob } from '../ui/format'
+import { useAsyncAction, useQuery } from '../ui/hooks'
+import { Icon } from '../ui/Icon'
+import { storageStatus } from '../platform/storage'
+
+export function Settings() {
+  const { data: s } = useQuery(() => store.settings.get(), [])
+  const toast = useToast()
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' })
+  }, [hash, s])
+  if (!s) return <main className="page" aria-busy="true" />
+  const save = async (patch: Partial<AppSettings>) => {
+    await store.settings.save({ ...s, ...patch })
+  }
+  return (
+    <main className="page">
+      <PageHeader title="Impostazioni" />
+
+      <section className="box">
+        <p className="eyebrow">Lavoro</p>
+        <Link className="row-between" to="/studi" style={{ color: 'var(--color-text)', minHeight: 44 }}><span>Studi</span><Icon name="next" size={18} /></Link>
+        <Link className="row-between" to="/trattamenti" style={{ color: 'var(--color-text)', minHeight: 44 }}><span>Tipi di seduta e cosa preparare</span><Icon name="next" size={18} /></Link>
+      </section>
+
+      <Notifications s={s} save={save} />
+      <Security s={s} save={save} />
+      <Backup s={s} />
+      <Storage />
+      <Demo />
+
+      <button className="btn btn-block" onClick={() => { vault.lock(); toast('App bloccata') }}>
+        <Icon name="lock" size={18} /> Blocca adesso
+      </button>
+      <p className="muted" style={{ textAlign: 'center' }}>Agenda Igienista · versione {__APP_VERSION__}</p>
+    </main>
+  )
+}
+
+function Notifications({ s, save }: { s: AppSettings; save: (p: Partial<AppSettings>) => Promise<void> }) {
+  const [perm, setPerm] = useState(notificationPermission())
+  const toast = useToast()
+  const isIOS = /iPhone|iPad/.test(navigator.userAgent)
+  const standalone = matchMedia('(display-mode: standalone)').matches
+  const row = (label: string, enabled: boolean, time: string, key: 'morning' | 'evening' | 'weekly') => (
+    <div className="row-between">
+      <label className="checkbox grow">
+        <input type="checkbox" checked={enabled} onChange={(e) => save({ [`${key}Enabled`]: e.target.checked } as Partial<AppSettings>)} />
+        {label}
+      </label>
+      <input className="input" style={{ width: 132, flex: "none" }} type="time" value={time} aria-label={`Ora: ${label}`}
+        onChange={(e) => save({ [`${key}Time`]: e.target.value } as Partial<AppSettings>)} />
+    </div>
+  )
+  return (
+    <section className="box" id="notifiche">
+      <p className="eyebrow">Notifiche</p>
+      {row('Il giornale di domani (sera)', s.eveningEnabled, s.eveningTime, 'evening')}
+      {row('Buongiorno (mattino)', s.morningEnabled, s.morningTime, 'morning')}
+      {row('Recap della settimana (domenica)', s.weeklyEnabled, s.weeklyTime, 'weekly')}
+      <p className="muted">Le notifiche non mostrano mai nomi di pazienti: solo studio, numero di pazienti e orari.</p>
+      {perm === 'granted' ? (
+        <button className="btn" onClick={async () => { await testNotification(); toast('Notifica di prova inviata') }}>
+          <Icon name="bell" size={18} /> Prova adesso
+        </button>
+      ) : perm === 'denied' ? (
+        <p className="error-text">Le notifiche sono bloccate: riattivale dalle impostazioni del telefono per questa app.</p>
+      ) : perm === 'unsupported' ? (
+        <p className="soft">Questo browser non supporta le notifiche.{isIOS && !standalone ? ' Su iPhone aggiungi prima l’app alla schermata Home (Condividi › Aggiungi a Home).' : ''}</p>
+      ) : (
+        <button className="btn btn-primary" onClick={async () => setPerm(await requestPermission())}>
+          <Icon name="bell" size={18} /> Attiva le notifiche
+        </button>
+      )}
+      {perm === 'granted' && !supportsBackgroundNotifications() && (
+        <p className="muted">
+          Su questo telefono le notifiche arrivano quando l’app è aperta o in background. Per riceverle anche ad app
+          chiusa su iPhone servirà il servizio cloud (prossima versione).
+        </p>
+      )}
+    </section>
+  )
+}
+
+function Security({ s, save }: { s: AppSettings; save: (p: Partial<AppSettings>) => Promise<void> }) {
+  const [sheet, setSheet] = useState<'pass' | 'recovery'>()
+  return (
+    <section className="box" id="sicurezza">
+      <p className="eyebrow">Sicurezza</p>
+      <p className="soft small">I dati sono cifrati su questo telefono. Senza frase segreta o chiave di recupero nessuno può leggerli, nemmeno noi.</p>
+      <label className="row-between">
+        <span>Blocco automatico dopo</span>
+        <select className="input" style={{ width: 140 }} value={s.autoLockMinutes} onChange={(e) => save({ autoLockMinutes: Number(e.target.value) })}>
+          {[1, 2, 5, 10, 15].map((m) => <option key={m} value={m}>{m} min</option>)}
+        </select>
+      </label>
+      <button className="btn" onClick={() => setSheet('pass')}>Cambia frase segreta</button>
+      <button className="btn" onClick={() => setSheet('recovery')}>Nuova chiave di recupero</button>
+      {sheet && <SecuritySheet kind={sheet} onClose={() => setSheet(undefined)} />}
+    </section>
+  )
+}
+
+function SecuritySheet({ kind, onClose }: { kind: 'pass' | 'recovery'; onClose: () => void }) {
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [next2, setNext2] = useState('')
+  const [newKey, setNewKey] = useState<string>()
+  const toast = useToast()
+  const action = useAsyncAction(async () => {
+    if (kind === 'pass') {
+      if (next !== next2) throw new Error('Le due frasi non coincidono.')
+      await vault.changePassphrase(current, next)
+      toast('Frase segreta cambiata')
+      onClose()
+    } else {
+      setNewKey(await vault.newRecoveryKey(current))
+    }
+  })
+  return (
+    <Sheet title={kind === 'pass' ? 'Cambia frase segreta' : 'Nuova chiave di recupero'} onClose={onClose}>
+      {newKey ? (
+        <>
+          <p className="soft">Scrivi la nuova chiave su carta. Quella vecchia non funziona più.</p>
+          <p className="box" style={{ fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 18, fontWeight: 600, textAlign: 'center' }}>{newKey}</p>
+          <button className="btn btn-primary" onClick={onClose}>L'ho scritta</button>
+        </>
+      ) : (
+        <form className="stack" onSubmit={(e) => { e.preventDefault(); action.run() }}>
+          <label className="field"><span>Frase segreta attuale</span>
+            <input className="input" type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required />
+          </label>
+          {kind === 'pass' && (
+            <>
+              <label className="field"><span>Nuova frase (almeno {MIN_PASSPHRASE_LENGTH} caratteri)</span>
+                <input className="input" type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" required />
+              </label>
+              <label className="field"><span>Ripeti la nuova frase</span>
+                <input className="input" type="password" value={next2} onChange={(e) => setNext2(e.target.value)} autoComplete="new-password" required />
+              </label>
+            </>
+          )}
+          {action.error && <p className="error-text">{action.error}</p>}
+          <button className="btn btn-primary" disabled={action.busy}>{action.busy ? 'Un momento…' : 'Conferma'}</button>
+        </form>
+      )}
+    </Sheet>
+  )
+}
+
+function Backup({ s }: { s: AppSettings }) {
+  const toast = useToast()
+  const [restore, setRestore] = useState(false)
+  const exp = useAsyncAction(async () => {
+    const file = await store.backup.exportAll()
+    const blob = new Blob([JSON.stringify(file)], { type: 'application/octet-stream' })
+    const name = `agenda-${file.exportedAt.slice(0, 10)}.agenda`
+    const f = new File([blob], name, { type: 'application/octet-stream' })
+    if (navigator.canShare?.({ files: [f] })) {
+      try {
+        await navigator.share({ files: [f], title: 'Backup Agenda Igienista' })
+        toast('Backup pronto')
+        return
+      } catch (e) {
+        if ((e as Error).name === 'AbortError') return
+      }
+    }
+    downloadBlob(blob, name)
+    toast('Backup scaricato')
+  })
+  const last = s.lastBackupAt ? new Date(s.lastBackupAt) : undefined
+  return (
+    <section className="box" id="backup">
+      <p className="eyebrow">Backup</p>
+      <p className="soft small">
+        I dati sono solo su questo telefono. Il backup è un file cifrato (.agenda): salvalo su iCloud Drive, Google Drive o
+        mandalo a te stessa. Si apre solo con la tua frase segreta o la chiave di recupero.
+      </p>
+      <p className="small">
+        Ultimo backup: <span className="strong">{last ? last.toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' }) : 'mai'}</span>
+      </p>
+      {exp.error && <p className="error-text">{exp.error}</p>}
+      <button className="btn btn-primary" disabled={exp.busy} onClick={() => exp.run()}>{exp.busy ? 'Preparo il file…' : 'Fai il backup adesso'}</button>
+      <button className="btn" onClick={() => setRestore(true)}>Ripristina da un backup</button>
+      {restore && <RestoreSheet onClose={() => setRestore(false)} />}
+    </section>
+  )
+}
+
+function RestoreSheet({ onClose }: { onClose: () => void }) {
+  const [file, setFile] = useState<BackupFile>()
+  const [pass, setPass] = useState('')
+  const toast = useToast()
+  const action = useAsyncAction(async () => {
+    if (!file) throw new Error('Scegli il file .agenda')
+    if (!confirm('Il ripristino SOSTITUISCE tutti i dati di questo telefono con quelli del backup. Continuare?')) return
+    await store.backup.importAll(file, { passphrase: pass })
+    toast('Backup ripristinato')
+    onClose()
+  })
+  return (
+    <Sheet title="Ripristina da un backup" onClose={onClose}>
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); action.run() }}>
+        <input className="input" type="file" accept=".agenda,application/json" onChange={async (e) => {
+          const f = e.target.files?.[0]
+          if (f) try { setFile(JSON.parse(await f.text())) } catch { action.setError('File non leggibile') }
+        }} />
+        <label className="field"><span>Frase segreta del backup</span>
+          <input className="input" type="password" value={pass} onChange={(e) => setPass(e.target.value)} required />
+        </label>
+        {action.error && <p className="error-text">{action.error}</p>}
+        <button className="btn btn-danger" disabled={action.busy}>{action.busy ? 'Ripristino…' : 'Sostituisci i dati'}</button>
+      </form>
+    </Sheet>
+  )
+}
+
+function Storage() {
+  const { data } = useQuery(() => storageStatus(), [])
+  if (!data) return null
+  return (
+    <section className="box">
+      <p className="eyebrow">Spazio sul telefono</p>
+      <p className="small">
+        {data.persisted ? 'Archivio permanente: il browser non cancellerà i dati.' : 'Archivio non ancora permanente: il browser potrebbe liberare spazio. Installa l’app sulla schermata Home e fai backup regolari.'}
+      </p>
+      {data.usage != null && <p className="muted">Usati {(data.usage / 1048576).toFixed(1)} MB{data.quota ? ` su ${(data.quota / 1073741824).toFixed(1)} GB disponibili` : ''}</p>}
+    </section>
+  )
+}
+
+function Demo() {
+  const toast = useToast()
+  const { data: empty } = useQuery(() => store.backup.isEmpty(), [])
+  const load = useAsyncAction(async () => {
+    await loadDemoData(store)
+    toast('Dati di esempio caricati')
+  })
+  const wipe = useAsyncAction(async () => {
+    if (!confirm('Cancellare TUTTI i dati di questo telefono? Senza un backup non si possono recuperare.')) return
+    if (!confirm('Sicura? Questa operazione non si può annullare.')) return
+    await store.backup.wipe()
+    location.hash = '#/'
+  })
+  return (
+    <section className="box" id="demo">
+      <p className="eyebrow">Dati</p>
+      {empty && (
+        <>
+          <p className="soft small">Vuoi provare l’app? Carica 3 studi e 30 pazienti inventati con 6 mesi di storico.</p>
+          <button className="btn" disabled={load.busy} onClick={() => load.run()}>{load.busy ? 'Carico…' : 'Carica dati di esempio'}</button>
+        </>
+      )}
+      <button className="btn btn-danger" disabled={wipe.busy} onClick={() => wipe.run()}><Icon name="trash" size={18} /> Cancella tutti i dati</button>
+    </section>
+  )
+}
