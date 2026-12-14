@@ -5,7 +5,9 @@
  *   Vive SOLO in memoria mentre l'app è sbloccata; al blocco si dimentica.
  * - La DEK è salvata due volte, "incartata" (cifrata):
  *   1. con una chiave derivata dalla frase segreta (Argon2id);
- *   2. con una chiave derivata dalla chiave di recupero (da stampare/conservare).
+ *   2. con una chiave derivata dalla chiave di recupero (da stampare/conservare);
+ *   3. (facoltativo) con una chiave derivata da una passkey (Face ID / impronta)
+ *      tramite l'estensione WebAuthn PRF: vedi passkey.ts.
  * - Cambiare la frase segreta re-incarta la DEK: i dati non vanno ricifrati.
  */
 import {
@@ -13,6 +15,7 @@ import {
   aad,
   decryptBytes,
   deriveFromPassphrase,
+  deriveFromPrf,
   deriveFromRecoveryKey,
   encryptBytes,
   exportRawKey,
@@ -35,6 +38,28 @@ export interface VaultRecord {
   recoverySalt: string
   /** DEK cifrata con la chiave di recupero. */
   dekByRecovery: string
+  /**
+   * DEK cifrata con le passkey di questo telefono (Face ID / impronta).
+   * Legate al dispositivo e all'indirizzo dell'app: non viaggiano nei backup.
+   */
+  passkeys?: PasskeyWrap[]
+}
+
+export interface PasskeyWrap {
+  /** Id della credenziale WebAuthn (base64url). */
+  credentialId: string
+  /** Sale casuale chiesto alla passkey (input PRF, base64url 32 byte). */
+  prfSalt: string
+  /** DEK cifrata con la chiave derivata dall'uscita PRF. */
+  dekByPasskey: string
+  label: string
+  createdAt: string
+}
+
+/** Uscita PRF ottenuta dalla passkey dopo Face ID / impronta. */
+export interface PrfResult {
+  credentialId: string
+  prfOutput: Uint8Array<ArrayBuffer>
 }
 
 export interface VaultStorage {
@@ -116,6 +141,10 @@ export class WrongSecretError extends Error {
 
 export const MIN_PASSPHRASE_LENGTH = 14
 
+function checkPrf(out: Uint8Array) {
+  if (!(out instanceof Uint8Array) || out.length < 32) throw new Error('Risposta della passkey non valida.')
+}
+
 function checkPassphrase(passphrase: string) {
   if (passphrase.length < MIN_PASSPHRASE_LENGTH)
     throw new Error(`La frase segreta deve avere almeno ${MIN_PASSPHRASE_LENGTH} caratteri.`)
@@ -130,6 +159,9 @@ async function wrapRaw(rawDek: Uint8Array<ArrayBuffer>, kek: CryptoKey): Promise
 async function unwrapRaw(wrapped: string, kek: CryptoKey): Promise<Uint8Array<ArrayBuffer>> {
   return decryptBytes(kek, fromB64Url(wrapped), WRAP_AAD)
 }
+
+/** AAD legata alla credenziale: un incarto non si può spostare su un'altra passkey. */
+const passkeyAad = (credentialId: string) => aad('vault', 'dek', `passkey:${credentialId}`)
 
 /** La DEK sbloccata non è esportabile: nessun codice può più leggerne i byte. */
 async function toDek(raw: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
@@ -265,6 +297,67 @@ export class Vault {
     return recoveryKey
   }
 
+  /** Passkey registrate su questo telefono. */
+  async passkeys(): Promise<PasskeyWrap[]> {
+    return (await this.storage.load())?.passkeys ?? []
+  }
+
+  /**
+   * Attiva lo sblocco con Face ID / impronta: serve la frase segreta (la DEK
+   * sbloccata non è esportabile) e l'uscita PRF della passkey appena creata.
+   */
+  async addPasskey(passphrase: string, p: PrfResult & { prfSalt: string; label: string }): Promise<void> {
+    const rec = await this.mustLoad()
+    checkPrf(p.prfOutput)
+    const raw = await this.rawWithPassphrase(rec, passphrase)
+    try {
+      const kek = await deriveFromPrf(p.prfOutput, p.prfSalt)
+      const wrap: PasskeyWrap = {
+        credentialId: p.credentialId,
+        prfSalt: p.prfSalt,
+        dekByPasskey: toB64Url(await encryptBytes(kek, raw, passkeyAad(p.credentialId))),
+        label: p.label,
+        createdAt: new Date().toISOString(),
+      }
+      const others = (rec.passkeys ?? []).filter((k) => k.credentialId !== p.credentialId)
+      await this.storage.save({ ...rec, passkeys: [...others, wrap] })
+    } finally {
+      raw.fill(0)
+    }
+    this.emit()
+  }
+
+  async removePasskey(credentialId: string): Promise<void> {
+    const rec = await this.mustLoad()
+    await this.storage.save({ ...rec, passkeys: (rec.passkeys ?? []).filter((k) => k.credentialId !== credentialId) })
+    this.emit()
+  }
+
+  async removeAllPasskeys(): Promise<void> {
+    const rec = await this.mustLoad()
+    if (!rec.passkeys?.length) return
+    await this.storage.save({ ...rec, passkeys: [] })
+    this.emit()
+  }
+
+  /** Sblocco con l'uscita PRF della passkey (dopo Face ID / impronta). */
+  async unlockWithPasskey(p: PrfResult): Promise<void> {
+    const rec = await this.mustLoad()
+    const wrap = rec.passkeys?.find((k) => k.credentialId === p.credentialId)
+    if (!wrap) throw new Error('Questa passkey non è più attiva: entra con la frase segreta.')
+    checkPrf(p.prfOutput)
+    const raw = await this.guarded(async () => {
+      try {
+        const kek = await deriveFromPrf(p.prfOutput, wrap.prfSalt)
+        return await decryptBytes(kek, fromB64Url(wrap.dekByPasskey), passkeyAad(wrap.credentialId))
+      } catch {
+        throw new WrongSecretError('Passkey')
+      }
+    })
+    this.dek = await toDek(raw)
+    this.emit()
+  }
+
   lock(): void {
     if (!this.dek) return
     this.dek = null
@@ -276,9 +369,13 @@ export class Vault {
     return () => this.listeners.delete(l)
   }
 
-  /** Per il backup cifrato: la DEK incartata viaggia con il file. */
+  /**
+   * Per il backup cifrato: la DEK incartata viaggia con il file, ma senza le
+   * passkey (il backup si apre solo con frase segreta o chiave di recupero).
+   */
   async record(): Promise<VaultRecord> {
-    return this.mustLoad()
+    const { passkeys: _drop, ...rec } = await this.mustLoad()
+    return rec
   }
 
   private async rawWithPassphrase(rec: VaultRecord, passphrase: string) {

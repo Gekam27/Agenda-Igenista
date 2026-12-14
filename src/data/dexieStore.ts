@@ -519,7 +519,9 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
             )
           }
           if (tables.settings?.length) await db.settings.bulkPut(tables.settings as unknown as Settings[])
-          await db.vault.put(rec)
+          // Le passkey sono legate al telefono: dopo un ripristino si riattivano da Impostazioni.
+          const { passkeys: _passkeys, ...vaultRec } = rec
+          await db.vault.put(vaultRec)
         })
         vault.lock()
         if ('passphrase' in secret) await vault.unlock(secret.passphrase)

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { MIN_PASSPHRASE_LENGTH, store, vault, type BackupFile } from '../data'
-import { useAsyncAction } from '../ui/hooks'
+import { getPrf, isCancel } from '../platform/passkey'
+import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 
 function Shell({ children }: { children: React.ReactNode }) {
@@ -99,13 +100,39 @@ export function RecoveryKeyScreen({ recoveryKey, onDone }: { recoveryKey: string
 export function UnlockScreen() {
   const [p, setP] = useState('')
   const [forgot, setForgot] = useState(false)
+  const { data: passkeys } = useQuery(() => vault.passkeys(), [])
   const action = useAsyncAction(async () => {
     await vault.unlock(p)
   })
+  const face = useAsyncAction(async () => {
+    try {
+      // Nessun await prima di getPrf: Safari vuole Face ID dentro il tocco.
+      const res = await getPrf(passkeys ?? [])
+      try {
+        await vault.unlockWithPasskey(res)
+      } finally {
+        res.prfOutput.fill(0)
+      }
+    } catch (e) {
+      if (isCancel(e)) return
+      throw e
+    }
+  })
   if (forgot) return <ForgotScreen onCancel={() => setForgot(false)} />
+  if (passkeys === undefined) return <Shell>{null}</Shell>
+  const hasFace = passkeys.length > 0
   return (
     <Shell>
       <h1 className="title">Bentornata</h1>
+      {hasFace && (
+        <div className="stack">
+          <button type="button" className="btn btn-primary btn-block" disabled={face.busy} onClick={() => face.run()}>
+            {face.busy ? 'Apro…' : 'Apri con Face ID o impronta'}
+          </button>
+          {face.error && <p className="error-text">{face.error}</p>}
+          <p className="muted" style={{ textAlign: 'center' }}>oppure con la frase segreta</p>
+        </div>
+      )}
       <form
         className="stack"
         onSubmit={(e) => {
@@ -113,9 +140,9 @@ export function UnlockScreen() {
           action.run()
         }}
       >
-        <PassField label="Frase segreta" value={p} onChange={setP} autoFocus autoComplete="current-password" />
+        <PassField label="Frase segreta" value={p} onChange={setP} autoFocus={!hasFace} autoComplete="current-password" />
         {action.error && <p className="error-text">{action.error}</p>}
-        <button className="btn btn-primary btn-block" disabled={action.busy || !p}>
+        <button className={hasFace ? 'btn btn-block' : 'btn btn-primary btn-block'} disabled={action.busy || !p}>
           {action.busy ? 'Apro…' : 'Apri'}
         </button>
       </form>
