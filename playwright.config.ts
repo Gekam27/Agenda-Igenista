@@ -29,7 +29,14 @@ export default defineConfig({
     },
     // iPhone (Safari/WebKit): solo se il browser è installato (job CI e2e-iphone)
     ...(process.env.E2E_IPHONE
-      ? [{ name: 'iphone', testIgnore: /sync\.spec|faceid\.spec/, use: { ...devices['iPhone 15'] } }]
+      ? [{
+          name: 'iphone',
+          testIgnore: /sync\.spec|faceid\.spec|blocco\.spec/,
+          // I test del blocco usano orologio finto, ricarica e visibilità simulata: su WebKit
+          // Playwright non li riproduce come un iPhone vero. Restano su Chrome; lo sblocco cambierà comunque.
+          grepInvert: /frase sbagliata/,
+          use: { ...devices['iPhone 15'] },
+        }]
       : []),
   ],
   webServer: [
