@@ -10,7 +10,7 @@ note, date degli appuntamenti né foto leggibili.
    Piano gratuito va bene per iniziare (attenzione: i progetti gratuiti si mettono in
    pausa dopo una settimana senza uso; per l'uso reale conviene il piano Pro, che ha
    anche i backup giornalieri).
-2. **SQL Editor** › incolla ed esegui `migrations/0001_sync_cifrata.sql`, poi `migrations/0002_condivisione_gdpr.sql` e `migrations/0003_link_scheda.sql` (in quest’ordine).
+2. **SQL Editor** › incolla ed esegui `migrations/0001_sync_cifrata.sql`, poi `migrations/0002_condivisione_gdpr.sql`, `migrations/0003_link_scheda.sql` e `migrations/0004_link_aperture_pin.sql` (in quest’ordine).
 3. **Authentication › Sign In / Providers › Email**: lascia attivo. Se tieni la conferma
    email, in **Authentication › URL Configuration** metti come Site URL l'indirizzo
    dell'app (es. `https://gekam27.github.io/Agenda-Igienista/`).
@@ -49,3 +49,8 @@ posto del PDF. Il PDF è cifrato sul telefono con una chiave nuova per ogni link
 sta solo dopo il `#` dell'indirizzo: il server non la riceve mai. Il link scade dopo
 7 giorni (massimo 30, imposto dal database), si può revocare e il registro mostra
 quante volte è stato aperto. Chi lo riceve non ha bisogno di account.
+
+Ogni link si apre al massimo 5 volte (si può scegliere 1, 3, 5 o 10). Si può anche
+aggiungere un **PIN di 6 cifre** da dire a voce o per telefono, mai nello stesso
+messaggio del link: senza PIN la scheda non si decifra, e dopo 5 PIN sbagliati il
+link si revoca da solo (migrazione `0004_link_aperture_pin.sql`).
