@@ -46,6 +46,12 @@ function greeting(now: string, name?: string): string {
   return name?.trim() ? `${g}, ${name.trim()}.` : `${g}.`
 }
 
+/** Il cielo segue l'ora: alba la mattina, cielo chiaro di giorno, tramonto la sera. */
+function skyPhase(now: string): 'mattina' | 'giorno' | 'sera' {
+  const h = Number(now.slice(0, 2))
+  return h < 11 ? 'mattina' : h < 17 ? 'giorno' : 'sera'
+}
+
 /** Spunte del "da preparare": restano sul telefono, solo indici (nessun dato clinico). */
 function usePrepChecks(date: string) {
   const key = `prep:${date}`
@@ -97,35 +103,47 @@ export function Oggi() {
 
   return (
     <main className="page giornale">
-      <header className="giornale-head reveal" style={{ ["--i" as string]: 0 }}>
-        <div className="row-between">
-          <p className="eyebrow">{capitalize(`${formatLong(date)} ${date.slice(0, 4)}`)}</p>
+      <header className={`sky ${skyPhase(isToday ? now : '08:00')}`}>
+        <span className="sky-sun" aria-hidden="true" />
+        <svg className="sky-hills" viewBox="0 0 375 110" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M0 70 C70 30 140 40 200 62 S320 40 375 58 V110 H0Z" />
+          <path d="M0 92 C90 62 170 70 250 86 S340 80 375 84 V110 H0Z" />
+        </svg>
+        <div className="sky-top">
+          <p>{capitalize(formatLong(date))} · Sett. {isoWeek(date)}</p>
           <div className="row" style={{ gap: 0, marginRight: -10 }}>
             <Link className="btn btn-ghost" style={{ padding: '0 10px' }} to={`/giorno/${addDays(date, -1)}`} aria-label="Giorno prima"><Icon name="indietro" /></Link>
             {!isToday && <Link className="btn btn-ghost" style={{ padding: '0 6px' }} to="/">Oggi</Link>}
             <Link className="btn btn-ghost" style={{ padding: '0 10px' }} to={`/giorno/${addDays(date, 1)}`} aria-label="Giorno dopo"><Icon name="avanti" /></Link>
           </div>
         </div>
-        <div className="masthead">
-          <p className="masthead-title">{isToday ? 'Il Giornale di oggi' : date === addDays(today(), 1) ? 'Il Giornale di domani' : 'Il Giornale'}</p>
-          <p className="eyebrow num">Sett. {isoWeek(date)}</p>
+        <div className="sky-hello reveal" style={{ ["--i" as string]: 0 }}>
+          <p>{isToday ? greeting(now, settings?.userName) : date === addDays(today(), 1) ? 'Il giornale di domani' : 'Il giornale'}</p>
+          <h1>{headline(g)}</h1>
         </div>
-        {isToday && <p className="giornale-greeting">{greeting(now, settings?.userName)}</p>}
-        <h1 className="title giornale-headline">{headline(g)}</h1>
-        {speechAvailable() && <ListenButton g={g} />}
-        {g.count > 0 && (
-          <>
-            <div className="row giornale-where" style={{ gap: 10 }}>
-              {g.studios.map((s) => <StudioBadge key={s.studio?.id} studio={s.studio} size={28} />)}
+      </header>
+
+      {(g.count > 0 || speechAvailable()) && (
+        <section className="glass-card reveal" style={{ ["--i" as string]: 1 }} aria-label="Il luogo">
+          {g.count > 0 && (
+            <div className="row" style={{ gap: 12 }}>
+              {g.studios.map((s) => <StudioBadge key={s.studio?.id} studio={s.studio} size={30} />)}
               <div className="grow">
-                <p className="strong">{g.studios.map((s) => s.studio?.name ?? 'Studio').join(' + ')}</p>
-                {single?.address && <p className="soft">{single.address}</p>}
+                <p className="strong" style={{ fontSize: 17 }}>{g.studios.map((s) => s.studio?.name ?? 'Studio').join(' + ')}</p>
+                {single?.address && <p className="soft small">{single.address}</p>}
               </div>
               <Link className="btn" to={`/agenda?date=${date}`}>Agenda</Link>
             </div>
-          </>
-        )}
-      </header>
+          )}
+          {g.count > 0 && (
+            <div className="avatar-stack">
+              {g.items.slice(0, 6).map((it) => <Avatar key={it.appointment.id} patient={it.patient} size={34} />)}
+              {g.items.length > 6 && <span className="muted small">+{g.items.length - 6}</span>}
+            </div>
+          )}
+          {speechAvailable() && <ListenButton g={g} />}
+        </section>
+      )}
 
       {studiosCount === 0 && (
         <div className="callout callout-warning">
