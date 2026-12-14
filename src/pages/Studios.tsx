@@ -6,7 +6,7 @@ import { weekdayName } from '../domain/dates'
 import { Empty, PageHeader, Sheet, useToast } from '../ui/Feedback'
 import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
-import { StudioBadge, StudioChip, studioHex, studioVars } from '../ui/studio'
+import { StudioBadge, StudioChip, studioHex, studioMark, studioVars } from '../ui/studio'
 import { STUDIO_PALETTE, distance } from '../ui/color'
 import { NativeDateTime } from '../ui/NativeDateTime'
 
@@ -168,7 +168,7 @@ function ColorPicker({ value, name, others, onChange }: { value?: string; name: 
               style={{ background: c.hex }}
               onClick={() => onChange(c.hex)}
             >
-              {on && <Icon name="fatto" size={16} strokeWidth={2.5} />}
+              {on ? <Icon name="fatto" size={16} strokeWidth={2.5} /> : taken ? <span className="swatch-mark">{studioMark(taken)}</span> : null}
             </button>
           )
         })}
@@ -177,17 +177,17 @@ function ColorPicker({ value, name, others, onChange }: { value?: string; name: 
         <span className="swatch" style={{ background: hex }} aria-hidden="true" />
         <span className="grow">
           <span className="strong">Su misura</span>
-          <span className="muted small"> · qualsiasi tinta, anche mescolata</span>
+          <span className="muted small"> · qualsiasi tinta</span>
         </span>
         <span className="muted small num">{hex.toUpperCase()}</span>
         <input type="color" value={hex.toLowerCase()} onChange={(e) => onChange(e.target.value.toUpperCase())} aria-label="Scegli un colore su misura" />
       </label>
       <div className="swatch-preview">
         <div style={{ colorScheme: 'light', background: '#F5F3EE', color: '#1B1F27' }}>
-          <StudioBadge studio={preview} size={26} /> <StudioChip studio={preview} />
+          <StudioChip studio={preview} />
         </div>
         <div style={{ colorScheme: 'dark', background: '#121417', color: '#EDEBE6' }}>
-          <StudioBadge studio={preview} size={26} /> <StudioChip studio={preview} />
+          <StudioChip studio={preview} />
         </div>
       </div>
       <p className="muted small">
