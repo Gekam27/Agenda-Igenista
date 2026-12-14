@@ -952,6 +952,7 @@ textarea.input {
   font-size: 22px;
   line-height: 1.15;
   text-wrap: balance;
+}
 /* Sondaggio parodontale */
 .perio-chart {
   overflow-x: auto;
@@ -1002,11 +1003,18 @@ textarea.input {
   fill: var(--ink);
   pointer-events: none;
 }
-.pc-none { fill: var(--sunken); }
-.pc-healthy { fill: var(--good-soft); }
-.pc-moderate { fill: var(--warning-mark); }
-.pc-deep { fill: var(--critical); }
-.pc-deep + .pc-val { fill: #fff; }
+/* Profondità: scala sequenziale a una tinta (inchiostro). Il rosso è solo per il sanguinamento. */
+.pc-none { fill: none; stroke: var(--line); stroke-width: 1; }
+.pc-healthy { fill: color-mix(in srgb, var(--ink) 7%, var(--paper)); }
+.pc-moderate { fill: color-mix(in srgb, var(--ink) 32%, var(--paper)); }
+.pc-deep { fill: color-mix(in srgb, var(--ink) 82%, var(--paper)); }
+.pc-deep + .pc-val { fill: var(--paper); }
+.pc-arch {
+  font: 600 10px var(--font-ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  fill: var(--ink-3);
+}
 .pc-trend-better { fill: var(--good); }
 .pc-trend-better + .pc-val { fill: var(--paper); }
 .pc-trend-worse { fill: var(--critical); }
@@ -1039,9 +1047,9 @@ textarea.input {
   padding: 0;
   border-width: 2px;
 }
-.pk-ok { border-color: var(--good); }
-.pk-mid { border-color: var(--warning-mark); }
-.pk-deep { border-color: var(--critical); }
+.pk-ok { border-color: color-mix(in srgb, var(--ink) 15%, var(--paper)); }
+.pk-mid { border-color: color-mix(in srgb, var(--ink) 40%, var(--paper)); border-width: 2px; }
+.pk-deep { border-color: var(--ink); border-width: 2px; }
 .perio-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1248,4 +1256,35 @@ body.chair-on .tabbar {
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* ---- Revisione grafica v0.2 ---- */
+.nowrap {
+  white-space: nowrap;
+}
+input,
+select,
+textarea {
+  accent-color: var(--ink);
+}
+/* Barra delle azioni dei moduli: resta visibile sopra la tab bar. */
+.form-actions {
+  position: sticky;
+  bottom: calc(var(--nav-height) + env(safe-area-inset-bottom));
+  z-index: 5;
+  margin: 0 calc(-1 * var(--space-5));
+  padding: var(--space-3) var(--space-5);
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+}
+.sheet .form-actions,
+body.chair-on .form-actions {
+  position: static;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
 }

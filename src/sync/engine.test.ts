@@ -122,3 +122,54 @@ describe('passkey', () => {
     expect((await b.store.db.vault.get('vault'))?.passkeys?.[0]?.credentialId).toBe('cred-b')
   })
 })
+
+describe('ripristino di un backup con la sincronizzazione attiva', () => {
+  async function setup() {
+    const { store, passphrase } = await freshStore()
+    const cloud = new FakeCloud()
+    const a = createSyncEngine(store, { allowTestKdf: true })
+    const keep = await store.patients.save({ firstName: 'Anna', lastName: 'Verdi', studioIds: [] })
+    const gone = await store.patients.save({ firstName: 'Bruno', lastName: 'Neri', studioIds: [] })
+    await a.link(cloud.remote())
+    const backup = await store.backup.exportAll()
+    await sleep(5)
+    // Dopo il backup: una modifica, una cancellazione, un paziente nuovo.
+    await store.patients.save({ ...keep, phone: '333' })
+    await store.patients.remove(gone.id)
+    const added = await store.patients.save({ firstName: 'Carla', lastName: 'Blu', studioIds: [] })
+    await a.sync(cloud.remote())
+    const b = await secondDevice(cloud, passphrase)
+    await b.engine.sync(cloud.remote())
+    await sleep(5)
+    await store.backup.importAll(JSON.parse(JSON.stringify(backup)), { passphrase })
+    return { store, cloud, a, b, keep, gone, added }
+  }
+
+  it('mette in pausa la sync finché non si sceglie', async () => {
+    const { a, cloud } = await setup()
+    expect((await a.getMeta())?.restorePending).toBe(true)
+    await expect(a.sync(cloud.remote())).rejects.toThrow(/ripristinato un backup/)
+  })
+
+  it("'backup': il backup vince ovunque, anche sulle modifiche più recenti", async () => {
+    const { store, cloud, a, b, keep, gone, added } = await setup()
+    await a.resolveRestore(cloud.remote(), 'backup')
+    expect((await store.patients.get(keep.id))?.phone).toBeUndefined()
+    expect(await store.patients.get(gone.id)).toBeTruthy()
+    expect(await store.patients.get(added.id)).toBeUndefined()
+    await b.engine.sync(cloud.remote())
+    expect((await b.store.patients.get(keep.id))?.phone).toBeUndefined()
+    expect((await b.store.patients.get(gone.id))?.lastName).toBe('Neri')
+    expect(await b.store.patients.get(added.id)).toBeUndefined()
+    expect(await a.pendingCount()).toBe(0)
+  })
+
+  it("'cloud': si annulla il ripristino e torna la versione del cloud", async () => {
+    const { store, cloud, a, keep, gone, added } = await setup()
+    await a.resolveRestore(cloud.remote(), 'cloud')
+    expect((await store.patients.get(keep.id))?.phone).toBe('333')
+    expect(await store.patients.get(gone.id)).toBeUndefined()
+    expect((await store.patients.get(added.id))?.lastName).toBe('Blu')
+    expect((await a.getMeta())?.restorePending).toBe(false)
+  })
+})

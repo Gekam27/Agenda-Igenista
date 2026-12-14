@@ -10,6 +10,7 @@ import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { PerioEditor } from '../ui/perio/PerioEditor'
 import { useDictation } from '../ui/useDictation'
+import { holdForChair } from '../platform/activity'
 
 const ACK_KEY = 'dettatura-locale-avviso-letto'
 
@@ -55,6 +56,9 @@ export function Chair() {
   const navigate = useNavigate()
   const toast = useToast()
   useWakeLock()
+  const [showAllTemplates, setShowAllTemplates] = useState(false)
+  // Seduta in corso: niente blocco per inattività prima di 20 minuti.
+  useEffect(() => holdForChair(), [])
 
   useEffect(() => {
     document.body.classList.add('chair-on')
@@ -229,12 +233,17 @@ export function Chair() {
             <button type="button" className="btn btn-ghost" onClick={() => setEditTemplates(true)}>Modifica</button>
           </div>
           <div className="chair-templates">
-            {templates.map((t) => (
+            {(showAllTemplates ? templates : templates.slice(0, 6)).map((t) => (
               <button key={t} type="button" className="btn chair-template" onClick={() => upd({ notes: appendLine(form.notes ?? '', t) })}>
                 {t}
               </button>
             ))}
           </div>
+          {templates.length > 6 && (
+            <button type="button" className="btn btn-ghost" style={{ alignSelf: 'flex-start' }} onClick={() => setShowAllTemplates((x) => !x)}>
+              {showAllTemplates ? 'Meno frasi' : `Altre (${templates.length - 6})`}
+            </button>
+          )}
 
           <div className="chair-steppers">
             {([['plaqueIndex', 'Placca'], ['bleedingIndex', 'Sanguinamento']] as const).map(([k, label]) => (
@@ -242,7 +251,7 @@ export function Chair() {
                 <p className="chair-label">{label}</p>
                 <div className="row">
                   <button type="button" className="btn chair-step" onClick={() => step(k, -5)} aria-label={`${label} meno 5`}>−</button>
-                  <span className="chair-value">{form[k] != null ? `${form[k]}%` : '—'}</span>
+                  <span className="chair-value">{form[k] ?? 0}%</span>
                   <button type="button" className="btn chair-step" onClick={() => step(k, 5)} aria-label={`${label} più 5`}>+</button>
                 </div>
               </div>
