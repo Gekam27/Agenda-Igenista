@@ -134,6 +134,12 @@ function oneLine(s: string): string {
   return s.replace(/\s*\n+\s*/g, ' / ')
 }
 
+/** Una frase su una riga, con il punto finale se manca. */
+function sentence(s: string): string {
+  const t = oneLine(s)
+  return /[.!?…:]$/.test(t) ? t : `${t}.`
+}
+
 function patientLine(p: Patient | undefined, an: Anonymizer, at: ISODate): string {
   const parts = [an.label(p)]
   if (p?.birthDate) parts.push(`${ageAt(p.birthDate, at)} anni`)
@@ -147,7 +153,7 @@ export function visitText(v: Visit, an: Anonymizer, lk: Lookup): string {
     .join(' · ')
   const bits: string[] = []
   const notes = an.scrub(v.notes)
-  if (notes) bits.push(oneLine(notes))
+  if (notes) bits.push(sentence(notes))
   const idx: string[] = []
   if (v.plaqueIndex != null) idx.push(`placca ${v.plaqueIndex}%`)
   if (v.bleedingIndex != null) idx.push(`sanguinamento ${v.bleedingIndex}%`)
@@ -155,9 +161,9 @@ export function visitText(v: Visit, an: Anonymizer, lk: Lookup): string {
   const perio = perioSummary(v.perio)
   if (perio) bits.push(`Sondaggio parodontale: ${perio}.`)
   const probing = an.scrub(v.probing)
-  if (probing) bits.push(`Note sondaggio: ${oneLine(probing)}`)
+  if (probing) bits.push(`Note sondaggio: ${sentence(probing)}`)
   const next = an.scrub(v.nextTime)
-  if (next) bits.push(`Per la prossima volta: ${oneLine(next)}`)
+  if (next) bits.push(`Per la prossima volta: ${sentence(next)}`)
   if (v.nextRecall) bits.push(`Richiamo consigliato: ${formatMonth(v.nextRecall)}.`)
   return `**${head}**${bits.length ? ` — ${bits.join(' ')}` : ''}`
 }
