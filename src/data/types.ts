@@ -156,7 +156,24 @@ export interface Settings {
   lastBackupAt?: ISODateTime
   /** Blocco automatico dopo N minuti di inattività. */
   autoLockMinutes: number
+  /** Frasi rapide della modalità poltrona (se assente: quelle predefinite). */
+  chairTemplates?: string[]
 }
+
+export const DEFAULT_CHAIR_TEMPLATES: string[] = [
+  'Placca interprossimale abbondante',
+  'Tartaro sopragengivale linguale inferiori',
+  'Sanguinamento al sondaggio',
+  'Ipersensibilità dentinale',
+  'Pigmentazioni da fumo/caffè',
+  'Rimotivazione all’igiene domiciliare',
+  'Consigliato scovolino',
+  'Consigliato spazzolino elettrico',
+  'Consigliato filo interdentale',
+  'Applicato fluoro',
+  'Air polishing',
+  'Ultrasuoni e curette',
+]
 
 export type NotificationKind = 'morning' | 'evening' | 'weekly'
 
