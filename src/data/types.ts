@@ -101,12 +101,33 @@ export interface Visit extends BaseRecord {
   plaqueIndex?: number
   /** Indice di sanguinamento, percentuale 0–100. */
   bleedingIndex?: number
-  /** Sondaggio parodontale (v1: testo libero; il grafico dei denti arriva dopo). */
+  /** Note libere sul sondaggio parodontale. */
   probing?: string
+  /** Sondaggio parodontale disegnato: profondità delle tasche dente per dente. */
+  perio?: PerioChart
   /** Promemoria per la prossima seduta (finisce nel "cosa preparare"). */
   nextTime?: string
   /** Prossimo richiamo consigliato, 'YYYY-MM'. */
   nextRecall?: string
+}
+
+/**
+ * Sondaggio parodontale. Numerazione FDI dei denti ('11'…'48').
+ * Ogni dente ha 6 siti, sempre in quest'ordine:
+ * vestibolari distale, centrale, mesiale, poi linguali/palatali distale, centrale, mesiale.
+ */
+export interface PerioTooth {
+  /** Profondità di sondaggio in mm per i 6 siti (null = non misurato). */
+  pd: (number | null)[]
+  /** Sanguinamento al sondaggio per i 6 siti. */
+  bop: boolean[]
+  missing?: boolean
+  /** Mobilità 0–3. */
+  mobility?: number
+}
+
+export interface PerioChart {
+  teeth: Record<string, PerioTooth>
 }
 
 export const PHOTO_KINDS = ['profilo', 'intraorale', 'radiografia', 'documento'] as const
@@ -154,7 +175,24 @@ export interface Settings {
   recallMonthsDefault?: number
   /** Testo del messaggio di richiamo: {nome}, {cognome}, {studio}, {mesi}. */
   recallMessage?: string
+  /** Frasi rapide della modalità poltrona (se assente: quelle predefinite). */
+  chairTemplates?: string[]
 }
+
+export const DEFAULT_CHAIR_TEMPLATES: string[] = [
+  'Placca interprossimale abbondante',
+  'Tartaro sopragengivale linguale inferiori',
+  'Sanguinamento al sondaggio',
+  'Ipersensibilità dentinale',
+  'Pigmentazioni da fumo/caffè',
+  'Rimotivazione all’igiene domiciliare',
+  'Consigliato scovolino',
+  'Consigliato spazzolino elettrico',
+  'Consigliato filo interdentale',
+  'Applicato fluoro',
+  'Air polishing',
+  'Ultrasuoni e curette',
+]
 
 export type NotificationKind = 'morning' | 'evening' | 'weekly'
 

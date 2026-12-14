@@ -1,5 +1,6 @@
 import type { DataStore } from '../data/store'
-import type { Studio, TreatmentType } from '../data/types'
+import type { PerioChart, Studio, TreatmentType } from '../data/types'
+import { LOWER, UPPER } from './perio'
 import { addDays, addMinutes, startOfWeek, today, weekdayOf } from './dates'
 
 /** Tipi di seduta proposti al primo avvio. */
@@ -107,6 +108,7 @@ export async function loadDemoData(store: DataStore) {
             notes: pick(NOTES),
             plaqueIndex: Math.round(10 + r() * 40),
             bleedingIndex: Math.round(r() * 30),
+            perio: t.name === 'Parodontale' ? demoPerio(patients.indexOf(p), d) : undefined,
             nextTime: r() < 0.25 ? pick(['Ripetere il sondaggio', 'Controllare la sensibilità', 'Rivedere la tecnica con lo scovolino']) : undefined,
             nextRecall: `${Math.floor(tot / 12)}-${String((tot % 12) + 1).padStart(2, '0')}`,
           })
@@ -115,4 +117,31 @@ export async function loadDemoData(store: DataStore) {
       }
     }
   }
+}
+
+/**
+ * Sondaggio dimostrativo: ogni paziente ha i suoi denti "deboli" (stessi a
+ * ogni visita) e le tasche migliorano piano nel tempo, così il confronto
+ * con la visita precedente mostra qualcosa di realistico.
+ */
+function demoPerio(patientIndex: number, date: string): PerioChart {
+  const base = rng(1000 + patientIndex)
+  const noise = rng(Number(date.replaceAll('-', '')) + patientIndex)
+  const months = (Number(date.slice(0, 4)) - 2026) * 12 + Number(date.slice(5, 7))
+  const heal = Math.max(0, 12 - months) * 0.25 // da gennaio a dicembre le tasche calano di ~3 mm
+  const teeth: PerioChart['teeth'] = {}
+  for (const tooth of [...UPPER, ...LOWER]) {
+    const weak = base()
+    if (tooth.endsWith('8') && weak < 0.6) {
+      teeth[tooth] = { pd: Array(6).fill(null), bop: Array(6).fill(false), missing: true }
+      continue
+    }
+    const severity = weak < 0.25 ? 3 + base() * 2 : 0
+    const pd = Array.from({ length: 6 }, (_, i) => {
+      const site = i === 1 || i === 4 ? 0 : severity // le tasche stanno sui siti interprossimali
+      return Math.max(1, Math.min(10, Math.round(2 + site * (0.6 + base() * 0.4) + heal * (site ? 0.4 : 0) + (noise() - 0.5))))
+    })
+    teeth[tooth] = { pd, bop: pd.map((v) => v >= 4 && noise() < 0.6) }
+  }
+  return { teeth }
 }

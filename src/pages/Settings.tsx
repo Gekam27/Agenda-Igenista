@@ -9,6 +9,7 @@ import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { storageStatus } from '../platform/storage'
 import { DEFAULT_RECALL_MESSAGE, DEFAULT_RECALL_MONTHS } from '../domain/recalls'
+import { createPasskey, isCancel, passkeySupport, PasskeyUnsupportedError } from '../platform/passkey'
 
 export function Settings() {
   const { data: s } = useQuery(() => store.settings.get(), [])
@@ -130,6 +131,7 @@ function Security({ s, save }: { s: AppSettings; save: (p: Partial<AppSettings>)
           {[1, 2, 5, 10, 15].map((m) => <option key={m} value={m}>{m} min</option>)}
         </select>
       </label>
+      <FaceId />
       <button className="btn" onClick={() => setSheet('pass')}>Cambia frase segreta</button>
       <button className="btn" onClick={() => setSheet('recovery')}>Nuova chiave di recupero</button>
       {sheet && <SecuritySheet kind={sheet} onClose={() => setSheet(undefined)} />}
@@ -180,6 +182,96 @@ function SecuritySheet({ kind, onClose }: { kind: 'pass' | 'recovery'; onClose: 
           <button className="btn btn-primary" disabled={action.busy}>{action.busy ? 'Un momento…' : 'Conferma'}</button>
         </form>
       )}
+    </Sheet>
+  )
+}
+
+type NewPasskey = Awaited<ReturnType<typeof createPasskey>>
+
+/** Face ID / impronta: attiva, elenca, disattiva. */
+function FaceId() {
+  const { data: support } = useQuery(() => passkeySupport(), [])
+  const { data: keys } = useQuery(() => vault.passkeys(), [])
+  const [open, setOpen] = useState(false)
+  const toast = useToast()
+  if (!support || !keys) return null
+  if (support === 'no' && keys.length === 0) {
+    return (
+      <p className="muted">
+        Face ID e impronta non sono disponibili qui. Su iPhone servono iOS 18 o successivo e l’app aperta dalla schermata Home.
+      </p>
+    )
+  }
+  return (
+    <div className="stack" style={{ gap: 'var(--space-2)' }}>
+      <p className="strong">Face ID o impronta</p>
+      {keys.length === 0 ? (
+        <>
+          <p className="soft small">
+            Apri l’app con il viso o il dito invece di scrivere la frase ogni volta. La frase segreta resta valida e
+            serve se Face ID non va o cambi telefono.
+          </p>
+          <button className="btn btn-primary" onClick={() => setOpen(true)}>Attiva Face ID o impronta</button>
+        </>
+      ) : (
+        keys.map((k) => (
+          <div key={k.credentialId} className="row-between">
+            <span>
+              Attivo su {k.label} <span className="muted">dal {new Date(k.createdAt).toLocaleDateString('it-IT')}</span>
+            </span>
+            <button
+              className="btn btn-ghost"
+              onClick={async () => {
+                if (!confirm('Disattivare Face ID? Per aprire l’app servirà la frase segreta.')) return
+                await vault.removePasskey(k.credentialId)
+                toast('Face ID disattivato')
+              }}
+            >
+              Disattiva
+            </button>
+          </div>
+        ))
+      )}
+      {open && <FaceIdSheet onClose={() => setOpen(false)} />}
+    </div>
+  )
+}
+
+function FaceIdSheet({ onClose }: { onClose: () => void }) {
+  const [pass, setPass] = useState('')
+  // Se la frase è sbagliata si riprova con la stessa passkey, senza crearne un'altra.
+  const [created, setCreated] = useState<NewPasskey>()
+  const toast = useToast()
+  const action = useAsyncAction(async () => {
+    let pk = created
+    if (!pk) {
+      try {
+        // Prima Face ID (deve partire subito dal tocco), poi la frase.
+        pk = await createPasskey()
+      } catch (e) {
+        if (isCancel(e)) return
+        if (e instanceof PasskeyUnsupportedError) throw e
+        throw new Error('Face ID non è riuscito: ' + (e instanceof Error ? e.message : String(e)))
+      }
+      setCreated(pk)
+    }
+    await vault.addPasskey(pass, pk)
+    pk.prfOutput.fill(0)
+    toast('Face ID attivato')
+    onClose()
+  })
+  return (
+    <Sheet title="Attiva Face ID o impronta" onClose={onClose}>
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); action.run() }}>
+        <p className="soft small">
+          Scrivi la frase segreta per confermare che sei tu. Poi il telefono ti chiederà Face ID (a volte due volte).
+        </p>
+        <label className="field"><span>Frase segreta</span>
+          <input className="input" type="password" value={pass} onChange={(e) => setPass(e.target.value)} autoComplete="current-password" required />
+        </label>
+        {action.error && <p className="error-text">{action.error}</p>}
+        <button className="btn btn-primary" disabled={action.busy || !pass}>{action.busy ? 'Un momento…' : 'Attiva'}</button>
+      </form>
     </Sheet>
   )
 }
