@@ -902,3 +902,54 @@ textarea.input {
   border-top: 2px solid var(--ink);
   padding-top: 14px;
 }
+
+/* Recap: "momenti" della settimana, schede che scorrono in orizzontale */
+.moments {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 78%;
+  gap: 12px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  margin: 0 calc(-1 * var(--space-5));
+  padding: 2px var(--space-5) 6px;
+  scrollbar-width: none;
+}
+.moments::-webkit-scrollbar {
+  display: none;
+}
+.moment {
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 132px;
+  padding: 16px 18px;
+  border-radius: var(--radius-l);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  text-decoration: none;
+}
+.moment:first-child {
+  background: var(--inverse);
+  color: var(--on-inverse) !important;
+  border-color: var(--inverse);
+}
+.moment:first-child .soft,
+.moment:first-child .moment-label {
+  color: var(--on-inverse);
+  opacity: 0.8;
+}
+.moment-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.moment-title {
+  font-family: var(--font-display);
+  font-size: 22px;
+  line-height: 1.15;
+  text-wrap: balance;
+}
