@@ -237,13 +237,15 @@ export function Oggi() {
   )
 }
 
-/** "Ascolta il giornale": lo legge la voce del telefono, circa 30 secondi. */
+/** "Ascolta il giornale": te lo racconta la voce del telefono, chiamandoti per nome. */
 function ListenButton({ g }: { g: Giornale }) {
   const [stop, setStop] = useState<(() => void) | null>(null)
+  const { data: settings } = useQuery(() => store.settings.get(), [])
   useEffect(() => () => window.speechSynthesis?.cancel(), [])
   const toggle = () => {
     if (stop) return stop()
-    const s = speak(buildBriefText(g, { today: today() }), { onEnd: () => setStop(null) })
+    const text = buildBriefText(g, { today: today(), now: nowHHmm(), name: settings?.userName })
+    const s = speak(text, { voiceURI: settings?.voiceURI, rate: settings?.voiceRate, onEnd: () => setStop(null) })
     setStop(() => s)
   }
   return (

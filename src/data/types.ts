@@ -179,6 +179,12 @@ export interface Settings {
   recallMessage?: string
   /** Frasi rapide della modalità poltrona (se assente: quelle predefinite). */
   chairTemplates?: string[]
+  /** Nome con cui il giornale parlato ti saluta ("Buongiorno Lucrezia!"). */
+  userName?: string
+  /** Voce scelta per il giornale (voiceURI della Web Speech API); assente = la prima voce italiana locale. */
+  voiceURI?: string
+  /** Velocità della voce, 0.8–1.3 (1 = normale). */
+  voiceRate?: number
 }
 
 export const DEFAULT_CHAIR_TEMPLATES: string[] = [
