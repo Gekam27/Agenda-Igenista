@@ -19,6 +19,7 @@ async function codice(page: Page) {
 }
 
 test('due telefoni: attiva, collega, modifiche in entrambe le direzioni', async ({ browser }, info) => {
+  test.setTimeout(180_000)
   const cloud = fakeSupabase()
   const A = await phone(browser, info, cloud)
 

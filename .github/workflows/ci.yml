@@ -39,6 +39,9 @@ jobs:
       - run: npm run build:e2e-sync
       - run: npx playwright test e2e/giornata.spec.ts --project=telefono-chiaro --retries=0 --reporter=dot || npx playwright install-deps chromium
       - run: npx playwright test
+      - name: Dettagli dei test falliti
+        if: failure()
+        run: for f in test-results/*/error-context.md; do echo "=== $f"; sed -n '/^# Page snapshot/,/^# Test source/p' "$f" | grep -v ' img' | head -120; done
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
