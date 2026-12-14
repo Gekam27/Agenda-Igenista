@@ -10,7 +10,7 @@ import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { storageStatus } from '../platform/storage'
 import { DEFAULT_RECALL_MESSAGE, DEFAULT_RECALL_MONTHS } from '../domain/recalls'
-import { speak, speechAvailable, useItalianVoices } from '../ui/speech'
+import { speak, speechAvailable, useItalianVoices, voiceGender } from '../ui/speech'
 import { createPasskey, isCancel, passkeySupport, PasskeyUnsupportedError } from '../platform/passkey'
 import { SyncSection } from './Sync'
 import { syncNow } from '../sync'
@@ -104,14 +104,24 @@ function Voice({ s, save }: { s: AppSettings; save: (p: Partial<AppSettings>) =>
         <input className="input" value={name} placeholder="Es. Lucrezia" autoComplete="given-name"
           onChange={(e) => setName(e.target.value)} onBlur={() => save({ userName: name.trim() || undefined })} />
       </label>
-      {voices.length > 1 && (
-        <label className="field">
-          <span>Voce</span>
+      <label className="field">
+        <span>Voce</span>
+        {voices.length ? (
           <select className="input" value={s.voiceURI ?? voices[0].voiceURI} onChange={(e) => save({ voiceURI: e.target.value })}>
-            {voices.map((v) => <option key={v.voiceURI} value={v.voiceURI}>{v.name}</option>)}
+            {voices.map((v) => {
+              const g = voiceGender(v)
+              return <option key={v.voiceURI} value={v.voiceURI}>{v.name}{g ? ` · ${g}` : ''}{v.localService ? '' : ' · online'}</option>
+            })}
           </select>
-        </label>
-      )}
+        ) : (
+          <p className="soft">Nessuna voce italiana trovata su questo dispositivo.</p>
+        )}
+      </label>
+      <p className="muted small">
+        Le voci sono quelle installate sul telefono. Per averne altre (per esempio Luca, maschile, o Federica e Paola):
+        su iPhone apri Impostazioni › Accessibilità › Contenuto letto ad alta voce › Voci › Italiano e scarica quelle
+        che vuoi; su Android Impostazioni › Sintesi vocale. Poi riapri l’app.
+      </p>
       <label className="field">
         <span>Velocità: {rate === 1 ? 'normale' : rate < 1 ? 'più lenta' : 'più veloce'}</span>
         <input type="range" min={0.8} max={1.3} step={0.05} value={rate} onChange={(e) => save({ voiceRate: Number(e.target.value) })} />
@@ -119,7 +129,7 @@ function Voice({ s, save }: { s: AppSettings; save: (p: Partial<AppSettings>) =>
       <button className="btn" onClick={() => { save({ userName: name.trim() || undefined }); tryIt() }}>
         <Icon name="ascolta" size={18} /> Prova la voce
       </button>
-      <p className="muted">Il testo lo compone l’app sul telefono e lo legge una voce installata sul telefono: niente va su internet.</p>
+      <p className="muted">Il testo lo compone l’app e lo legge una voce del telefono: con le voci del telefono niente va su internet. Su iPhone, con l’interruttore laterale su silenzioso, la voce non si sente.</p>
     </section>
   )
 }

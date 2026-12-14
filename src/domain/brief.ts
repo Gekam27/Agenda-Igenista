@@ -1,10 +1,12 @@
 import type { HHmm, ISODate } from '../data/types'
-import { addDays, formatLong, numberWord, toMinutes, weekdayOf } from './dates'
+import { addDays, ageAt, formatDate, formatLong, fromISODate, monthName, numberWord, toMinutes, weekdayOf } from './dates'
 import type { Giornale, GiornaleItem } from './giornale'
 
 /**
  * Il giornale parlato, in stile "assistente personale": ti saluta per nome,
- * ti racconta la giornata in circa 30–40 secondi e cambia le frasi ogni giorno.
+ * ti racconta la giornata e cambia le frasi ogni giorno. Dura quanto serve:
+ * mezzo minuto per una giornata leggera, qualche minuto per una piena
+ * (tetto di circa 8 minuti). Non inventa niente: legge solo ciò che è scritto.
  * Tutto composto qui sul telefono (nessuna AI esterna, nessun dato esce):
  * le frasi sono scelte da un repertorio in modo fisso per ogni data,
  * così riascoltandolo nello stesso giorno resta uguale.
@@ -40,7 +42,7 @@ const fill = (tpl: string, vars: Record<string, string>) => tpl.replace(/\{(\w+)
 
 /** Toglie la punteggiatura finale per incollare frasi senza doppi punti. */
 const clean = (s: string) =>
-  s.trim().replace(/[.;:,\s]+$/, '').replace(/\s*[.\n]+\s*/g, ', ')
+  s.trim().replace(/[.;:,\s]+$/, '').replace(/\s*[.\n]+\s*/g, ', ').replace(/, ([A-ZÀ-Ý])([a-zà-ÿ])/g, (_, a: string, b: string) => `, ${a.toLowerCase()}${b}`)
 
 function who(it: GiornaleItem): string {
   return it.patient ? `${it.patient.firstName} ${it.patient.lastName}`.trim() : 'un paziente'
@@ -53,6 +55,59 @@ function visitLine(it: GiornaleItem): string {
   return `${at(it.appointment.time)}, ${parts.join(', ')}`
 }
 
+function minutes(m: number): string {
+  if (m < 60) return `${m} minuti`
+  const h = Math.floor(m / 60)
+  const r = m % 60
+  return `${h === 1 ? "un'ora" : `${n2w(h).replace('una', 'un')} ore`}${r ? ` e ${r} minuti` : ''}`
+}
+
+/** "il 3 dicembre", "a giugno", "a giugno del 2025". */
+function whenSpoken(d: ISODate, ref: ISODate): string {
+  const days = (fromISODate(ref).getTime() - fromISODate(d).getTime()) / 864e5
+  if (days <= 31) {
+    const dm = formatDate(d).replace(/ \d{4}$/, '')
+    return /^(8|11) /.test(dm) ? `l'${dm}` : `il ${dm}`
+  }
+  const m = monthName(fromISODate(d).getMonth())
+  return d.slice(0, 4) === ref.slice(0, 4) ? `a ${m}` : `a ${m} del ${d.slice(0, 4)}`
+}
+
+/** I dettagli di una visita, come li direbbe una collega: solo ciò che è scritto. */
+function visitDetails(it: GiornaleItem, date: ISODate, maxNoteWords: number): string[] {
+  const out: string[] = []
+  const p = it.patient
+  const facts: string[] = []
+  if (p?.birthDate) facts.push(`ha ${ageAt(p.birthDate, date)} anni`)
+  if (it.previousVisits > 0) facts.push(it.previousVisits === 1 ? 'ha già fatto una visita con te' : `ha già fatto ${it.previousVisits <= 12 ? n2w(it.previousVisits) : it.previousVisits} visite con te`)
+  if (facts.length) out.push(`${capFirst(facts.join(' e '))}.`)
+  if (it.alerts.length) out.push(`Attenzione: ${it.alerts.map((a) => clean(a).toLowerCase()).join('; ')}.`)
+  const v = it.lastVisit
+  if (v) {
+    const bits: string[] = []
+    if (v.notes?.trim()) bits.push(`avevi scritto: ${trimWords(clean(v.notes), maxNoteWords)}`)
+    const idx: string[] = []
+    if (v.plaqueIndex != null) idx.push(`placca al ${v.plaqueIndex} per cento`)
+    if (v.bleedingIndex != null) idx.push(`sanguinamento al ${v.bleedingIndex} per cento`)
+    if (idx.length) bits.push(bits.length ? idx.join(' e ') : `indici: ${idx.join(' e ')}`)
+    if (bits.length) out.push(`L'ultima volta, ${whenSpoken(v.date, date)}, ${bits.join('. Indici: ')}.`)
+  }
+  if (it.appointment.notes?.trim()) out.push(`Nota sull'appuntamento: ${clean(it.appointment.notes)}.`)
+  const prep = it.toPrepare.filter((x) => !x.startsWith('Nuovo paziente')).map(clean)
+  if (prep.length) out.push(`Da preparare: ${prep.join('; ')}.`)
+  return out
+}
+
+function trimWords(t: string, max: number): string {
+  const w = t.split(/\s+/)
+  return w.length <= max ? t : `${w.slice(0, max).join(' ')}, e altro che trovi nella scheda`
+}
+
+/** Circa 140 parole al minuto: 8 minuti sono poco più di 1100 parole. */
+export const MAX_WORDS = 1100
+
+const capFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
 export interface BriefOptions {
   /** Data di oggi (per dire "oggi" o "domani"). */
   today: ISODate
@@ -60,6 +115,8 @@ export interface BriefOptions {
   now?: HHmm
   /** Nome per il saluto. */
   name?: string
+  /** Parole massime per le note dell'ultima visita (si accorciano solo se si superano gli 8 minuti). */
+  maxNoteWords?: number
 }
 
 const GREET_MORNING = ['Buongiorno{n}!', 'Buongiorno{n}, eccoci qua.', 'Ciao{n}, buongiorno!', 'Buongiorno{n}. Pronti a partire?']
@@ -83,17 +140,17 @@ const PROGRAM = [
 const LOAD_LIGHT = ['Una giornata tranquilla.', 'Ritmo leggero.']
 const LOAD_HEAVY = ['Giornata piena: ritmo serrato.', 'Tanta gente, ma ce la facciamo.']
 
-const START = ['Iniziamo con la prima: {v}.', 'Si parte {v}.', 'La prima visita è {v}.']
-const THEN = ['Poi {v}', 'A seguire {v}', 'Dopo, {v}']
-const LAST = ['Si chiude {v}.', 'L’ultima visita è {v}.']
+const ONE_BY_ONE = ['Vediamole una per una.', 'Ecco le visite, in ordine.', 'Andiamo con ordine.']
+const START = ['Iniziamo con la prima: {v}', 'Si parte {v}', 'La prima visita è {v}']
+const THEN = ['Poi {v}', 'A seguire {v}', 'Dopo, {v}', 'La prossima: {v}']
+const LAST = ['Si chiude {v}', 'L’ultima visita è {v}']
 
 const PAUSE = ['Alle {from} c’è una pausa fino alle {to}.', 'Pausa dalle {from} alle {to}: goditela.']
 
 const CLOSE_TODAY = ['È tutto. Buona giornata!', 'Questo è il programma. Buon lavoro!', 'Fine del giornale. In bocca al lupo!', 'Tutto chiaro? Allora buona giornata.']
 const CLOSE_OTHER = ['È tutto. Buon riposo!', 'Questo è il programma.', 'Fine del giornale.']
 
-/** Il giornale come testo da leggere ad alta voce. */
-export function buildBriefText(g: Giornale, opts: BriefOptions): string {
+function composeBrief(g: Giornale, opts: BriefOptions): string {
   const seed = (k: string) => `${g.date}:${k}`
   const name = opts.name?.trim()
   const isToday = g.date === opts.today
@@ -143,37 +200,41 @@ export function buildBriefText(g: Giornale, opts: BriefOptions): string {
     )
   }
 
-  // La sequenza: tutte se sono poche, altrimenti prima e ultima.
+  // Le visite una per una, con le pause nel punto giusto.
   const items = g.items
-  parts.push(fill(pick(START, seed('start')), { v: visitLine(items[0]) }))
-  if (items.length <= 4) {
-    const rest = items.slice(1).map((it, i) => (i === 0 ? fill(pick(THEN, seed('then')), { v: visitLine(it) }) : visitLine(it)))
-    if (rest.length) parts.push(`${rest.join('; ')}.`)
-  } else {
-    const news = items.filter((it) => it.previousVisits === 0).length
-    if (news) parts.push(`In mezzo, ${news === 1 ? 'un paziente nuovo' : `${n2w(news)} pazienti nuovi`}.`)
-    parts.push(fill(pick(LAST, seed('last')), { v: visitLine(items.at(-1)!) }))
-  }
-
-  // Pausa lunga (un'ora o più).
-  for (let i = 1; i < items.length; i++) {
-    const gap = toMinutes(items[i].appointment.time) - toMinutes(items[i - 1].endTime)
-    if (gap >= 60) {
-      parts.push(fill(pick(PAUSE, seed('pause')), { from: spokenTime(items[i - 1].endTime), to: spokenTime(items[i].appointment.time) }))
-      break
+  if (items.length > 1) parts.push(pick(ONE_BY_ONE, seed('obo')))
+  items.forEach((it, i) => {
+    if (i > 0) {
+      const prev = items[i - 1]
+      const gap = toMinutes(it.appointment.time) - toMinutes(prev.endTime)
+      if (it.appointment.studioId !== prev.appointment.studioId)
+        parts.push(`Poi ti sposti allo ${it.studio?.name ?? 'studio'}${gap > 0 ? `: hai ${minutes(gap)} per arrivare` : ''}.`)
+      else if (gap >= 30) parts.push(fill(pick(PAUSE, seed(`pause${i}`)), { from: spokenTime(prev.endTime), to: spokenTime(it.appointment.time) }))
     }
-  }
+    const lead = i === 0 ? pick(START, seed('start')) : i === items.length - 1 && items.length > 2 ? pick(LAST, seed('last')) : pick(THEN, seed(`then${i}`))
+    parts.push(fill(lead, { v: visitLine(it) }) + '.')
+    parts.push(...visitDetails(it, g.date, opts.maxNoteWords ?? 200))
+  })
 
-  // Attenzioni cliniche: le cose da non dimenticare.
-  const alerts = items.flatMap((it) => it.alerts.map((a) => `${it.patient?.firstName ?? 'un paziente'}, ${clean(a).toLowerCase()}`))
-  if (alerts.length) parts.push(`Occhio: ${alerts.slice(0, 3).join('; ')}.`)
-
-  // Da preparare: al massimo tre cose, il resto lo vedi sul telefono.
+  // Da preparare: tutto, raggruppato.
   const prep = [...new Set(items.flatMap((it) => it.toPrepare.filter((p) => !p.startsWith('Nuovo paziente')).map(clean)))]
-  if (prep.length) {
-    parts.push(`Da preparare: ${prep.slice(0, 3).join('; ')}${prep.length === 4 ? ', e un’altra cosa sul telefono' : prep.length > 4 ? `, e altre ${n2w(prep.length - 3)} cose sul telefono` : ''}.`)
-  }
+  if (prep.length > 1 && items.length > 1) parts.push(`Riepilogo delle cose da preparare: ${prep.join('; ')}.`)
 
   parts.push(pick(isToday ? CLOSE_TODAY : CLOSE_OTHER, seed('close')))
   return parts.join(' ')
+}
+
+/** Il giornale da leggere: completo, e accorcia le note lunghe solo se supera gli 8 minuti. */
+export function buildBriefText(g: Giornale, opts: BriefOptions): string {
+  let text = composeBrief(g, opts)
+  for (const max of [60, 30, 12, 0]) {
+    if (text.split(/\s+/).length <= MAX_WORDS) break
+    text = composeBrief(g, { ...opts, maxNoteWords: max })
+  }
+  return text
+}
+
+/** Durata stimata a voce normale, in minuti (arrotondata, almeno 1). */
+export function briefMinutes(text: string, rate = 1): number {
+  return Math.max(1, Math.round(text.split(/\s+/).length / (140 * rate)))
 }
