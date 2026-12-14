@@ -1509,3 +1509,398 @@ body.chair-on .form-actions {
     animation: none;
   }
 }
+
+/* ======================================================================
+   Stile "Alba" (scelto da Mario, 14 dicembre 2026).
+   Font di sistema Apple, carta calda, card bianche che galleggiano su ombre
+   morbide, vetro smerigliato, corallo per le azioni, cielo nel giornale.
+   Questo blocco viene per ultimo e ridefinisce l'aspetto dei componenti.
+   ====================================================================== */
+html,
+body {
+  font-size: 16px;
+  letter-spacing: -0.005em;
+  -webkit-font-smoothing: antialiased;
+}
+:focus-visible {
+  outline: 3px solid var(--focus);
+}
+.title {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 32px;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+}
+.eyebrow {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ink-3);
+}
+.quote {
+  font-family: var(--font-ui);
+  font-style: normal;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+.subtitle,
+.serif,
+.masthead-title,
+.stat-value,
+.big-number {
+  font-family: var(--font-display);
+}
+.big-number,
+.stat-value {
+  font-weight: 700;
+  letter-spacing: -0.035em;
+}
+.section-head::after {
+  display: none;
+}
+
+/* Card: niente bordo, galleggiano su un'ombra morbida */
+.card,
+.box,
+.hero {
+  border-color: transparent;
+  border-radius: var(--radius-l);
+  box-shadow: var(--shadow-card);
+}
+@media (hover: hover) {
+  a.card:hover {
+    border-color: transparent;
+    box-shadow: var(--shadow-card), 0 0 0 1px var(--line);
+  }
+}
+.callout {
+  border-radius: var(--radius-l);
+}
+.sunken-link {
+  border-radius: var(--radius-l);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+/* Pulsanti: grigio caldo per le azioni secondarie, corallo per quella principale */
+.btn {
+  border: 0;
+  background: var(--sunken);
+  border-radius: var(--radius-m);
+  font-weight: 600;
+  font-size: 15px;
+  padding: 10px 16px;
+}
+.btn:hover {
+  border-color: transparent;
+  filter: brightness(0.97);
+}
+.btn-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.btn-primary:hover {
+  color: var(--on-accent);
+  opacity: 1;
+  filter: brightness(1.05);
+}
+.btn-dark {
+  background: var(--inverse);
+  color: var(--on-inverse);
+}
+.btn-danger {
+  background: var(--critical-soft);
+  color: var(--critical);
+}
+.btn-ghost {
+  background: none;
+  color: var(--ink);
+}
+.btn-ghost:hover {
+  filter: none;
+  color: var(--accent);
+}
+.btn-block {
+  border-radius: var(--radius-m);
+  min-height: 50px;
+  font-size: 16px;
+}
+.chip {
+  background: var(--sunken);
+  color: var(--ink-2);
+}
+.chip-critical {
+  background: var(--critical-soft);
+  color: var(--critical);
+}
+
+/* Campi */
+.input {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  padding: 12px 14px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+.field > span {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.checkbox input,
+.prep-item input {
+  accent-color: var(--accent);
+}
+
+/* Barra in basso: vetro */
+.tabbar {
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(22px) saturate(1.6);
+  backdrop-filter: blur(22px) saturate(1.6);
+  border-top: 1px solid var(--line);
+}
+.tab {
+  font-weight: 500;
+}
+.tab::before {
+  display: none;
+}
+.tab.active {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+/* Fogli modali */
+.sheet-backdrop {
+  background: rgb(20 14 30 / 0.4);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+}
+.sheet {
+  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+  padding-top: 12px;
+}
+.sheet::before {
+  content: '';
+  align-self: center;
+  width: 38px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line);
+  flex: none;
+}
+.toast {
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow);
+}
+
+/* Avatar con iniziali: toni caldi e stabili per paziente */
+.avatar {
+  color: #fff;
+  font-weight: 700;
+}
+.avatar.tone-1 { background: linear-gradient(140deg, #FF9A8B, #F25C7A); }
+.avatar.tone-2 { background: linear-gradient(140deg, #8EC5FC, #5F72F5); }
+.avatar.tone-3 { background: linear-gradient(140deg, #6FDCBC, #1FA58C); }
+.avatar.tone-4 { background: linear-gradient(140deg, #FFCB74, #F28A2E); }
+.avatar.tone-5 { background: linear-gradient(140deg, #C3A6FF, #8B5CF6); }
+.avatar.tone-6 { background: linear-gradient(140deg, #9FD3E8, #3A8FB7); }
+.avatar.tone-0 { background: var(--sunken); color: var(--ink-3); }
+
+/* ---- Giornale: il cielo ---- */
+.page.giornale {
+  gap: 26px;
+}
+.sky {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  margin: calc(-1 * (var(--space-6) + env(safe-area-inset-top))) calc(-1 * var(--space-5)) 0;
+  padding: calc(16px + env(safe-area-inset-top)) var(--space-5) 110px;
+  background: linear-gradient(180deg, var(--sky-1) 0%, var(--sky-2) 35%, var(--sky-3) 70%, var(--sky-4) 100%);
+  color: #1D1D1F;
+}
+.sky.giorno {
+  --sky-1: #7FB6FF; --sky-2: #A9CFFF; --sky-3: #D6E7FF; --sky-4: #F3EEF0;
+  --sun-core: #FFFFFF; --sun-glow: #FFF1B8;
+}
+.sky.sera {
+  --sky-1: #4E4E9E; --sky-2: #A266A0; --sky-3: #FF9B7A; --sky-4: #FFD3A6;
+  --sun-core: #FFE6B0; --sun-glow: #FF9D5C;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .sky {
+    --sky-1: #070B18; --sky-2: #121A3A; --sky-3: #2C2A55; --sky-4: #4E3556;
+    --sun-core: #FFE2C0; --sun-glow: #E48A6A;
+    color: #F2F1EE;
+  }
+}
+:root[data-theme="dark"] .sky {
+  --sky-1: #070B18; --sky-2: #121A3A; --sky-3: #2C2A55; --sky-4: #4E3556;
+  --sun-core: #FFE2C0; --sun-glow: #E48A6A;
+  color: #F2F1EE;
+}
+.sky .btn-ghost {
+  color: inherit;
+}
+.sky-sun {
+  position: absolute;
+  z-index: -1;
+  left: 56%;
+  bottom: 40px;
+  width: 140px;
+  height: 140px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--sun-core) 0%, var(--sun-glow) 42%, transparent 70%);
+  animation: sun-rise 2.8s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.sky.giorno .sky-sun {
+  bottom: auto;
+  top: 30px;
+  left: 66%;
+}
+.sky.sera .sky-sun {
+  left: 18%;
+  bottom: 30px;
+}
+@keyframes sun-rise {
+  from {
+    transform: translateY(80px);
+    opacity: 0.3;
+  }
+}
+.sky-hills {
+  position: absolute;
+  z-index: -1;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  width: 100%;
+  height: 100px;
+}
+.sky-hills path:first-child {
+  fill: var(--hill-1);
+  opacity: 0.85;
+}
+.sky-hills path:last-child {
+  fill: var(--paper);
+}
+.sky-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0.75;
+}
+.sky-hello {
+  margin-top: 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sky-hello p {
+  font-size: 17px;
+  opacity: 0.75;
+}
+.sky-hello h1 {
+  font-family: var(--font-display);
+  font-size: 31px;
+  line-height: 1.12;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+.glass-card {
+  position: relative;
+  z-index: 1;
+  margin-top: -118px;
+  padding: 16px 18px;
+  border-radius: 24px;
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(22px) saturate(1.6);
+  backdrop-filter: blur(22px) saturate(1.6);
+  box-shadow: inset 0 0 0 1px var(--glass-edge), 0 14px 34px -14px rgba(120, 70, 60, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.avatar-stack {
+  display: flex;
+  align-items: center;
+}
+.avatar-stack .avatar {
+  border: 2.5px solid var(--surface);
+  margin-right: -9px;
+  font-size: 12px !important;
+}
+.avatar-stack .muted {
+  margin-left: 16px;
+}
+.listen-btn {
+  align-self: stretch;
+  justify-content: flex-start;
+  background: var(--surface);
+}
+.listen-btn[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* La giornata: il prossimo paziente in primo piano */
+.page.giornale .day-line-card .card {
+  border: 0;
+  border-radius: 22px;
+}
+.day-line-card .card.next {
+  border: 0;
+  box-shadow: var(--shadow-lift);
+}
+.day-line-rail .node.next {
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+.day-line-rail .rail {
+  background: var(--line);
+}
+.page.giornale .day-line-time .strong {
+  font-size: 17px;
+  letter-spacing: -0.02em;
+}
+.prep-calm {
+  border-left: 0;
+  padding: 14px 16px 4px;
+  background: var(--surface);
+  border-radius: var(--radius-l);
+  box-shadow: var(--shadow-card);
+}
+.prep-calm-title {
+  color: var(--warning);
+}
+.giornale .quote {
+  background: #FFF3EE;
+  color: var(--ink);
+  border-radius: 14px;
+  padding: 10px 12px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .giornale .quote {
+    background: var(--sunken);
+  }
+}
+:root[data-theme="dark"] .giornale .quote {
+  background: var(--sunken);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sky-sun {
+    animation: none;
+  }
+}
