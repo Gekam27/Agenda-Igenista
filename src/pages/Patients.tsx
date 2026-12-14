@@ -35,7 +35,7 @@ export function PatientList() {
       />
       <input className="input" type="search" placeholder="Cerca per nome, cognome, anno, telefono" value={q} onChange={(e) => set('q', e.target.value)} aria-label="Cerca paziente" />
       {(studios?.length ?? 0) > 1 && (
-        <div className="segmented" role="group" aria-label="Filtra per studio">
+        <div className="segmented studio-filter" role="group" aria-label="Filtra per studio">
           <button type="button" className={`btn ${!studioId ? 'btn-dark' : ''}`} onClick={() => set('studio', '')}>Tutti</button>
           {studios!.map((s) => (
             <button key={s.id} type="button" className={`btn ${studioId === s.id ? 'btn-dark' : ''}`} onClick={() => set('studio', s.id)}>

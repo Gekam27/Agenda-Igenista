@@ -110,7 +110,7 @@ export function PatientCard() {
         <p className="eyebrow">Riferimenti</p>
         <div className="grid-2">
           <Info label="Telefono" value={patient.phone} href={patient.phone ? `tel:${patient.phone.replace(/\s/g, '')}` : undefined} />
-          <Info label="Prossimo richiamo" value={recall ? `${capitalize(formatMonth(recall))} · ogni ${recallMonthsFor(patient, settings)} mesi` : undefined} />
+          <Info label="Prossimo richiamo" value={recall ? capitalize(formatMonth(recall)) : undefined} note={recall ? `ogni ${recallMonthsFor(patient, settings)} mesi` : undefined} />
           <Info label="Dentista" value={patient.dentist} />
           <Info label="Ortodontista" value={patient.orthodontist} />
         </div>
@@ -123,10 +123,10 @@ export function PatientCard() {
         </div>
         {upcoming.length ? (
           upcoming.slice(0, 3).map((a) => (
-            <Link key={a.id} to={`/appuntamento/${a.id}`} className="row" style={{ color: 'var(--color-text)' }}>
+            <Link key={a.id} to={`/appuntamento/${a.id}`} className="row" style={{ color: 'var(--color-text)', alignItems: 'flex-start' }} aria-label={`${capitalize(formatDate(a.date))}, ${a.time}, ${studios.get(a.studioId)?.name ?? ''}`}>
               <StudioBadge studio={studios.get(a.studioId)} />
               <span className="small">
-                {capitalize(formatDate(a.date))}, {a.time} · {treatments.get(a.treatmentTypeId)?.name} · {studios.get(a.studioId)?.name}
+                {capitalize(formatDate(a.date))}, <span className="nowrap">{a.time}</span> · {treatments.get(a.treatmentTypeId)?.name}
               </span>
             </Link>
           ))
@@ -249,11 +249,12 @@ function PrivacySection({ patientId, name }: { patientId: string; name: string }
   )
 }
 
-function Info({ label, value, href }: { label: string; value?: string; href?: string }) {
+function Info({ label, value, href, note }: { label: string; value?: string; href?: string; note?: string }) {
   return (
     <div>
       <p className="muted" style={{ fontSize: 12 }}>{label}</p>
-      {href ? <a href={href} className="info-value">{value}</a> : <p className="info-value">{value || '—'}</p>}
+      {href ? <a href={href} className="info-value">{value}</a> : <p className="info-value nowrap">{value || '—'}</p>}
+      {note && <p className="muted" style={{ fontSize: 12 }}>{note}</p>}
     </div>
   )
 }

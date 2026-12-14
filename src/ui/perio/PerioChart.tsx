@@ -13,7 +13,8 @@ const CELL_H = 20
 const BODY_H = 26
 const GAP = 4
 const LEFT = 18 // margine per le etichette V / P / L
-const ARCH_GAP = 18
+const ARCH_GAP = 30
+const TOP = 16 // spazio per l'etichetta dell'arcata superiore
 
 export type ChartMode = 'depth' | 'compare'
 
@@ -44,7 +45,7 @@ function cellClass(mode: ChartMode, now: number | null, before: number | null | 
 export function PerioChart({ chart, previous, mode = 'depth', current, onSelect }: Props) {
   const width = LEFT + W * 16
   const archH = CELL_H * 2 + BODY_H + GAP * 2
-  const height = archH * 2 + ARCH_GAP
+  const height = TOP + archH * 2 + ARCH_GAP
   const scroller = useRef<HTMLDivElement>(null)
 
   // Tiene in vista il dente su cui si sta lavorando.
@@ -120,9 +121,11 @@ export function PerioChart({ chart, previous, mode = 'depth', current, onSelect 
   return (
     <div className="perio-chart" ref={scroller}>
       <svg viewBox={`0 -4 ${width} ${height + 8}`} role="img" aria-label="Sondaggio parodontale, arcata superiore e inferiore">
-        {renderArch(UPPER, true, 0)}
-        <line className="pc-mid" x1={LEFT + W * 8} x2={LEFT + W * 8} y1={-4} y2={height + 4} />
-        {renderArch(LOWER, false, archH + ARCH_GAP)}
+        <text className="pc-arch" x={LEFT} y={TOP - 6}>Arcata superiore</text>
+        {renderArch(UPPER, true, TOP)}
+        <line className="pc-mid" x1={LEFT + W * 8} x2={LEFT + W * 8} y1={TOP - 2} y2={height + 4} />
+        <text className="pc-arch" x={LEFT} y={TOP + archH + ARCH_GAP - 8}>Arcata inferiore</text>
+        {renderArch(LOWER, false, TOP + archH + ARCH_GAP)}
       </svg>
     </div>
   )

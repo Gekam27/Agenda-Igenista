@@ -113,7 +113,6 @@ export function Oggi() {
                 {single?.address && <p className="soft">{single.address}</p>}
               </div>
               <Link className="btn" to={`/agenda?date=${date}`}>Agenda</Link>
-              <Link className="btn" to={`/esporta-ai?tipo=giorno&data=${date}`} aria-label="Esporta per la tua AI">AI</Link>
             </div>
             <div className="stats-row">
               <div><p className="stat-value">{g.count}</p><p className="stat-label">{g.count === 1 ? 'paziente' : 'pazienti'}</p></div>
@@ -213,6 +212,13 @@ export function Oggi() {
           </div>
           {g.cancelled.length > 0 && <p className="muted">Annullati: {g.cancelled.map((a) => T(a.time)).join(', ')}</p>}
         </section>
+      )}
+
+      {g.count > 0 && (
+        <Link to={`/esporta-ai?tipo=giorno&data=${date}`} className="sunken-link">
+          <span className="small"><span className="strong">Per la tua AI:</span> esporta la giornata per Claude, ChatGPT…</span>
+          <Icon name="avanti" size={20} />
+        </Link>
       )}
 
       {next && (
