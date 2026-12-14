@@ -32,7 +32,7 @@ test('primo avvio, demo e giro di tutte le schermate', async ({ page }) => {
     if (/undefined|NaN|\[object Object\]|Invalid Date/.test(body)) problems.push(`${r}: testo sospetto: ${body.match(/.{0,40}(undefined|NaN|\[object Object\]|Invalid Date).{0,40}/)?.[0]}`)
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     if (overflow > 1) problems.push(`${r}: scroll orizzontale di ${overflow}px`)
-    await page.screenshot({ path: test.info().outputPath(`${r.replace(/[^a-z0-9]+/gi, '_') || 'oggi'}.png`), fullPage: true })
+    await page.screenshot({ path: test.info().outputPath(`${r.replace(/[^a-z0-9]+/gi, '_') || 'oggi'}.png`), fullPage: true, caret: 'initial' })
   }
   expect(problems).toEqual([])
   expect(errors).toEqual([])
