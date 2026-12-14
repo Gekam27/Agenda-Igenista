@@ -872,3 +872,10 @@ textarea.input {
   justify-content: center;
   margin-bottom: 4px;
 }
+/* Il padding destro di un contenitore flex che scorre non viene mostrato: spaziatore. */
+.studio-filter::after {
+  content: '';
+  flex: none;
+  width: 1px;
+  margin-left: calc(var(--space-5) - 6px - 1px);
+}
