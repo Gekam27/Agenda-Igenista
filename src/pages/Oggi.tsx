@@ -16,7 +16,7 @@ import {
   today,
   displayTime as T,
 } from '../domain/dates'
-import { buildBriefText } from '../domain/brief'
+import { briefMinutes, buildBriefText } from '../domain/brief'
 import { speak, speechAvailable } from '../ui/speech'
 import { buildGiornale, nextWorkingDay, type Giornale, type GiornaleItem } from '../domain/giornale'
 import { fullName } from '../domain/patients'
@@ -37,6 +37,13 @@ function headline(g: Giornale): string {
       ? `allo ${g.studios[0].studio?.name ?? 'studio'}`
       : `tra ${g.studios.map((s) => s.studio?.name ?? 'studio').join(' e ')}`
   return `${who} ${where}, dalle ${T(g.firstTime)} alle ${T(g.endTime)}.`
+}
+
+/** Un saluto calmo in cima al giornale, secondo l'ora. */
+function greeting(now: string, name?: string): string {
+  const h = Number(now.slice(0, 2))
+  const g = h < 13 ? 'Buongiorno' : h < 18 ? 'Buon pomeriggio' : 'Buonasera'
+  return name?.trim() ? `${g}, ${name.trim()}.` : `${g}.`
 }
 
 /** Spunte del "da preparare": restano sul telefono, solo indici (nessun dato clinico). */
@@ -89,8 +96,8 @@ export function Oggi() {
   )
 
   return (
-    <main className="page" style={{ gap: 22 }}>
-      <header className="stack" style={{ gap: 14 }}>
+    <main className="page giornale">
+      <header className="giornale-head reveal" style={{ ["--i" as string]: 0 }}>
         <div className="row-between">
           <p className="eyebrow">{capitalize(`${formatLong(date)} ${date.slice(0, 4)}`)}</p>
           <div className="row" style={{ gap: 0, marginRight: -10 }}>
@@ -103,22 +110,18 @@ export function Oggi() {
           <p className="masthead-title">{isToday ? 'Il Giornale di oggi' : date === addDays(today(), 1) ? 'Il Giornale di domani' : 'Il Giornale'}</p>
           <p className="eyebrow num">Sett. {isoWeek(date)}</p>
         </div>
-        <h1 className="title">{headline(g)}</h1>
+        {isToday && <p className="giornale-greeting">{greeting(now, settings?.userName)}</p>}
+        <h1 className="title giornale-headline">{headline(g)}</h1>
         {speechAvailable() && <ListenButton g={g} />}
         {g.count > 0 && (
           <>
-            <div className="row" style={{ gap: 10 }}>
+            <div className="row giornale-where" style={{ gap: 10 }}>
               {g.studios.map((s) => <StudioBadge key={s.studio?.id} studio={s.studio} size={28} />)}
               <div className="grow">
                 <p className="strong">{g.studios.map((s) => s.studio?.name ?? 'Studio').join(' + ')}</p>
                 {single?.address && <p className="soft">{single.address}</p>}
               </div>
               <Link className="btn" to={`/agenda?date=${date}`}>Agenda</Link>
-            </div>
-            <div className="stats-row">
-              <div><p className="stat-value">{g.count}</p><p className="stat-label">{g.count === 1 ? 'paziente' : 'pazienti'}</p></div>
-              <div><p className="stat-value">{T(g.firstTime)}</p><p className="stat-label">primo</p></div>
-              <div><p className="stat-value">{T(g.endTime)}</p><p className="stat-label">fine</p></div>
             </div>
           </>
         )}
@@ -135,36 +138,11 @@ export function Oggi() {
         </div>
       )}
 
-      {showBackupReminder && (
-        <div className="callout callout-neutral">
-          <p className="callout-title">
-            <span style={{ color: 'var(--ink-2)', display: 'inline-flex' }}><Icon name="info" size={20} strokeWidth={2} /></span>
-            È ora di fare il backup
-          </p>
-          <p className="small">
-            {backupDays === Infinity ? 'Non hai ancora fatto un backup.' : `L'ultimo backup è di ${backupDays} giorni fa.`} I dati sono solo
-            su questo telefono: se si perde, il backup è l'unica copia.
-          </p>
-          <div className="row" style={{ gap: 16 }}>
-            <Link className="btn" to="/impostazioni#backup">Fai il backup</Link>
-            <button
-              type="button"
-              className="link-button"
-              onClick={() => {
-                localStorage.setItem('backup-later', today())
-                setBackupLater(today())
-              }}
-            >
-              Più tardi
-            </button>
-          </div>
-        </div>
-      )}
 
       {prepItems.length > 0 && (
-        <section className="callout callout-warning" style={{ paddingBottom: 6, gap: 0 }} aria-label="Da preparare">
-          <div className="callout-title" style={{ color: 'var(--warning)', marginBottom: 4 }}>
-            <Icon name="preparare" size={20} strokeWidth={2} />
+        <section className="prep-calm reveal" style={{ ["--i" as string]: 1 }} aria-label="Da preparare">
+          <div className="prep-calm-title">
+            <Icon name="preparare" size={18} strokeWidth={2} />
             <span className="grow">Da preparare</span>
             <span className="small num">{prep.checked.filter((i) => i < prepItems.length).length} di {prepItems.length}</span>
           </div>
@@ -189,7 +167,7 @@ export function Oggi() {
       )}
 
       {g.count > 0 && (
-        <section className="stack" style={{ gap: 14 }} aria-label="La giornata">
+        <section className="stack reveal" style={{ gap: 18, ["--i" as string]: 2 }} aria-label="La giornata">
           <div className="section-head">
             <h2 className="eyebrow">La giornata</h2>
             <Link className="btn btn-ghost" to={`/appuntamento/nuovo?date=${date}`}><Icon name="aggiungi" size={18} /> Aggiungi</Link>
@@ -218,14 +196,14 @@ export function Oggi() {
       )}
 
       {g.count > 0 && (
-        <Link to={`/esporta-ai?tipo=giorno&data=${date}`} className="sunken-link">
+        <Link to={`/esporta-ai?tipo=giorno&data=${date}`} className="sunken-link reveal" style={{ ["--i" as string]: 3 }}>
           <span className="small"><span className="strong">Per la tua AI:</span> esporta la giornata per Claude, ChatGPT…</span>
           <Icon name="avanti" size={20} />
         </Link>
       )}
 
       {next && (
-        <Link to={`/giorno/${next.date}`} className="sunken-link">
+        <Link to={`/giorno/${next.date}`} className="sunken-link reveal" style={{ ["--i" as string]: 4 }}>
           <div className="grow stack-sm">
             <p className="eyebrow" style={{ fontSize: 11 }}>
               {next.date === addDays(date, 1) ? `Domani · ${formatLong(next.date)}` : capitalize(formatLong(next.date))}
@@ -234,6 +212,32 @@ export function Oggi() {
           </div>
           <Icon name="avanti" size={20} />
         </Link>
+      )}
+
+      {showBackupReminder && (
+        <div className="callout callout-neutral reveal" style={{ ["--i" as string]: 5 }}>
+          <p className="callout-title">
+            <span style={{ color: 'var(--ink-2)', display: 'inline-flex' }}><Icon name="info" size={20} strokeWidth={2} /></span>
+            È ora di fare il backup
+          </p>
+          <p className="small">
+            {backupDays === Infinity ? 'Non hai ancora fatto un backup.' : `L'ultimo backup è di ${backupDays} giorni fa.`} I dati sono solo
+            su questo telefono: se si perde, il backup è l'unica copia.
+          </p>
+          <div className="row" style={{ gap: 16 }}>
+            <Link className="btn" to="/impostazioni#backup">Fai il backup</Link>
+            <button
+              type="button"
+              className="link-button"
+              onClick={() => {
+                localStorage.setItem('backup-later', today())
+                setBackupLater(today())
+              }}
+            >
+              Più tardi
+            </button>
+          </div>
+        </div>
       )}
 
       {selected && (
@@ -250,20 +254,34 @@ export function Oggi() {
 /** "Ascolta il giornale": te lo racconta la voce del telefono, chiamandoti per nome. */
 function ListenButton({ g }: { g: Giornale }) {
   const [stop, setStop] = useState<(() => void) | null>(null)
+  const [progress, setProgress] = useState<[number, number]>()
   const { data: settings } = useQuery(() => store.settings.get(), [])
   useEffect(() => () => window.speechSynthesis?.cancel(), [])
+  const text = buildBriefText(g, { today: today(), now: nowHHmm(), name: settings?.userName })
+  const mins = briefMinutes(text, settings?.voiceRate ?? 1)
   const toggle = () => {
     if (stop) return stop()
-    const text = buildBriefText(g, { today: today(), now: nowHHmm(), name: settings?.userName })
-    const s = speak(text, { voiceURI: settings?.voiceURI, rate: settings?.voiceRate, onEnd: () => setStop(null) })
+    // Nessun await qui: su iPhone la voce parte solo dentro il tocco.
+    const s = speak(text, {
+      voiceURI: settings?.voiceURI,
+      rate: settings?.voiceRate,
+      onProgress: (i, n) => setProgress([i, n]),
+      onEnd: () => { setStop(null); setProgress(undefined) },
+    })
     setStop(() => s)
   }
   return (
-    <button type="button" className="btn listen-btn" onClick={toggle} aria-pressed={!!stop}>
-      <Icon name={stop ? 'stop' : 'ascolta'} size={20} />
-      {stop ? 'Ferma la lettura' : 'Ascolta il giornale'}
-      {!stop && <span className="muted small">30 s</span>}
-    </button>
+    <div className="stack-sm" style={{ gap: 4 }}>
+      <button type="button" className="btn listen-btn" onClick={toggle} aria-pressed={!!stop}>
+        <Icon name={stop ? 'stop' : 'ascolta'} size={20} />
+        {stop ? 'Ferma la lettura' : 'Ascolta il giornale'}
+        {!stop && <span className="muted small">{mins === 1 ? 'circa 1 min' : `circa ${mins} min`}</span>}
+        {stop && progress && <span className="small" style={{ opacity: 0.8 }}>{progress[0] + 1}/{progress[1]}</span>}
+      </button>
+      {stop && !progress && (
+        <p className="muted small">Non senti niente? Su iPhone controlla che l’interruttore laterale non sia su silenzioso.</p>
+      )}
+    </div>
   )
 }
 
@@ -338,7 +356,7 @@ function AppointmentRow({ item, date, isNext, last, onOpen, onDone }: {
           {lastVisit && (
             <div className="stack-sm" style={{ gap: 3 }}>
               <p className="eyebrow" style={{ fontSize: 11 }}>Ultima visita · {fromISODate(lastVisit.date).getDate()} {formatDate(lastVisit.date).split(' ')[1]}{lastVisit.date.slice(0, 4) !== date.slice(0, 4) ? ` ${lastVisit.date.slice(0, 4)}` : ''}</p>
-              {lastVisit.notes && <p className="quote">“{lastVisit.notes}”</p>}
+              {lastVisit.notes && <ClampedQuote text={lastVisit.notes} />}
             </div>
           )}
           {done && (
@@ -392,5 +410,21 @@ function AppointmentSheet({ item, onClose, onVisit }: { item: GiornaleItem; onCl
         <button className="btn btn-danger" onClick={() => setStatus('annullato')}>Annulla appuntamento</button>
       </div>
     </Sheet>
+  )
+}
+
+/** Le note dell'ultima visita: due righe, il resto con un tocco. */
+function ClampedQuote({ text }: { text: string }) {
+  const [open, setOpen] = useState(false)
+  const long = text.length > 90
+  return (
+    <p
+      className={`quote${long && !open ? ' quote-clamp' : ''}`}
+      onClick={long ? () => setOpen((o) => !o) : undefined}
+      style={long ? { cursor: 'pointer' } : undefined}
+      aria-expanded={long ? open : undefined}
+    >
+      “{text}”
+    </p>
   )
 }

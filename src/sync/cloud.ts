@@ -30,6 +30,8 @@ function fail(error: { message: string } | null, fallback?: string): void {
   const m = error.message || fallback || 'Errore del servizio cloud.'
   if (/invalid login credentials/i.test(m)) throw new Error('Email o password non corrette.')
   if (/email not confirmed/i.test(m)) throw new Error("Conferma prima l'email: controlla la posta.")
+  if (/signups? not allowed|signup.*disabled/i.test(m))
+    throw new Error("Le iscrizioni sono chiuse: l'account si crea dal pannello di Supabase. Se ce l'hai già, accedi.")
   if (/already registered/i.test(m)) throw new Error('Esiste già un account con questa email: accedi.')
   if (/invalid totp|code.*(invalid|expired)/i.test(m)) throw new Error('Codice non valido o scaduto.')
   if (/fetch|network/i.test(m)) throw new Error('Nessuna connessione con il cloud.')

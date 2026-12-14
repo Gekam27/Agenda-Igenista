@@ -68,6 +68,23 @@ export interface VaultStorage {
   /** Tentativi sbagliati: persistono, così ricaricare la pagina non azzera l'attesa. */
   loadAttempts?(): Promise<AttemptState | undefined>
   saveAttempts?(state: AttemptState): Promise<void>
+  /**
+   * Preferenza "apri senza frase" di QUESTO dispositivo (non va mai nel cloud
+   * né nei backup). Senza questi metodi la cassaforte chiede sempre il segreto.
+   */
+  loadDevice?(): Promise<DeviceUnlock | undefined>
+  saveDevice?(d: DeviceUnlock): Promise<void>
+}
+
+/**
+ * Apertura senza frase: la DEK è salvata sul dispositivo come CryptoKey NON
+ * esportabile (IndexedDB la conserva così com'è). I dati restano cifrati sul
+ * disco; chi ha in mano il telefono sbloccato può però aprire l'app.
+ */
+export interface DeviceUnlock {
+  /** true = chiedi frase o Face ID a ogni apertura. */
+  requireUnlock: boolean
+  key?: CryptoKey
 }
 
 export interface AttemptState {
@@ -139,7 +156,7 @@ export class WrongSecretError extends Error {
   }
 }
 
-export const MIN_PASSPHRASE_LENGTH = 14
+export const MIN_PASSPHRASE_LENGTH = 8
 
 function checkPrf(out: Uint8Array) {
   if (!(out instanceof Uint8Array) || out.length < 32) throw new Error('Risposta della passkey non valida.')
@@ -185,6 +202,49 @@ export class Vault {
     return this.dek !== null
   }
 
+  /** Valore in cache di "chiedi la frase all'apertura" (aggiornato da deviceStatus/openFromDevice). */
+  requireUnlock = true
+
+  /** Se l'apertura senza frase è attiva, sblocca subito. Ritorna true se aperta. */
+  async openFromDevice(): Promise<boolean> {
+    const d = await this.storage.loadDevice?.()
+    this.requireUnlock = !this.storage.loadDevice || !!d?.requireUnlock
+    if (this.dek) return true
+    if (!d || d.requireUnlock || !d.key) return false
+    if (!(await this.storage.load())) return false
+    this.dek = d.key
+    this.emit()
+    return true
+  }
+
+  /** true se all'apertura si chiede frase o Face ID. */
+  async lockOnOpen(): Promise<boolean> {
+    const d = await this.storage.loadDevice?.()
+    this.requireUnlock = !this.storage.loadDevice || !!d?.requireUnlock
+    return this.requireUnlock
+  }
+
+  /** Attiva o spegne la richiesta di frase / Face ID all'apertura (serve l'app aperta). */
+  async setLockOnOpen(on: boolean): Promise<void> {
+    if (!this.storage.saveDevice) throw new Error('Non disponibile.')
+    if (on) await this.storage.saveDevice({ requireUnlock: true })
+    else await this.storage.saveDevice({ requireUnlock: false, key: this.key() })
+    this.requireUnlock = on
+    this.emit()
+  }
+
+  /** Dopo uno sblocco: se l'apertura senza frase è attiva (o mai scelta), salva la chiave. */
+  private async rememberOnDevice(): Promise<void> {
+    if (!this.storage.loadDevice || !this.storage.saveDevice || !this.dek) return
+    const d = await this.storage.loadDevice()
+    if (d?.requireUnlock) {
+      this.requireUnlock = true
+      return
+    }
+    await this.storage.saveDevice({ requireUnlock: false, key: this.dek })
+    this.requireUnlock = false
+  }
+
   async isSetUp(): Promise<boolean> {
     return !!(await this.storage.load())
   }
@@ -213,6 +273,7 @@ export class Vault {
     }
     await this.storage.save(rec)
     this.dek = await toDek(raw)
+    await this.rememberOnDevice()
     this.emit()
     return { recoveryKey }
   }
@@ -221,6 +282,7 @@ export class Vault {
     const rec = await this.mustLoad()
     const raw = await this.rawWithPassphrase(rec, passphrase)
     this.dek = await toDek(raw)
+    await this.rememberOnDevice()
     this.emit()
   }
 
@@ -265,6 +327,7 @@ export class Vault {
       throw e
     }
     this.dek = await toDek(raw)
+    await this.rememberOnDevice()
     this.emit()
   }
 
@@ -355,6 +418,7 @@ export class Vault {
       }
     })
     this.dek = await toDek(raw)
+    await this.rememberOnDevice()
     this.emit()
   }
 

@@ -4,19 +4,37 @@ Il cloud conserva solo dati **già cifrati sul telefono**. Il server vede: accou
 nome della tabella, id, data di modifica, se un record è cancellato. Non vede nomi,
 note, date degli appuntamenti né foto leggibili.
 
-## Da fare una volta (Mario)
+## Da fare una volta (Mario), circa 10 minuti
 
 1. Su <https://supabase.com> crea un progetto, regione **Central EU (Frankfurt)**.
-   Piano gratuito va bene per iniziare (attenzione: i progetti gratuiti si mettono in
-   pausa dopo una settimana senza uso; per l'uso reale conviene il piano Pro, che ha
-   anche i backup giornalieri).
-2. **SQL Editor** › incolla ed esegui `migrations/0001_sync_cifrata.sql`, poi `migrations/0002_condivisione_gdpr.sql`, `migrations/0003_link_scheda.sql` , `migrations/0004_link_aperture_pin.sql` e `migrations/0007_note_ai.sql` (in quest’ordine; la 0007 serve per le note della tua AI).
-3. **Authentication › Sign In / Providers › Email**: lascia attivo. Se tieni la conferma
-   email, in **Authentication › URL Configuration** metti come Site URL l'indirizzo
-   dell'app (es. `https://gekam27.github.io/Agenda-Igienista/`).
-4. **Authentication › Multi-Factor**: TOTP attivo (lo è di default).
-5. **Project Settings › API**: copia `Project URL` e la chiave `anon` / publishable.
-6. **Legale**: accetta il DPA di Supabase (Project/Organization settings › Legal).
+   Il piano gratuito va bene per provare (si mette in pausa dopo una settimana senza
+   uso); per l'uso vero conviene Pro, che ha anche i backup giornalieri.
+2. **SQL Editor** › New query › incolla ed esegui, uno alla volta e in quest'ordine:
+   `migrations/0001_sync_cifrata.sql`, `0002_condivisione_gdpr.sql`,
+   `0003_link_scheda.sql`, `0004_link_aperture_pin.sql`, `0007_note_ai.sql`
+   (la 0007 serve per le note della tua AI).
+   (`0005` e `0006` servono solo per la notifica del mattino ad app chiusa: vedi sotto.)
+3. **Authentication › Users › Add user › Create new user**: email e password
+   (almeno 12 caratteri, diversa dalla frase segreta), spunta **Auto Confirm User**.
+   Così non serve nessuna email di conferma.
+4. **Authentication › Sign In / Providers**: disattiva **Allow new users to sign up**.
+   Da qui in poi nessun altro può creare account sul tuo progetto.
+5. **Authentication › Multi-Factor**: controlla che **TOTP** sia attivo (lo è di default).
+6. **Project Settings › API** (o *API Keys*): copia **Project URL** e la chiave
+   **anon / publishable** e mandale nel thread. Mai la `service_role` né la password
+   del database.
+7. **Legale**: accetta il DPA di Supabase (Organization settings › Legal Documents).
+
+Poi, su ogni dispositivo (telefono, iPad, computer):
+
+- **Il primo** (quello che ha già i dati): Altro › Impostazioni › *Telefono, iPad e
+  computer* › **Attiva la sincronizzazione** › accedi con email e password › inquadra
+  il codice QR con un'app di autenticazione (Password di iPhone, Google Authenticator…)
+  e scrivi il codice a 6 cifre.
+- **Gli altri**: apri l'app (sul computer: Chrome/Edge › *Installa app*, oppure Safari ›
+  *Aggiungi al Dock*; su iPad: Condividi › *Aggiungi alla schermata Home*), scegli
+  **«Uso già l'app su un altro dispositivo»**, accedi con email, password e codice,
+  poi scrivi la frase segreta del primo dispositivo. Scarica tutto da solo.
 
 ## Collegare l'app
 
@@ -30,7 +48,7 @@ VITE_VAPID_PUBLIC_KEY=<chiave pubblica VAPID, vedi «Notifica del mattino»>
 ```
 
 La build aggiunge da sola l'indirizzo alla Content-Security-Policy (`connect-src`).
-Senza queste voci l'app funziona come prima, solo sul telefono.
+Senza queste voci l'app funziona come prima, solo sul dispositivo.
 
 ## Come funziona
 

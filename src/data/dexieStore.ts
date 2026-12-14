@@ -26,7 +26,7 @@ import {
   randomBytes,
   toB64Url,
 } from './crypto/crypto'
-import { Vault, validateKdf, type AttemptState, type VaultRecord } from './crypto/vault'
+import { Vault, validateKdf, type AttemptState, type DeviceUnlock, type VaultRecord } from './crypto/vault'
 
 /**
  * Database locale su IndexedDB, CIFRATO.
@@ -175,6 +175,12 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         return r && { failures: r.failures, waitUntil: r.waitUntil }
       },
       saveAttempts: async (st) => void (await db.table('vault').put({ id: 'attempts', ...st })),
+      // Riga 'device': solo su questo dispositivo, mai in coda per il cloud né nei backup.
+      loadDevice: async () => {
+        const r = (await db.table('vault').get('device')) as (DeviceUnlock & { id: string }) | undefined
+        return r && { requireUnlock: r.requireUnlock, key: r.key }
+      },
+      saveDevice: async (d) => void (await db.table('vault').put({ id: 'device', ...d })),
     },
     opts.fastKdfForTests ? { algo: 'argon2id', memorySize: 1024, iterations: 1, parallelism: 1 } : undefined,
   )
@@ -575,6 +581,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           // Lo stato della sincronizzazione resta: se era attiva, la sync si ferma
           // finché l'utente non sceglie se il backup sostituisce il cloud o no.
           const syncMeta = await db.syncMeta.get('sync')
+          // Si tiene la scelta "chiedi la frase all'apertura", non la vecchia chiave.
+          const device = (await db.table('vault').get('device')) as DeviceUnlock | undefined
           await Promise.all(db.tables.filter((t) => t.name !== 'syncMeta').map((t) => t.clear()))
           if (syncMeta) await db.syncMeta.put({ ...syncMeta, restorePending: true })
           for (const t of ENCRYPTED_TABLES) {
@@ -589,6 +597,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           // Le passkey sono legate al telefono: dopo un ripristino si riattivano da Impostazioni.
           const { passkeys: _passkeys, ...vaultRec } = rec
           await db.vault.put(vaultRec)
+          if (device?.requireUnlock) await db.table('vault').put({ id: 'device', requireUnlock: true })
         })
         vault.lock()
         if ('passphrase' in secret) await vault.unlock(secret.passphrase)
