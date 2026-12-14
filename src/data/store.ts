@@ -2,6 +2,8 @@ import type {
   Appointment,
   AppointmentStatus,
   BackupFile,
+  Consent,
+  ShareRecord,
   ISODate,
   Patient,
   Photo,
@@ -41,6 +43,11 @@ export interface DataStore {
     getMany(ids: string[]): Promise<Patient[]>
     search(query: string, opts?: { studioId?: string; limit?: number }): Promise<Patient[]>
     save(draft: Draft<Patient>): Promise<Patient>
+    /**
+     * Cancella per sempre il paziente e tutto ciò che lo riguarda
+     * (appuntamenti, visite, foto, consensi, registro delle condivisioni).
+     */
+    remove(id: string): Promise<void>
   }
   appointments: {
     get(id: string): Promise<Appointment | undefined>
@@ -72,6 +79,18 @@ export interface DataStore {
     add(input: PhotoInput): Promise<Photo>
     update(photo: Photo): Promise<Photo>
     remove(id: string): Promise<void>
+  }
+  shares: {
+    /** Registro delle condivisioni, dalla più recente. */
+    list(): Promise<ShareRecord[]>
+    byPatient(patientId: string): Promise<ShareRecord[]>
+    add(draft: Draft<ShareRecord>): Promise<ShareRecord>
+  }
+  consents: {
+    list(): Promise<Consent[]>
+    /** Consensi di un paziente, dal più recente. */
+    byPatient(patientId: string): Promise<Consent[]>
+    save(draft: Draft<Consent>): Promise<Consent>
   }
   settings: {
     get(): Promise<Settings>

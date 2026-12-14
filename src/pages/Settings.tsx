@@ -31,6 +31,7 @@ export function Settings() {
         <p className="eyebrow">Lavoro</p>
         <Link className="row-between" to="/studi" style={{ color: 'var(--color-text)', minHeight: 44 }}><span>Studi</span><Icon name="next" size={18} /></Link>
         <Link className="row-between" to="/trattamenti" style={{ color: 'var(--color-text)', minHeight: 44 }}><span>Tipi di seduta e cosa preparare</span><Icon name="next" size={18} /></Link>
+        <Link className="row-between" to="/privacy" style={{ color: 'var(--color-text)', minHeight: 44 }}><span>Privacy e GDPR: registro, consensi, schede da rivedere</span><Icon name="next" size={18} /></Link>
         <Link className="row-between" to="/richiami" style={{ color: 'var(--color-text)', minHeight: 44 }}><span>Lista richiami</span><Icon name="next" size={18} /></Link>
       </section>
 
