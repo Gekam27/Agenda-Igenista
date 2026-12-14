@@ -10,6 +10,7 @@ import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { PerioEditor } from '../ui/perio/PerioEditor'
 import { useDictation } from '../ui/useDictation'
+import { holdForChair } from '../platform/activity'
 
 const ACK_KEY = 'dettatura-avviso-letto'
 
@@ -55,6 +56,8 @@ export function Chair() {
   const navigate = useNavigate()
   const toast = useToast()
   useWakeLock()
+  // Seduta in corso: niente blocco per inattività prima di 20 minuti.
+  useEffect(() => holdForChair(), [])
 
   useEffect(() => {
     document.body.classList.add('chair-on')
