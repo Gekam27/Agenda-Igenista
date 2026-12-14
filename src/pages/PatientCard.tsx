@@ -75,7 +75,10 @@ export function PatientCard() {
     <main className="page">
       <div className="row-between">
         <button className="btn btn-ghost" onClick={() => navigate(-1)}><Icon name="back" size={18} /> Indietro</button>
-        <Link className="btn" to={`/pazienti/${id}/modifica`}><Icon name="edit" size={18} /> Modifica</Link>
+        <div className="row" style={{ gap: 8 }}>
+          <Link className="btn" to={`/pazienti/${id}/vista`} aria-label="Mostra al paziente"><Icon name="mostra" size={18} /> Mostra</Link>
+          <Link className="btn" to={`/pazienti/${id}/modifica`}><Icon name="edit" size={18} /> Modifica</Link>
+        </div>
       </div>
 
       <div className="row" style={{ gap: 16 }}>
