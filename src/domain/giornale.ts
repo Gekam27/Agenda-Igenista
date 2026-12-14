@@ -9,6 +9,7 @@ import type {
   Visit,
 } from '../data/types'
 import { addDays, addMinutes, displayTime } from './dates'
+import { perioPrepareNote } from './perio'
 
 /** Una riga del "giornale": appuntamento con tutto il contesto per prepararsi. */
 export interface GiornaleItem {
@@ -54,11 +55,15 @@ export function buildPrepare(
   treatment: TreatmentType | undefined,
   lastVisit: Visit | undefined,
   previousVisits: number,
+  /** Visite precedenti (servono per confrontare i sondaggi). */
+  history: Visit[] = [],
 ): { toPrepare: string[]; alerts: string[] } {
   const toPrepare: string[] = []
   const alerts: string[] = []
   if (treatment?.prepare?.trim()) toPrepare.push(treatment.prepare.trim())
   if (lastVisit?.nextTime?.trim()) toPrepare.push(lastVisit.nextTime.trim())
+  const perio = perioPrepareNote(history)
+  if (perio) toPrepare.push(perio)
   if (previousVisits === 0) toPrepare.push('Nuovo paziente: foto profilo e anamnesi')
   if (patient?.allergies?.trim()) alerts.push(`Allergie: ${patient.allergies.trim()}`)
   if (patient?.medicalNotes?.trim()) alerts.push(patient.medicalNotes.trim())
@@ -84,7 +89,7 @@ export async function buildGiornale(store: DataStore, date: ISODate): Promise<Gi
       const treatment = tMap.get(a.treatmentTypeId)
       const history = (await store.visits.byPatient(a.patientId)).filter((v) => v.date < date)
       const lastVisit = history[0]
-      const { toPrepare, alerts } = buildPrepare(patient, treatment, lastVisit, history.length)
+      const { toPrepare, alerts } = buildPrepare(patient, treatment, lastVisit, history.length, history)
       return {
         appointment: a,
         patient,

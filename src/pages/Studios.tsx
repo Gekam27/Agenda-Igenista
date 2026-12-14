@@ -7,6 +7,7 @@ import { Empty, PageHeader, Sheet, useToast } from '../ui/Feedback'
 import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { STUDIO_SLOTS, StudioBadge, studioVars } from '../ui/studio'
+import { NativeDateTime } from '../ui/NativeDateTime'
 
 const WEEK = [1, 2, 3, 4, 5, 6, 0]
 
@@ -114,11 +115,11 @@ export function StudioForm() {
         <div className="grid-2">
           <label className="field">
             <span>Dalle</span>
-            <input className="input" type="time" lang="it-IT" value={form.startTime ?? ''} onChange={(e) => upd({ startTime: e.target.value })} />
+            <NativeDateTime className="input" type="time" value={form.startTime ?? ''} onChange={(e) => upd({ startTime: e.target.value })} />
           </label>
           <label className="field">
             <span>Alle</span>
-            <input className="input" type="time" lang="it-IT" value={form.endTime ?? ''} onChange={(e) => upd({ endTime: e.target.value })} />
+            <NativeDateTime className="input" type="time" value={form.endTime ?? ''} onChange={(e) => upd({ endTime: e.target.value })} />
           </label>
         </div>
         <label className="field">

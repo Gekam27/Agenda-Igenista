@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PerioChart } from '../data/types'
-import { CHART_ORDER, comparePerio, depthLevel, emptyTooth, nextSite, perioStats, perioSummary, setTooth, siteTrend } from './perio'
+import { CHART_ORDER, comparePerio, depthLevel, emptyTooth, nextSite, perioPrepareNote, perioStats, perioSummary, perioWorsening, setTooth, siteTrend, toothZones } from './perio'
 
 const tooth = (pd: (number | null)[], bop: boolean[] = []) => ({ ...emptyTooth(), pd, bop: Array.from({ length: 6 }, (_, i) => !!bop[i]) })
 
@@ -52,5 +52,31 @@ describe('sondaggio parodontale', () => {
     expect(nextSite(c, '18', 5)).toEqual({ tooth: '16', site: 0 })
     expect(nextSite(c, '28', 5)).toEqual({ tooth: '38', site: 0 })
     expect(nextSite(c, '48', 5)).toBeNull()
+  })
+
+  it('raggruppa i denti in zone continue', () => {
+    expect(toothZones(['37', '36', '46'])).toBe('36-37, 46')
+    expect(toothZones(['47', '46', '45'])).toBe('45-47')
+    expect(toothZones(['11', '21'])).toBe('11-21')
+    expect(toothZones(['16', '14'])).toBe('16, 14')
+    expect(toothZones([])).toBe('')
+  })
+
+  it('prepara la seduta confrontando gli ultimi due sondaggi', () => {
+    let old: PerioChart = setTooth(undefined, '36', tooth([3, 3, 3, 3, 3, 3]))
+    old = setTooth(old, '37', tooth([3, 3, 3, 3, 3, 3]))
+    old = setTooth(old, '16', tooth([5, 5, 5, 5, 5, 5]))
+    let last: PerioChart = setTooth(undefined, '36', tooth([5, 3, 3, 3, 3, 3]))
+    last = setTooth(last, '37', tooth([3, 3, 6, 3, 3, 3]))
+    last = setTooth(last, '16', tooth([3, 3, 3, 3, 3, 3]))
+    const visits = [
+      { date: '2026-11-02' }, // seduta senza sondaggio
+      { date: '2026-06-10', perio: last },
+      { date: '2025-12-01', perio: old },
+    ]
+    expect(perioWorsening(visits)).toEqual({ teeth: ['36', '37'], date: '2026-06-10', previousDate: '2025-12-01' })
+    expect(perioPrepareNote(visits)).toBe('Tasche peggiorate in 36-37: ricontrollare al sondaggio')
+    expect(perioPrepareNote(visits.slice(0, 2))).toBeUndefined()
+    expect(perioPrepareNote([{ date: '2026-06-10', perio: old }, { date: '2025-12-01', perio: old }])).toBeUndefined()
   })
 })

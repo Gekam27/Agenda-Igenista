@@ -9,6 +9,7 @@ import { PageHeader, useToast } from '../ui/Feedback'
 import { birthLine, STATUS_LABEL } from '../ui/format'
 import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
+import { NativeDateTime } from '../ui/NativeDateTime'
 
 export function AppointmentForm() {
   const { id } = useParams()
@@ -117,7 +118,7 @@ export function AppointmentForm() {
         <div className="grid-2">
           <label className="field">
             <span>Giorno</span>
-            <input className="input" type="date" lang="it-IT" value={form.date} onChange={(e) => {
+            <NativeDateTime className="input" type="date" value={form.date} onChange={(e) => {
               const date = e.target.value
               const s = studiosForDate(studios, date)
               upd({ date, ...(isNew && s.length === 1 ? { studioId: s[0].id } : {}) })
@@ -125,7 +126,7 @@ export function AppointmentForm() {
           </label>
           <label className="field">
             <span>Ora</span>
-            <input className="input" type="time" lang="it-IT" step={300} value={form.time} onChange={(e) => upd({ time: e.target.value })} required />
+            <NativeDateTime className="input" type="time" step={300} value={form.time} onChange={(e) => upd({ time: e.target.value })} required />
           </label>
         </div>
 

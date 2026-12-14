@@ -13,7 +13,7 @@ import { addDays } from './dates'
 
 export const DEFAULT_RECALL_MONTHS = 6
 export const DEFAULT_RECALL_MESSAGE =
-  'Buongiorno {nome}, sono la sua igienista dello {studio}. Sono passati circa {mesi} mesi dall’ultima seduta di igiene: le va di fissare il prossimo appuntamento? Mi dica pure giorno e orario che preferisce.'
+  'Buongiorno {nome}, sono la sua igienista dello {studio}. Sono passati circa {mesi} mesi dall’ultima seduta di igiene: le va di fissare il prossimo appuntamento? Avrei posto {giorni}. Mi dica pure giorno e orario che preferisce.'
 
 /** Quanto avanti guardare: scadenze fino al mese di oggi + 4 settimane. */
 export const RECALL_LOOKAHEAD_DAYS = 28
@@ -99,13 +99,22 @@ export async function buildRecallList(
 /** Riempie il modello del messaggio. */
 export function fillRecallMessage(
   template: string,
-  v: { firstName: string; lastName: string; studio?: string; months: number },
+  v: { firstName: string; lastName: string; studio?: string; months: number; days?: string },
 ): string {
-  return template
+  let t = template
+  if (v.days) {
+    // Modelli personalizzati scritti prima dei giorni proposti: la frase si aggiunge in fondo.
+    if (!t.includes('{giorni}')) t = `${t.trimEnd()}\n\nAvrei posto {giorni}: le andrebbe bene?`
+  } else {
+    // Nessun giorno da proporre: via la frase che li conteneva.
+    t = t.replace(/(^|[.!?][ \t]+|\n)[^.!?\n]*\{giorni\}[^.!?\n]*[.!?:]?[ \t]*/g, '$1').replace(/\n{3,}/g, '\n\n').trim()
+  }
+  return t
     .replaceAll('{nome}', v.firstName)
     .replaceAll('{cognome}', v.lastName)
     .replaceAll('{studio}', v.studio ?? 'studio')
     .replaceAll('{mesi}', String(v.months))
+    .replaceAll('{giorni}', v.days ?? '')
 }
 
 /**

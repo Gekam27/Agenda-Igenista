@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { freshStore } from '../test/helpers'
-import { addMonths, buildRecallList, fillRecallMessage, whatsappLink, whatsappNumber } from './recalls'
+import { DEFAULT_RECALL_MESSAGE, addMonths, buildRecallList, fillRecallMessage, whatsappLink, whatsappNumber } from './recalls'
+import { firstFreeSlot, studioDays, studioDaysText } from './recallDays'
 
 describe('richiami', () => {
   it('mesi e numeri WhatsApp', () => {
@@ -59,5 +60,45 @@ describe('richiami', () => {
     // Intervallo predefinito dalle impostazioni
     await store.settings.save({ ...(await store.settings.get()), recallMonthsDefault: 12 })
     expect((await buildRecallList(store, '2026-12-14')).some((x) => x.patient.id === anna.id)).toBe(false)
+  })
+})
+
+describe('richiami nei giorni di studio', () => {
+  const studio = { id: 's1', name: 'Studio 1', color: '#000', weekdays: [2, 4], startTime: '09:00', endTime: '13:00', createdAt: '', updatedAt: '' }
+  const appt = (date: string, time: string, durationMin: number, studioId = 's1') =>
+    ({ id: `${date}${time}`, date, time, durationMin, studioId, patientId: 'p', treatmentTypeId: 't', status: 'previsto' as const, createdAt: '', updatedAt: '' })
+
+  it('trova il primo buco libero', () => {
+    expect(firstFreeSlot('09:00', '13:00', [], 45)).toBe('09:00')
+    expect(firstFreeSlot('09:00', '13:00', [appt('x', '09:00', 60), appt('x', '10:30', 40)], 45)).toBe('11:15')
+    expect(firstFreeSlot('09:00', '10:00', [appt('x', '09:00', 30)], 45)).toBeUndefined()
+  })
+
+  it('propone i giorni in cui sei già in quello studio', () => {
+    // 14/12/2026 è lunedì: martedì 15, giovedì 17, martedì 22…
+    const appts = [
+      appt('2026-12-15', '09:00', 240), // martedì 15 pieno
+      appt('2026-12-17', '09:00', 45), // giovedì 17: libero dalle 9:45
+      appt('2026-12-19', '10:00', 40), // sabato 19: non è un giorno fisso ma ci sei
+      appt('2026-12-22', '09:00', 40, 's2'), // martedì 22 sei in un altro studio
+    ]
+    const days = studioDays(studio, appts, '2026-12-14')
+    expect(days).toEqual([
+      { date: '2026-12-17', time: '09:45', booked: 1 },
+      { date: '2026-12-19', time: '09:00', booked: 1 },
+      { date: '2026-12-24', time: '09:00', booked: 0 },
+    ])
+    expect(studioDaysText(days)).toBe('giovedì 17 dicembre alle 9:45, sabato 19 dicembre alle 9:00 o giovedì 24 dicembre alle 9:00')
+    expect(studioDays({ ...studio, startTime: undefined, endTime: undefined }, [], '2026-12-14', { count: 2 }))
+      .toEqual([{ date: '2026-12-15', booked: 0 }, { date: '2026-12-17', booked: 0 }])
+  })
+
+  it('mette i giorni nel messaggio, o toglie la frase se non ce ne sono', () => {
+    const v = { firstName: 'Anna', lastName: 'Galli', studio: 'Studio 1', months: 6 }
+    expect(fillRecallMessage(DEFAULT_RECALL_MESSAGE, { ...v, days: 'giovedì 17 dicembre alle 9:45' }))
+      .toContain('Avrei posto giovedì 17 dicembre alle 9:45. Mi dica')
+    expect(fillRecallMessage(DEFAULT_RECALL_MESSAGE, v)).toContain('appuntamento? Mi dica pure')
+    expect(fillRecallMessage('Ciao {nome}!', { ...v, days: 'sabato 19 dicembre' }))
+      .toBe('Ciao Anna!\n\nAvrei posto sabato 19 dicembre: le andrebbe bene?')
   })
 })
