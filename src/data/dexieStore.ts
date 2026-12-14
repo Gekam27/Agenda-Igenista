@@ -5,6 +5,7 @@ import {
   type Appointment,
   type BackupFile,
   type Consent,
+  type AiNote,
   type ShareRecord,
   type Patient,
   type Photo,
@@ -87,6 +88,7 @@ export class AgendaDB extends Dexie {
   syncMeta!: Table<SyncMetaRow, string>
   shares!: Table<Row, string>
   consents!: Table<Row, string>
+  aiNotes!: Table<Row, string>
 
   constructor(name: string) {
     super(name)
@@ -110,6 +112,10 @@ export class AgendaDB extends Dexie {
       shares: 'id, date, [patientId+date]',
       consents: 'id, [patientId+date]',
     })
+    // v4: note scritte dalla tua AI (collegamento sul PC, cartella mcp/).
+    this.version(4).stores({
+      aiNotes: 'id, date, [patientId+date]',
+    })
   }
 }
 
@@ -123,6 +129,7 @@ const PLAIN: Record<string, readonly string[]> = {
   photos: ['patientId', 'visitId', 'date'],
   shares: ['patientId', 'date'],
   consents: ['patientId', 'date'],
+  aiNotes: ['date', 'patientId', 'appointmentId'],
 }
 const ALWAYS_PLAIN = ['id', 'createdAt', 'updatedAt']
 const ENCRYPTED_TABLES = Object.keys(PLAIN)
@@ -242,7 +249,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   }
 
   async function saveIn<T extends { id: string; createdAt: string; updatedAt: string }>(
-    table: 'studios' | 'treatmentTypes' | 'patients' | 'appointments' | 'visits' | 'shares' | 'consents',
+    table: 'studios' | 'treatmentTypes' | 'patients' | 'appointments' | 'visits' | 'shares' | 'consents' | 'aiNotes',
     draft: Draft<T>,
   ): Promise<T> {
     vault.key()
@@ -346,7 +353,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         vault.key()
         const range = (t: Table<Row, string> | Table<PhotoRow, string>) =>
           t.where('[patientId+date]').between([id, MIN], [id, MAX], true, true)
-        const tables = ['appointments', 'visits', 'photos', 'consents', 'shares'] as const
+        const tables = ['appointments', 'visits', 'photos', 'consents', 'shares', 'aiNotes'] as const
         await db.transaction('rw', [db.patients, ...tables.map((t) => db[t]), db.outbox], async () => {
           for (const t of tables) {
             // Ogni cancellazione va in coda, così sparisce anche dagli altri telefoni.
@@ -498,6 +505,13 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         return decodeAll<Consent>('consents', rows)
       },
       save: (d) => saveIn<Consent>('consents', d),
+    },
+
+    aiNotes: {
+      async byDate(date) {
+        return decodeAll<AiNote>('aiNotes', await db.aiNotes.where('date').equals(date).toArray())
+      },
+      save: (d) => saveIn<AiNote>('aiNotes', d),
     },
 
     settings: {

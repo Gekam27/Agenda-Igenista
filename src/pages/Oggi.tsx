@@ -20,6 +20,7 @@ import { buildBriefText } from '../domain/brief'
 import { speak, speechAvailable } from '../ui/speech'
 import { buildGiornale, nextWorkingDay, type Giornale, type GiornaleItem } from '../domain/giornale'
 import { fullName } from '../domain/patients'
+import { AiNotes } from '../ui/AiNotes'
 import { Avatar } from '../ui/Avatar'
 import { Empty, Sheet, useToast } from '../ui/Feedback'
 import { STATUS_LABEL } from '../ui/format'
@@ -178,6 +179,8 @@ export function Oggi() {
           ))}
         </section>
       )}
+
+      <AiNotes date={date} items={g.items} />
 
       {g.count === 0 && studiosCount !== 0 && (
         <Empty>

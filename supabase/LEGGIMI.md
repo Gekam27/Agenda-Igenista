@@ -10,7 +10,7 @@ note, date degli appuntamenti né foto leggibili.
    Piano gratuito va bene per iniziare (attenzione: i progetti gratuiti si mettono in
    pausa dopo una settimana senza uso; per l'uso reale conviene il piano Pro, che ha
    anche i backup giornalieri).
-2. **SQL Editor** › incolla ed esegui `migrations/0001_sync_cifrata.sql`, poi `migrations/0002_condivisione_gdpr.sql`, `migrations/0003_link_scheda.sql` e `migrations/0004_link_aperture_pin.sql` (in quest’ordine).
+2. **SQL Editor** › incolla ed esegui `migrations/0001_sync_cifrata.sql`, poi `migrations/0002_condivisione_gdpr.sql`, `migrations/0003_link_scheda.sql` , `migrations/0004_link_aperture_pin.sql` e `migrations/0007_note_ai.sql` (in quest’ordine; la 0007 serve per le note della tua AI).
 3. **Authentication › Sign In / Providers › Email**: lascia attivo. Se tieni la conferma
    email, in **Authentication › URL Configuration** metti come Site URL l'indirizzo
    dell'app (es. `https://gekam27.github.io/Agenda-Igienista/`).
