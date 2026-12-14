@@ -133,6 +133,11 @@ export function Recap() {
         ))}
       </section>
 
+      <Link to={`/esporta-ai?tipo=settimana&data=${from}`} className="sunken-link">
+        <span className="small"><span className="strong">Per la tua AI:</span> esporta la settimana per Claude, ChatGPT…</span>
+        <Icon name="avanti" size={20} />
+      </Link>
+
       <Link to={`/agenda?date=${addDays(from, 7)}`} className="sunken-link">
         <span className="small"><span className="strong">Settimana dopo:</span> {r.nextWeekPlanned} appuntamenti</span>
         <Icon name="avanti" size={20} />

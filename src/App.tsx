@@ -4,6 +4,7 @@ import { store, vault } from './data'
 import { ensureDefaultTreatments } from './domain/seed'
 import { startNotificationLoop } from './notifications/client'
 import { Agenda } from './pages/Agenda'
+import { AiExport } from './pages/AiExport'
 import { Chair } from './pages/Chair'
 import { AppointmentForm } from './pages/AppointmentForm'
 import { RecoveryKeyScreen, SetupScreen, UnlockScreen } from './pages/Lock'
@@ -66,6 +67,7 @@ function Gate() {
         <Route path="/recap" element={<Recap />} />
         <Route path="/richiami" element={<Recalls />} />
         <Route path="/impostazioni" element={<Settings />} />
+        <Route path="/esporta-ai" element={<AiExport />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <TabBar />

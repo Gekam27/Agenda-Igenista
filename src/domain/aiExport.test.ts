@@ -81,3 +81,11 @@ describe('esporta per la tua AI', () => {
     expect(r.text).toContain('M.R. (2)')
   })
 })
+
+describe('domanda in fondo', () => {
+  it('withRequest', async () => {
+    const { withRequest } = await import('./aiExport')
+    expect(withRequest('# T\n\ntesto\n', 'Ciao?')).toBe('# T\n\ntesto\n\n## Cosa ti chiedo\n\nCiao?\n')
+    expect(withRequest('# T\n', '  ')).toBe('# T\n')
+  })
+})

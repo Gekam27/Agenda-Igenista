@@ -73,7 +73,10 @@ export class Anonymizer {
   private labels = new Map<string, string>()
   private used = new Map<string, number>()
   private known: Patient[] = []
-  constructor(private includeNames: boolean) {}
+  private includeNames: boolean
+  constructor(includeNames: boolean) {
+    this.includeNames = includeNames
+  }
 
   label(p: Patient | undefined): string {
     if (!p) return 'Paziente'
@@ -175,6 +178,11 @@ function header(title: string, opts: AiExportOptions, generated: ISODate): strin
 function footer(opts: AiExportOptions): string[] {
   const req = opts.request?.trim()
   return req ? ['', '## Cosa ti chiedo', '', req, ''] : ['']
+}
+
+/** Aggiunge (o cambia) la domanda in fondo a un testo già esportato senza domanda. */
+export function withRequest(text: string, request: string | undefined): string {
+  return text.replace(/\n+$/, '') + '\n' + footer({ includeNames: false, request }).join('\n')
 }
 
 async function lookup(store: DataStore): Promise<Lookup> {
