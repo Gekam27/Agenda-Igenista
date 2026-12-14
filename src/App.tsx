@@ -3,17 +3,22 @@ import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-d
 import { store, vault } from './data'
 import { ensureDefaultTreatments } from './domain/seed'
 import { startNotificationLoop } from './notifications/client'
+import { startAutoSync } from './sync'
 import { Agenda } from './pages/Agenda'
 import { AiExport } from './pages/AiExport'
 import { Chair } from './pages/Chair'
 import { AppointmentForm } from './pages/AppointmentForm'
 import { RecoveryKeyScreen, SetupScreen, UnlockScreen } from './pages/Lock'
 import { Oggi } from './pages/Oggi'
+import { ConsentPage } from './pages/ConsentPage'
 import { PatientCard } from './pages/PatientCard'
+import { PatientView } from './pages/PatientView'
 import { PatientForm, PatientList } from './pages/Patients'
+import { Privacy } from './pages/Privacy'
 import { Recap } from './pages/Recap'
 import { Recalls } from './pages/Recalls'
 import { Settings } from './pages/Settings'
+import { SharePatient } from './pages/SharePatient'
 import { StudioForm, StudioList, TreatmentList } from './pages/Studios'
 import { VisitForm } from './pages/VisitForm'
 import { ToastProvider } from './ui/Feedback'
@@ -29,6 +34,7 @@ function ScrollTop() {
 }
 
 function Gate() {
+  const { pathname } = useLocation()
   const unlocked = useUnlocked()
   const [setUp, setSetUp] = useState<boolean>()
   const [recoveryKey, setRecoveryKey] = useState<string | null>(null)
@@ -56,9 +62,13 @@ function Gate() {
         <Route path="/pazienti" element={<PatientList />} />
         <Route path="/pazienti/nuovo" element={<PatientForm />} />
         <Route path="/pazienti/:id" element={<PatientCard />} />
+        <Route path="/pazienti/:id/vista" element={<PatientView />} />
         <Route path="/pazienti/:id/modifica" element={<PatientForm />} />
         <Route path="/pazienti/:id/visita" element={<VisitForm />} />
         <Route path="/pazienti/:id/visita/:visitId" element={<VisitForm />} />
+        <Route path="/pazienti/:id/condividi" element={<SharePatient />} />
+        <Route path="/pazienti/:id/consenso" element={<ConsentPage />} />
+        <Route path="/privacy" element={<Privacy />} />
         <Route path="/pazienti/:id/poltrona" element={<Chair />} />
         <Route path="/studi" element={<StudioList />} />
         <Route path="/studi/nuovo" element={<StudioForm />} />
@@ -70,7 +80,7 @@ function Gate() {
         <Route path="/esporta-ai" element={<AiExport />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-      <TabBar />
+      {!pathname.endsWith('/vista') && <TabBar />}
     </>
   )
 }
@@ -78,6 +88,7 @@ function Gate() {
 export default function App() {
   useEffect(() => {
     startNotificationLoop()
+    startAutoSync()
   }, [])
   return (
     <HashRouter>

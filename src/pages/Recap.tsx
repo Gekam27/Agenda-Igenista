@@ -2,6 +2,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { store } from '../data'
 import { addDays, formatShort, startOfWeek, today, weekdayOf, weekdayShort, formatMonth, capitalize } from '../domain/dates'
 import { fullName } from '../domain/patients'
+import { buildMoments } from '../domain/moments'
 import { buildWeeklyRecap, listRecallsDue } from '../domain/recap'
 import { useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
@@ -20,6 +21,7 @@ export function Recap() {
   const date = params.get('date') ?? def
   const from = startOfWeek(date)
   const { data: r } = useQuery(() => buildWeeklyRecap(store, date), [date])
+  const { data: moments } = useQuery(() => buildMoments(store, date), [date])
   const { data: meta } = useQuery(async () => {
     const [studios, treatments, recalls] = await Promise.all([
       store.studios.list({ includeArchived: true }),
@@ -71,6 +73,28 @@ export function Recap() {
             : 'Nessuna seduta segnata come fatta in questa settimana.'}
         </p>
       </section>
+
+      {moments && moments.length > 0 && (
+        <section className="stack-sm" aria-label="Momenti della settimana">
+          <p className="eyebrow">Momenti</p>
+          <div className="moments">
+            {moments.map((m) => {
+              const body = (
+                <>
+                  <p className="moment-label">{m.label}</p>
+                  <p className="moment-title">{m.title}</p>
+                  {m.detail && <p className="soft small">{m.detail}</p>}
+                </>
+              )
+              return m.patientId ? (
+                <Link key={m.kind} to={`/pazienti/${m.patientId}`} className="moment" style={{ color: 'var(--ink)' }}>{body}</Link>
+              ) : (
+                <div key={m.kind} className="moment">{body}</div>
+              )
+            })}
+          </div>
+        </section>
+      )}
 
       <section className="box" aria-label="Sedute per giorno">
         <p className="eyebrow">Sedute per giorno</p>

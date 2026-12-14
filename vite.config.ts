@@ -1,17 +1,29 @@
 import react from '@vitejs/plugin-react'
+import { loadEnv } from 'vite'
 import { defineConfig } from 'vitest/config'
 import { VitePWA } from 'vite-plugin-pwa'
 import pkg from './package.json' with { type: 'json' }
 
+// Sincronizzazione cifrata: l'unico server esterno ammesso è il progetto Supabase (UE).
+// L'indirizzo arriva da .env.production (pubblico: la chiave "anon" non è un segreto).
+function supabaseOrigin(mode: string): string {
+  const url = loadEnv(mode, process.cwd(), 'VITE_').VITE_SUPABASE_URL
+  try {
+    return url ? new URL(url).origin : ''
+  } catch {
+    return ''
+  }
+}
+
 // base relativo: l'app funziona sia alla radice di un dominio sia in una sottocartella
 // (es. GitHub Pages /agenda-igienista/).
-const CSP = [
+const csp = (supabase: string) => [
   "default-src 'self'",
   "script-src 'self' 'wasm-unsafe-eval'",
   "style-src 'self'",
   "img-src 'self' blob: data:",
   "font-src 'self'",
-  "connect-src 'self'",
+  `connect-src 'self'${supabase ? ' ' + supabase : ''}`,
   "worker-src 'self'",
   "manifest-src 'self'",
   "object-src 'none'",
@@ -24,8 +36,8 @@ const CSP = [
  * GitHub Pages lo ignora). Stessa CSP del <meta>, più ciò che solo
  * un'intestazione può fare (frame-ancestors). Vedi docs/INDIRIZZO-DEDICATO.md.
  */
-const HEADERS = `/*
-  Content-Security-Policy: ${CSP}; frame-ancestors 'none'
+const headers = (policy: string) => `/*
+  Content-Security-Policy: ${policy}; frame-ancestors 'none'
   Strict-Transport-Security: max-age=31536000
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
@@ -45,7 +57,7 @@ const HEADERS = `/*
   Cache-Control: public, max-age=31536000, immutable
 `
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   base: './',
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   plugins: [
@@ -55,9 +67,9 @@ export default defineConfig({
       name: 'agenda-csp',
       apply: 'build',
       transformIndexHtml: (html: string) =>
-        html.replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`),
+        html.replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${csp(supabaseOrigin(mode))}" />`),
       generateBundle() {
-        this.emitFile({ type: 'asset', fileName: '_headers', source: HEADERS })
+        this.emitFile({ type: 'asset', fileName: '_headers', source: headers(csp(supabaseOrigin(mode))) })
       },
     },
     VitePWA({
@@ -90,4 +102,4 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
   },
-})
+}))

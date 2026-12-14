@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { store } from '../data'
 import { PHOTO_KINDS, type Photo, type PhotoKind } from '../data/types'
 import { capitalize, formatDate, formatMonth, formatShort, fromISODate, today } from '../domain/dates'
+import { currentConsent } from '../domain/informativa'
 import { fullName } from '../domain/patients'
 import { recallDue, recallMonthsFor } from '../domain/recalls'
 import { Avatar } from '../ui/Avatar'
@@ -74,7 +75,10 @@ export function PatientCard() {
     <main className="page">
       <div className="row-between">
         <button className="btn btn-ghost" onClick={() => navigate(-1)}><Icon name="back" size={18} /> Indietro</button>
-        <Link className="btn" to={`/pazienti/${id}/modifica`}><Icon name="edit" size={18} /> Modifica</Link>
+        <div className="row" style={{ gap: 8 }}>
+          <Link className="btn" to={`/pazienti/${id}/vista`} aria-label="Mostra al paziente"><Icon name="mostra" size={18} /> Mostra</Link>
+          <Link className="btn" to={`/pazienti/${id}/modifica`}><Icon name="edit" size={18} /> Modifica</Link>
+        </div>
       </div>
 
       <div className="row" style={{ gap: 16 }}>
@@ -199,10 +203,49 @@ export function PatientCard() {
 
       <PhotoSection patientId={id} photos={photos} profilePhotoId={patient.profilePhotoId} />
 
-      <p className="muted" style={{ textAlign: 'center' }}>
-        Condivisione della scheda in PDF per dentista o ortodontista: in arrivo nella prossima versione.
-      </p>
+      <PrivacySection patientId={id} name={fullName(patient)} />
     </main>
+  )
+}
+
+function PrivacySection({ patientId, name }: { patientId: string; name: string }) {
+  const navigate = useNavigate()
+  const toast = useToast()
+  const { data } = useQuery(async () => {
+    const [consents, shares] = await Promise.all([store.consents.byPatient(patientId), store.shares.byPatient(patientId)])
+    return { consent: currentConsent(consents), shares }
+  }, [patientId])
+  if (!data) return null
+  const { consent, shares } = data
+  return (
+    <section className="box">
+      <p className="eyebrow">Condivisione e privacy</p>
+      <Link className="btn btn-primary btn-block" to={`/pazienti/${patientId}/condividi`}>
+        <Icon name="condividi" size={18} /> Condividi la scheda (PDF)
+      </Link>
+      <Link className="row-between" to={`/pazienti/${patientId}/consenso`} style={{ color: 'var(--color-text)', minHeight: 44 }}>
+        <span className="small">
+          {consent
+            ? `Consenso firmato il ${formatShort(consent.date)} ${consent.date.slice(0, 4)}${consent.choices.condivisione ? '' : ' · niente condivisione'}`
+            : 'Consenso privacy da far firmare'}
+        </span>
+        {!consent && <span className="chip chip-critical">Manca</span>}
+        <Icon name="next" size={18} />
+      </Link>
+      {shares.length > 0 && (
+        <p className="muted small">
+          Condivisa {shares.length === 1 ? '1 volta' : `${shares.length} volte`}, l’ultima il {formatShort(shares[0].date)} con {shares[0].recipient}.
+        </p>
+      )}
+      <button className="btn btn-ghost small" style={{ alignSelf: 'flex-start', color: 'var(--color-danger-text)' }} onClick={async () => {
+        if (!confirm(`Cancellare per sempre la scheda di ${name}? Visite, foto, consensi e registro spariscono e non si possono recuperare.`)) return
+        await store.patients.remove(patientId)
+        toast('Scheda cancellata')
+        navigate('/pazienti', { replace: true })
+      }}>
+        <Icon name="trash" size={16} /> Cancella scheda
+      </button>
+    </section>
   )
 }
 

@@ -1,0 +1,99 @@
+/**
+ * Sincronizzazione automatica: parte allo sblocco, dopo ogni modifica
+ * (con un piccolo ritardo), quando torna la rete o l'app torna in primo
+ * piano, e ogni 2 minuti mentre l'app è aperta. Mai mentre è bloccata.
+ */
+import { store, vault } from '../data'
+import { cloudConfigured, currentSession, supabaseRemote } from './cloud'
+import { createSyncEngine, type SyncMeta } from './engine'
+
+export const syncEngine = createSyncEngine(store)
+
+export type SyncState = 'off' | 'idle' | 'syncing' | 'offline' | 'needs-login' | 'error'
+
+export interface SyncStatus {
+  state: SyncState
+  meta?: SyncMeta
+  pending: number
+  error?: string
+}
+
+let status: SyncStatus = { state: 'off', pending: 0 }
+const listeners = new Set<(s: SyncStatus) => void>()
+function setStatus(s: SyncStatus) {
+  status = s
+  listeners.forEach((l) => l(s))
+}
+export function syncStatus(): SyncStatus {
+  return status
+}
+export function onSyncStatus(l: (s: SyncStatus) => void): () => void {
+  listeners.add(l)
+  return () => listeners.delete(l)
+}
+
+/** Sincronizza adesso (se attiva). Non lancia: lo stato dice com'è andata. */
+export async function syncNow(): Promise<SyncStatus> {
+  if (!vault.unlocked) return status
+  const meta = await syncEngine.getMeta()
+  const pending = await syncEngine.pendingCount().catch(() => 0)
+  if (!meta || !cloudConfigured()) {
+    setStatus({ state: 'off', pending })
+    return status
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    setStatus({ state: 'offline', meta, pending })
+    return status
+  }
+  setStatus({ state: 'syncing', meta, pending })
+  try {
+    const session = await currentSession()
+    if (!session) {
+      setStatus({ state: 'needs-login', meta, pending })
+      return status
+    }
+    await syncEngine.sync(await supabaseRemote())
+    setStatus({ state: 'idle', meta: await syncEngine.getMeta(), pending: await syncEngine.pendingCount() })
+  } catch (e) {
+    setStatus({
+      state: navigator.onLine === false ? 'offline' : 'error',
+      meta,
+      pending: await syncEngine.pendingCount().catch(() => pending),
+      error: e instanceof Error ? e.message : String(e),
+    })
+  }
+  return status
+}
+
+let started = false
+/** Da chiamare una volta all'avvio dell'app. */
+export function startAutoSync(): void {
+  if (started || !cloudConfigured()) return
+  started = true
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const soon = (ms = 3000) => {
+    clearTimeout(timer)
+    timer = setTimeout(() => void syncNow(), ms)
+  }
+  vault.onChange(() => {
+    if (vault.unlocked) soon(500)
+    else clearTimeout(timer)
+  })
+  // Le modifiche fatte dalla sincronizzazione stessa lasciano la coda vuota:
+  // il giro successivo non invia niente e scarica solo le novità.
+  store.subscribe(() => {
+    if (status.state !== 'syncing') soon()
+  })
+  window.addEventListener('online', () => soon(500))
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') soon(500)
+  })
+  // Modifiche fatte mentre si sincronizzava: un altro giro.
+  onSyncStatus((s) => {
+    if (s.state === 'idle' && s.pending > 0) soon()
+  })
+  setInterval(() => {
+    if (document.visibilityState === 'visible') void syncNow()
+  }, 120_000)
+  if (vault.unlocked) soon(500)
+}
