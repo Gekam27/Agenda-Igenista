@@ -3,7 +3,8 @@
 Con questo collegamento la tua AI (per esempio **Claude Desktop** sul PC) può **leggere** la tua Agenda Igienista e lavorarci sopra: preparare la giornata di domani, dirti chi richiamare, riassumere la settimana, ripassare la storia di un paziente.
 
 - Usa **il tuo abbonamento** all’AI: nessun costo in più, nessuna AI dentro l’app.
-- È **in sola lettura**: l’AI non può cambiare, aggiungere o cancellare niente.
+- **Ogni sera, da sola**, la tua AI può preparare la giornata di domani e scriverla **dentro l’app**: la trovi nel giornale come “Suggerito da Claude”, e puoi scartarla (vedi *Automatico ogni sera*).
+- L’AI **non può cambiare né cancellare niente**: può solo aggiungere queste note suggerite.
 - I dati restano **cifrati** sul PC. Li apri tu, con la tua frase segreta, da una pagina del browser. **La frase segreta non passa mai dall’AI.**
 - L’AI **non vede mai i nomi**: ogni paziente diventa un codice, per esempio `P-7K2DX4M`. La legenda codice → nome la vedi solo tu, sul PC.
 
@@ -25,7 +26,29 @@ Con questo collegamento la tua AI (per esempio **Claude Desktop** sul PC) può *
    - **Richiudi dopo (minuti)**: dopo quanto tempo senza domande l’agenda si richiude da sola. 30 va bene.
 4. Fatto. Controlla che “Agenda Igienista” sia **attiva** in *Impostazioni → Estensioni*.
 
-## Ogni sera: porta l’agenda sul PC
+## Automatico ogni sera (consigliato)
+
+Così non devi fare niente: la sera Claude guarda la giornata e prepara domani, e la mattina trovi tutto nell’app.
+
+**Serve:** la sincronizzazione attiva sul telefono (*Impostazioni › Sincronizzazione*), un abbonamento Claude Pro o superiore, e il PC acceso con Claude Desktop aperto all’ora scelta.
+
+1. **Collega il PC (una volta sola).** In Claude scrivi “apri la mia agenda”. Si apre una pagina nel browser: inserisci email, password e codice a 6 cifre del cloud (gli stessi del telefono) e la frase segreta. Premi *Collega*.
+2. **Fai ricordare la frase al PC.** In Claude Desktop: *Impostazioni › Estensioni › Agenda Igienista › Configura* e scrivi la frase segreta nel campo **Frase segreta (per l’automatico)**. Claude la conserva nel portachiavi del PC (Portachiavi su Mac, Gestione credenziali su Windows).
+   Così chi usa il tuo PC con il tuo account può aprire l’agenda: proteggi il PC con una password. Se preferisci scriverla ogni volta, lascia il campo vuoto.
+3. **Crea l’attività pianificata.** In Claude Desktop apri **Attività pianificate** (Scheduled tasks), *Nuova attività*:
+   - quando: **ogni giorno alle 20:30** (o quando preferisci, dopo l’ultimo paziente);
+   - attiva **Richiedi questo computer** (Require this computer): l’agenda vive sul PC;
+   - testo dell’attività:
+     > È fine giornata. Guarda com’è andata oggi e cosa c’è domani nella mia Agenda Igienista; per i pazienti di domani apri la scheda quando serve. Poi con scrivi_note_ai salva per domani una nota per ogni paziente (cosa preparare, avvertenze, cosa ricontrollare rispetto all’ultima volta, 2-4 righe) e un riepilogo breve e gentile. Se l’agenda è chiusa, fermati.
+4. **Provala subito** con *Esegui adesso*. Poi apri l’app sul telefono, vai al giornale di domani: trovi la sezione **Suggerito da Claude**.
+
+Le note sono solo suggerimenti: non cambiano schede, sedute o appuntamenti. Se ne scarti una, la sera dopo Claude non la ripropone. I nomi non vanno mai all’AI: Claude scrive con i codici e il PC li trasforma nei nomi prima di mandarli (cifrati) al telefono.
+
+Anche senza attività pianificata puoi chiedere in qualsiasi momento “prepara domani nell’app” (o scegliere *Fine giornata* dal menu **+**).
+
+## Senza sincronizzazione: porta il backup sul PC
+
+In questo modo l’AI può solo leggere: per le note dentro l’app serve la sincronizzazione. Nelle impostazioni dell’estensione scegli la **Cartella dei backup**.
 
 1. Sul telefono, nell’app: **Impostazioni → Fai il backup adesso**.
 2. Salva il file nella cartella che hai scelto prima:
@@ -105,7 +128,7 @@ Se a Claude scrivi un nome (“come sta Mario Rossi?”), la ricerca avviene sul
 ## Per chi sviluppa
 
 - Codice in `mcp/src` (TypeScript). Riusa la crittografia e la logica dell’app (`src/data/crypto`, `src/domain`) senza copiarle: se cambia il formato del backup, i test qui se ne accorgono.
-- `server.ts` strumenti MCP · `session.ts` stato, blocco automatico e ricarica del backup più nuovo · `backup.ts` lettura e decifratura · `privacy.ts` codici e pulizia delle note · `views.ts` testi per l’AI · `unlock.ts` pagina di sblocco locale.
+- `cloud.ts` collegamento alla sync cifrata (il PC scrive solo `aiNotes`) · `aiwrite.ts` regole delle note dell’AI · `server.ts` strumenti MCP · `session.ts` stato, blocco automatico e ricarica del backup più nuovo · `backup.ts` lettura e decifratura · `privacy.ts` codici e pulizia delle note · `views.ts` testi per l’AI · `unlock.ts` pagina di sblocco locale.
 - Comandi (serve `npm ci` anche nella radice del repo, per i test):
   ```bash
   cd mcp && npm ci

@@ -2,50 +2,128 @@
   "manifest_version": "0.3",
   "name": "agenda-igienista",
   "display_name": "Agenda Igienista",
-  "version": "0.2.0",
-  "description": "Collega la tua Agenda Igienista alla tua AI, in sola lettura: agenda del giorno, schede pazienti, richiami, statistiche.",
-  "long_description": "Legge l'ultimo backup cifrato (.agenda) che esporti dall'app sul telefono e lo copi in una cartella del PC. Lo apri con la tua frase segreta da una pagina del browser del PC: la frase non passa mai dall'AI. L'AI vede i pazienti sempre e solo come codici (es. P-7K2DX4M), senza nomi, telefono, email o codice fiscale. Non può modificare nulla.",
-  "author": { "name": "Agenda Igienista" },
-  "repository": { "type": "git", "url": "https://github.com/Gekam27/Agenda-Igenista" },
+  "version": "0.3.0",
+  "description": "Collega la tua Agenda Igienista alla tua AI: agenda, schede, richiami, statistiche, e la sera prepara domani con note suggerite nell'app.",
+  "long_description": "Legge l'agenda dalla sincronizzazione cifrata (o, in alternativa, dall'ultimo backup .agenda in una cartella). La prima volta colleghi il PC da una pagina del browser: la frase segreta e le password non passano mai dall'AI. L'AI vede i pazienti solo come codici. L'unica cosa che può scrivere sono note suggerite (preparazione di domani, riepilogo) che vedi nel giornale e puoi scartare. Con la frase segreta ricordata, un'attività pianificata di Claude può preparare domani ogni sera da sola.",
+  "author": {
+    "name": "Agenda Igienista"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Gekam27/Agenda-Igenista"
+  },
   "license": "UNLICENSED",
-  "keywords": ["agenda", "igienista", "dentale", "pazienti"],
+  "keywords": [
+    "agenda",
+    "igienista",
+    "dentale",
+    "pazienti"
+  ],
   "server": {
     "type": "node",
     "entry_point": "server/index.js",
     "mcp_config": {
       "command": "node",
-      "args": ["${__dirname}/server/index.js"],
+      "args": [
+        "${__dirname}/server/index.js"
+      ],
       "env": {
         "AGENDA_BACKUP": "${user_config.cartella_backup}",
-        "AGENDA_BLOCCO_MINUTI": "${user_config.minuti_blocco}"
+        "AGENDA_BLOCCO_MINUTI": "${user_config.minuti_blocco}",
+        "AGENDA_FRASE": "${user_config.frase_segreta}",
+        "AGENDA_FONTE": "${user_config.fonte}"
       }
     }
   },
   "tools": [
-    { "name": "apri_agenda", "description": "Controlla il collegamento e apre la pagina di sblocco sul PC." },
-    { "name": "agenda_giorno", "description": "Il giornale di una giornata: appuntamenti, avvertenze, cosa preparare." },
-    { "name": "agenda_periodo", "description": "Appuntamenti tra due date." },
-    { "name": "cerca_pazienti", "description": "Cerca un paziente per codice o nome." },
-    { "name": "scheda_paziente", "description": "Scheda clinica, indici, sondaggio e sedute." },
-    { "name": "richiami", "description": "Chi va richiamato per la prossima igiene." },
-    { "name": "statistiche", "description": "Numeri di un periodo." },
-    { "name": "chiudi_agenda", "description": "Richiude subito l'agenda." }
+    {
+      "name": "apri_agenda",
+      "description": "Controlla il collegamento e apre la pagina di sblocco sul PC."
+    },
+    {
+      "name": "agenda_giorno",
+      "description": "Il giornale di una giornata: appuntamenti, avvertenze, cosa preparare."
+    },
+    {
+      "name": "agenda_periodo",
+      "description": "Appuntamenti tra due date."
+    },
+    {
+      "name": "cerca_pazienti",
+      "description": "Cerca un paziente per codice o nome."
+    },
+    {
+      "name": "scheda_paziente",
+      "description": "Scheda clinica, indici, sondaggio e sedute."
+    },
+    {
+      "name": "richiami",
+      "description": "Chi va richiamato per la prossima igiene."
+    },
+    {
+      "name": "statistiche",
+      "description": "Numeri di un periodo."
+    },
+    {
+      "name": "scrivi_note_ai",
+      "description": "Scrive note suggerite (preparazione, riepilogo) nel giornale dell'app."
+    },
+    {
+      "name": "chiudi_agenda",
+      "description": "Richiude subito l'agenda."
+    }
   ],
   "prompts": [
-    { "name": "prepara_domani", "description": "Prepara la giornata di domani", "text": "Guarda la mia agenda di domani con lo strumento agenda_giorno e preparami una scaletta: per ogni paziente cosa preparare, le avvertenze cliniche e cosa controllare rispetto all'ultima seduta. Chiudi con una lista unica delle cose da mettere in borsa." },
-    { "name": "riepilogo_settimana", "description": "Riepilogo della settimana", "text": "Fammi un riepilogo della mia settimana di lavoro usando statistiche e agenda_periodo: quanti pazienti, come sono andati gli indici, cosa è stato annullato. Tono amichevole e breve." },
-    { "name": "chi_richiamare", "description": "Chi devo richiamare?", "text": "Usa lo strumento richiami e dimmi chi devo richiamare questa settimana, dal più urgente. Per ognuno proponi un messaggio WhatsApp breve e cortese (senza dati clinici)." }
+    {
+      "name": "fine_giornata",
+      "description": "Fine giornata: prepara domani nell'app",
+      "text": "È fine giornata. Guarda com'è andata oggi e cosa c'è domani, poi con scrivi_note_ai salva per domani una nota per ogni paziente e un riepilogo breve. Rispondimi con due righe su cosa hai scritto."
+    },
+    {
+      "name": "prepara_domani",
+      "description": "Prepara la giornata di domani",
+      "text": "Guarda la mia agenda di domani con lo strumento agenda_giorno e preparami una scaletta: per ogni paziente cosa preparare, le avvertenze cliniche e cosa controllare rispetto all'ultima seduta. Chiudi con una lista unica delle cose da mettere in borsa."
+    },
+    {
+      "name": "riepilogo_settimana",
+      "description": "Riepilogo della settimana",
+      "text": "Fammi un riepilogo della mia settimana di lavoro usando statistiche e agenda_periodo: quanti pazienti, come sono andati gli indici, cosa è stato annullato. Tono amichevole e breve."
+    },
+    {
+      "name": "chi_richiamare",
+      "description": "Chi devo richiamare?",
+      "text": "Usa lo strumento richiami e dimmi chi devo richiamare questa settimana, dal più urgente. Per ognuno proponi un messaggio WhatsApp breve e cortese (senza dati clinici)."
+    }
   ],
   "compatibility": {
-    "platforms": ["darwin", "win32"],
-    "runtimes": { "node": ">=20.0.0" }
+    "platforms": [
+      "darwin",
+      "win32"
+    ],
+    "runtimes": {
+      "node": ">=20.0.0"
+    }
   },
   "user_config": {
+    "fonte": {
+      "type": "string",
+      "title": "Da dove leggere l'agenda",
+      "description": "Lascia vuoto (consigliato): usa la sincronizzazione cifrata se è attiva. Scrivi backup per usare solo i file .agenda della cartella.",
+      "default": "",
+      "required": false
+    },
+    "frase_segreta": {
+      "type": "string",
+      "title": "Frase segreta (per l'automatico)",
+      "description": "Facoltativa. Se la scrivi qui, Claude la tiene nel portachiavi del PC e l'agenda si apre da sola (serve per l'attività pianificata della sera). Lasciala vuota per scriverla ogni volta nella pagina del browser.",
+      "sensitive": true,
+      "required": false
+    },
     "cartella_backup": {
       "type": "directory",
       "title": "Cartella dei backup",
-      "description": "La cartella del PC dove copi i file .agenda esportati dall'app (es. Download o una cartella di iCloud/Google Drive). Si usa sempre il più recente.",
-      "required": true,
+      "description": "Solo se non usi la sincronizzazione: la cartella del PC dove copi i file .agenda esportati dall'app. Si usa sempre il più recente.",
+      "required": false,
       "default": "${DOWNLOADS}"
     },
     "minuti_blocco": {

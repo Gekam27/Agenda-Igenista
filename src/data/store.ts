@@ -3,6 +3,7 @@ import type {
   AppointmentStatus,
   BackupFile,
   Consent,
+  AiNote,
   ShareRecord,
   ISODate,
   Patient,
@@ -91,6 +92,11 @@ export interface DataStore {
     /** Consensi di un paziente, dal più recente. */
     byPatient(patientId: string): Promise<Consent[]>
     save(draft: Draft<Consent>): Promise<Consent>
+  }
+  aiNotes: {
+    /** Note dell'AI di un giorno (anche quelle scartate: filtra con `dismissed`). */
+    byDate(date: ISODate): Promise<AiNote[]>
+    save(draft: Draft<AiNote>): Promise<AiNote>
   }
   settings: {
     get(): Promise<Settings>

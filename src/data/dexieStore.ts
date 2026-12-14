@@ -5,6 +5,7 @@ import {
   type Appointment,
   type BackupFile,
   type Consent,
+  type AiNote,
   type ShareRecord,
   type Patient,
   type Photo,
@@ -25,7 +26,7 @@ import {
   randomBytes,
   toB64Url,
 } from './crypto/crypto'
-import { Vault, validateKdf, type AttemptState, type VaultRecord } from './crypto/vault'
+import { Vault, validateKdf, type AttemptState, type DeviceUnlock, type VaultRecord } from './crypto/vault'
 
 /**
  * Database locale su IndexedDB, CIFRATO.
@@ -87,6 +88,7 @@ export class AgendaDB extends Dexie {
   syncMeta!: Table<SyncMetaRow, string>
   shares!: Table<Row, string>
   consents!: Table<Row, string>
+  aiNotes!: Table<Row, string>
 
   constructor(name: string) {
     super(name)
@@ -110,6 +112,10 @@ export class AgendaDB extends Dexie {
       shares: 'id, date, [patientId+date]',
       consents: 'id, [patientId+date]',
     })
+    // v4: note scritte dalla tua AI (collegamento sul PC, cartella mcp/).
+    this.version(4).stores({
+      aiNotes: 'id, date, [patientId+date]',
+    })
   }
 }
 
@@ -123,6 +129,7 @@ const PLAIN: Record<string, readonly string[]> = {
   photos: ['patientId', 'visitId', 'date'],
   shares: ['patientId', 'date'],
   consents: ['patientId', 'date'],
+  aiNotes: ['date', 'patientId', 'appointmentId'],
 }
 const ALWAYS_PLAIN = ['id', 'createdAt', 'updatedAt']
 const ENCRYPTED_TABLES = Object.keys(PLAIN)
@@ -168,6 +175,12 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         return r && { failures: r.failures, waitUntil: r.waitUntil }
       },
       saveAttempts: async (st) => void (await db.table('vault').put({ id: 'attempts', ...st })),
+      // Riga 'device': solo su questo dispositivo, mai in coda per il cloud né nei backup.
+      loadDevice: async () => {
+        const r = (await db.table('vault').get('device')) as (DeviceUnlock & { id: string }) | undefined
+        return r && { requireUnlock: r.requireUnlock, key: r.key }
+      },
+      saveDevice: async (d) => void (await db.table('vault').put({ id: 'device', ...d })),
     },
     opts.fastKdfForTests ? { algo: 'argon2id', memorySize: 1024, iterations: 1, parallelism: 1 } : undefined,
   )
@@ -242,7 +255,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   }
 
   async function saveIn<T extends { id: string; createdAt: string; updatedAt: string }>(
-    table: 'studios' | 'treatmentTypes' | 'patients' | 'appointments' | 'visits' | 'shares' | 'consents',
+    table: 'studios' | 'treatmentTypes' | 'patients' | 'appointments' | 'visits' | 'shares' | 'consents' | 'aiNotes',
     draft: Draft<T>,
   ): Promise<T> {
     vault.key()
@@ -346,7 +359,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         vault.key()
         const range = (t: Table<Row, string> | Table<PhotoRow, string>) =>
           t.where('[patientId+date]').between([id, MIN], [id, MAX], true, true)
-        const tables = ['appointments', 'visits', 'photos', 'consents', 'shares'] as const
+        const tables = ['appointments', 'visits', 'photos', 'consents', 'shares', 'aiNotes'] as const
         await db.transaction('rw', [db.patients, ...tables.map((t) => db[t]), db.outbox], async () => {
           for (const t of tables) {
             // Ogni cancellazione va in coda, così sparisce anche dagli altri telefoni.
@@ -500,6 +513,13 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       save: (d) => saveIn<Consent>('consents', d),
     },
 
+    aiNotes: {
+      async byDate(date) {
+        return decodeAll<AiNote>('aiNotes', await db.aiNotes.where('date').equals(date).toArray())
+      },
+      save: (d) => saveIn<AiNote>('aiNotes', d),
+    },
+
     settings: {
       async get() {
         const s = await db.settings.get('app')
@@ -561,6 +581,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           // Lo stato della sincronizzazione resta: se era attiva, la sync si ferma
           // finché l'utente non sceglie se il backup sostituisce il cloud o no.
           const syncMeta = await db.syncMeta.get('sync')
+          // Si tiene la scelta "chiedi la frase all'apertura", non la vecchia chiave.
+          const device = (await db.table('vault').get('device')) as DeviceUnlock | undefined
           await Promise.all(db.tables.filter((t) => t.name !== 'syncMeta').map((t) => t.clear()))
           if (syncMeta) await db.syncMeta.put({ ...syncMeta, restorePending: true })
           for (const t of ENCRYPTED_TABLES) {
@@ -575,6 +597,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           // Le passkey sono legate al telefono: dopo un ripristino si riattivano da Impostazioni.
           const { passkeys: _passkeys, ...vaultRec } = rec
           await db.vault.put(vaultRec)
+          if (device?.requireUnlock) await db.table('vault').put({ id: 'device', requireUnlock: true })
         })
         vault.lock()
         if ('passphrase' in secret) await vault.unlock(secret.passphrase)

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { PasswordInput } from '../ui/PasswordInput'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { store, vault, MIN_PASSPHRASE_LENGTH, type BackupFile, type Settings as AppSettings } from '../data'
 import { loadDemoData } from '../domain/seed'
@@ -10,19 +11,26 @@ import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { storageStatus } from '../platform/storage'
 import { DEFAULT_RECALL_MESSAGE, DEFAULT_RECALL_MONTHS } from '../domain/recalls'
-import { speak, speechAvailable, useItalianVoices } from '../ui/speech'
+import { speak, speechAvailable, useItalianVoices, voiceGender } from '../ui/speech'
 import { createPasskey, isCancel, passkeySupport, PasskeyUnsupportedError } from '../platform/passkey'
 import { SyncSection } from './Sync'
 import { syncNow } from '../sync'
 import { NativeDateTime } from '../ui/NativeDateTime'
 
 export function Settings() {
+  const requireUnlock = useSyncExternalStore((cb) => vault.onChange(cb), () => vault.requireUnlock)
   const { data: s } = useQuery(() => store.settings.get(), [])
   const toast = useToast()
   const { hash } = useLocation()
+  // Scorre alla sezione del link (#backup, #demo…) UNA volta sola, appena la pagina è pronta.
+  // Prima scorreva a ogni salvataggio: toccando voce o velocità si finiva in fondo alla pagina.
+  const scrolledFor = useRef<string | null>(null)
+  const ready = !!s
   useEffect(() => {
-    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' })
-  }, [hash, s])
+    if (!ready || !hash || scrolledFor.current === hash) return
+    scrolledFor.current = hash
+    document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' })
+  }, [hash, ready])
   if (!s) return <main className="page" aria-busy="true" />
   const save = async (patch: Partial<AppSettings>) => {
     await store.settings.save({ ...s, ...patch })
@@ -49,9 +57,11 @@ export function Settings() {
       <Storage />
       <Demo />
 
-      <button className="btn btn-block" onClick={() => { vault.lock(); toast('App bloccata') }}>
-        <Icon name="lock" size={18} /> Blocca adesso
-      </button>
+      {requireUnlock && (
+        <button className="btn btn-block" onClick={() => { vault.lock(); toast('App bloccata') }}>
+          <Icon name="lock" size={18} /> Blocca adesso
+        </button>
+      )}
       <p className="muted" style={{ textAlign: 'center' }}>Agenda Igienista · versione {__APP_VERSION__}</p>
     </main>
   )
@@ -98,14 +108,24 @@ function Voice({ s, save }: { s: AppSettings; save: (p: Partial<AppSettings>) =>
         <input className="input" value={name} placeholder="Es. Lucrezia" autoComplete="given-name"
           onChange={(e) => setName(e.target.value)} onBlur={() => save({ userName: name.trim() || undefined })} />
       </label>
-      {voices.length > 1 && (
-        <label className="field">
-          <span>Voce</span>
+      <label className="field">
+        <span>Voce</span>
+        {voices.length ? (
           <select className="input" value={s.voiceURI ?? voices[0].voiceURI} onChange={(e) => save({ voiceURI: e.target.value })}>
-            {voices.map((v) => <option key={v.voiceURI} value={v.voiceURI}>{v.name}</option>)}
+            {voices.map((v) => {
+              const g = voiceGender(v)
+              return <option key={v.voiceURI} value={v.voiceURI}>{v.name}{g ? ` · ${g}` : ''}{v.localService ? '' : ' · online'}</option>
+            })}
           </select>
-        </label>
-      )}
+        ) : (
+          <p className="soft">Nessuna voce italiana trovata su questo dispositivo.</p>
+        )}
+      </label>
+      <p className="muted small">
+        Le voci sono quelle installate sul telefono. Per averne altre (per esempio Luca, maschile, o Federica e Paola):
+        su iPhone apri Impostazioni › Accessibilità › Contenuto letto ad alta voce › Voci › Italiano e scarica quelle
+        che vuoi; su Android Impostazioni › Sintesi vocale. Poi riapri l’app.
+      </p>
       <label className="field">
         <span>Velocità: {rate === 1 ? 'normale' : rate < 1 ? 'più lenta' : 'più veloce'}</span>
         <input type="range" min={0.8} max={1.3} step={0.05} value={rate} onChange={(e) => save({ voiceRate: Number(e.target.value) })} />
@@ -113,7 +133,7 @@ function Voice({ s, save }: { s: AppSettings; save: (p: Partial<AppSettings>) =>
       <button className="btn" onClick={() => { save({ userName: name.trim() || undefined }); tryIt() }}>
         <Icon name="ascolta" size={18} /> Prova la voce
       </button>
-      <p className="muted">Il testo lo compone l’app sul telefono e lo legge una voce installata sul telefono: niente va su internet.</p>
+      <p className="muted">Il testo lo compone l’app e lo legge una voce del telefono: con le voci del telefono niente va su internet. Su iPhone, con l’interruttore laterale su silenzioso, la voce non si sente.</p>
     </section>
   )
 }
@@ -219,17 +239,42 @@ function MorningPush({ s, save }: { s: AppSettings; save: (p: Partial<AppSetting
 
 function Security({ s, save }: { s: AppSettings; save: (p: Partial<AppSettings>) => Promise<void> }) {
   const [sheet, setSheet] = useState<'pass' | 'recovery'>()
+  const { data: lockOnOpen } = useQuery(() => vault.lockOnOpen(), [])
+  const [on, setOn] = useState<boolean>()
+  const locked = on ?? lockOnOpen
+  const toast = useToast()
+  const toggle = useAsyncAction(async (next: boolean) => {
+    if (!next && !confirm("Senza blocco chi ha in mano il telefono sbloccato può aprire l'app e vedere i pazienti. Continuare?")) return
+    await vault.setLockOnOpen(next)
+    setOn(next)
+    toast(next ? "Blocco all'apertura attivo" : "L'app si apre senza frase")
+  })
   return (
     <section className="box" id="sicurezza">
       <p className="eyebrow">Sicurezza</p>
-      <p className="soft small">I dati sono cifrati su questo telefono. Senza frase segreta o chiave di recupero nessuno può leggerli, nemmeno noi.</p>
-      <label className="row-between">
-        <span>Blocco automatico dopo</span>
-        <select className="input" style={{ width: 140 }} value={s.autoLockMinutes} onChange={(e) => save({ autoLockMinutes: Number(e.target.value) })}>
-          {[1, 2, 5, 10, 15].map((m) => <option key={m} value={m}>{m} min</option>)}
-        </select>
+      <label className="checkbox">
+        <input type="checkbox" checked={!!locked} disabled={locked === undefined || toggle.busy} onChange={(e) => toggle.run(e.target.checked)} />
+        Chiedi frase segreta o Face ID all'apertura
       </label>
-      <FaceId />
+      {toggle.error && <p className="error-text">{toggle.error}</p>}
+      {locked === false && (
+        <p className="soft small">
+          I dati restano cifrati sul telefono e nei backup, ma l'app si apre senza chiedere nulla: chi ha in mano il
+          telefono sbloccato può vedere i pazienti. Proteggi il telefono con un codice e Face ID, oppure attiva il blocco.
+        </p>
+      )}
+      {locked && (
+        <>
+          <p className="soft small">I dati sono cifrati su questo telefono. Senza frase segreta o chiave di recupero nessuno può leggerli, nemmeno noi.</p>
+          <label className="row-between">
+            <span>Blocco automatico dopo</span>
+            <select className="input" style={{ width: 140 }} value={s.autoLockMinutes} onChange={(e) => save({ autoLockMinutes: Number(e.target.value) })}>
+              {[1, 2, 5, 10, 15].map((m) => <option key={m} value={m}>{m} min</option>)}
+            </select>
+          </label>
+          <FaceId />
+        </>
+      )}
       <button className="btn" onClick={() => setSheet('pass')}>Cambia frase segreta</button>
       <button className="btn" onClick={() => setSheet('recovery')}>Nuova chiave di recupero</button>
       {sheet && <SecuritySheet kind={sheet} onClose={() => setSheet(undefined)} />}
@@ -264,15 +309,15 @@ function SecuritySheet({ kind, onClose }: { kind: 'pass' | 'recovery'; onClose: 
       ) : (
         <form className="stack" onSubmit={(e) => { e.preventDefault(); action.run() }}>
           <label className="field"><span>Frase segreta attuale</span>
-            <input className="input" type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required />
+            <PasswordInput className="input" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required />
           </label>
           {kind === 'pass' && (
             <>
               <label className="field"><span>Nuova frase (almeno {MIN_PASSPHRASE_LENGTH} caratteri)</span>
-                <input className="input" type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" required />
+                <PasswordInput className="input" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" required />
               </label>
               <label className="field"><span>Ripeti la nuova frase</span>
-                <input className="input" type="password" value={next2} onChange={(e) => setNext2(e.target.value)} autoComplete="new-password" required />
+                <PasswordInput className="input" value={next2} onChange={(e) => setNext2(e.target.value)} autoComplete="new-password" required />
               </label>
             </>
           )}
@@ -365,7 +410,7 @@ function FaceIdSheet({ onClose }: { onClose: () => void }) {
           Scrivi la frase segreta per confermare che sei tu. Poi il telefono ti chiederà Face ID (a volte due volte).
         </p>
         <label className="field"><span>Frase segreta</span>
-          <input className="input" type="password" value={pass} onChange={(e) => setPass(e.target.value)} autoComplete="current-password" required />
+          <PasswordInput className="input" value={pass} onChange={(e) => setPass(e.target.value)} autoComplete="current-password" required />
         </label>
         {action.error && <p className="error-text">{action.error}</p>}
         <button className="btn btn-primary" disabled={action.busy || !pass}>{action.busy ? 'Un momento…' : 'Attiva'}</button>
@@ -434,7 +479,7 @@ function RestoreSheet({ onClose }: { onClose: () => void }) {
           if (f) try { setFile(JSON.parse(await f.text())) } catch { action.setError('File non leggibile') }
         }} />
         <label className="field"><span>Frase segreta del backup</span>
-          <input className="input" type="password" value={pass} onChange={(e) => setPass(e.target.value)} required />
+          <PasswordInput className="input" value={pass} onChange={(e) => setPass(e.target.value)} required />
         </label>
         {action.error && <p className="error-text">{action.error}</p>}
         <button className="btn btn-danger" disabled={action.busy}>{action.busy ? 'Ripristino…' : 'Sostituisci i dati'}</button>

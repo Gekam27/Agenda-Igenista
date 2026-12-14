@@ -5,7 +5,7 @@ import { effectiveLockMinutes, inChair, lastActivity, markActivity } from './act
 const BACKGROUND_LOCK_MS = 60_000
 
 /**
- * Blocco automatico:
+ * Blocco automatico (solo se "Chiedi frase o Face ID all'apertura" è attivo):
  * - dopo N minuti senza tocchi (impostazione, default 5) la chiave dei dati viene dimenticata;
  * - se l'app resta in background più di 1 minuto, si blocca;
  * - appena l'app va in background un velo neutro copre lo schermo, così
@@ -36,11 +36,11 @@ export function startAutoLock() {
     if (hiddenAt === null) hiddenAt = Date.now()
     showShield(true)
     clearTimeout(bgTimer)
-    bgTimer = setTimeout(() => vault.lock(), BACKGROUND_LOCK_MS)
+    if (vault.requireUnlock) bgTimer = setTimeout(() => vault.lock(), BACKGROUND_LOCK_MS)
   }
   const onVisible = () => {
     clearTimeout(bgTimer)
-    if (hiddenAt !== null && Date.now() - hiddenAt > BACKGROUND_LOCK_MS) vault.lock()
+    if (vault.requireUnlock && hiddenAt !== null && Date.now() - hiddenAt > BACKGROUND_LOCK_MS) vault.lock()
     hiddenAt = null
     showShield(false)
     touch()
@@ -56,7 +56,7 @@ export function startAutoLock() {
   })
 
   setInterval(() => {
-    if (vault.unlocked && Date.now() - lastActivity() > effectiveLockMinutes(minutes, inChair()) * 60_000) vault.lock()
+    if (vault.requireUnlock && vault.unlocked && Date.now() - lastActivity() > effectiveLockMinutes(minutes, inChair()) * 60_000) vault.lock()
   }, 15_000)
   vault.onChange(() => {
     touch()

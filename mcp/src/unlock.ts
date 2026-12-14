@@ -101,14 +101,21 @@ export class UnlockPage {
         this.session.lock()
         return send(res, 200, page('Agenda chiusa', '<p>Fatto: l’agenda è di nuovo chiusa. Puoi chiudere questa pagina.</p>'))
       }
+      if (action === 'scollega') {
+        await this.session.unlinkCloud()
+        return send(res, 200, page('PC scollegato', '<p>Fatto: questo PC non è più collegato al cloud. Puoi chiudere questa pagina.</p>'))
+      }
       if (action === 'sblocca') {
         const secret = form.get('segreto') ?? ''
         const kind = form.get('tipo') === 'chiave' ? 'chiave' : 'frase'
+        const login = form.has('email')
+          ? { email: form.get('email') ?? '', password: form.get('password') ?? '', totp: form.get('codice') ?? '' }
+          : undefined
         try {
-          await this.session.unlock(kind === 'chiave' ? { recoveryKey: secret } : { passphrase: secret })
+          await this.session.unlock(kind === 'chiave' ? { recoveryKey: secret } : { passphrase: secret }, login)
         } catch (e) {
           const msg = e instanceof WrongSecretError ? e.message : e instanceof Error ? e.message : 'Errore.'
-          return send(res, 200, page('Sblocca l’agenda', form_(base, msg)))
+          return send(res, 200, await this.formPage(base, msg))
         }
         // PRG: dopo lo sblocco si torna alla pagina (con il nuovo stato), senza ripostare il segreto.
         res.writeHead(303, { Location: base, ...SECURITY_HEADERS })
@@ -118,8 +125,13 @@ export class UnlockPage {
     }
 
     if (req.method !== 'GET') return send(res, 405, page('Non permesso', ''))
-    if (!this.session.unlocked) return send(res, 200, page('Sblocca l’agenda', form_(base)))
+    if (!this.session.unlocked) return send(res, 200, await this.formPage(base))
     return send(res, 200, page('Agenda collegata', unlocked(base, this.session)))
+  }
+
+  private async formPage(base: string, error?: string): Promise<string> {
+    const needLink = this.session.mode === 'cloud' && !(await this.session.cloudLinked())
+    return page(needLink ? 'Collega questo PC' : 'Sblocca l’agenda', form_(base, this.session.mode, needLink, error))
   }
 }
 
@@ -161,18 +173,32 @@ export function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 }
 
-function form_(base: string, error?: string): string {
+function form_(base: string, mode: 'cloud' | 'backup', needLink: boolean, error?: string): string {
+  const intro = needLink
+    ? '<p>Collega questo PC all’agenda sincronizzata: <b>una volta sola</b>. Usa lo stesso account del cloud che usi sul telefono. Tutto resta su questo PC: la tua AI non vede né password né frase segreta.</p>'
+    : mode === 'cloud'
+      ? '<p>Scrivi la <b>frase segreta</b> dell’Agenda Igienista per aprire l’agenda sincronizzata. Resta su questo PC: la tua AI non la vede.</p>'
+      : '<p>Scrivi la <b>frase segreta</b> dell’Agenda Igienista per aprire l’ultimo backup. Resta su questo PC: la tua AI non la vede.</p>'
+  const login = needLink
+    ? `
+    <label for="email">Email del cloud</label>
+    <input id="email" name="email" type="email" autocomplete="username" required autofocus>
+    <label for="password">Password del cloud</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <label for="codice">Codice a 6 cifre (app di autenticazione)</label>
+    <input id="codice" name="codice" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" required>`
+    : ''
   return `
-  <p>Scrivi la <b>frase segreta</b> dell’Agenda Igienista per aprire l’ultimo backup. Resta su questo PC: la tua AI non la vede.</p>
+  ${intro}
   ${error ? `<p class="err" role="alert">${esc(error)}</p>` : ''}
-  <form method="post" action="${base}/sblocca">
+  <form method="post" action="${base}/sblocca">${login}
     <label for="segreto">Frase segreta</label>
-    <input id="segreto" name="segreto" type="password" autocomplete="current-password" required autofocus>
+    <input id="segreto" name="segreto" type="password" autocomplete="off" required${needLink ? '' : ' autofocus'}>
     <details><summary>Ho solo la chiave di recupero</summary>
       <label><input type="radio" name="tipo" value="frase" checked> Frase segreta</label>
       <label><input type="radio" name="tipo" value="chiave"> Chiave di recupero (32 caratteri)</label>
     </details>
-    <button type="submit">Sblocca</button>
+    <button type="submit">${needLink ? 'Collega' : 'Sblocca'}</button>
   </form>`
 }
 
@@ -184,8 +210,17 @@ function unlocked(base: string, session: Session): string {
     .join('')
   return `
   <p class="ok">Agenda aperta. Torna sulla tua AI e chiedi quello che ti serve.</p>
-  <p class="muted">Backup del ${esc(info?.exportedAt.slice(0, 10) ?? '?')} · si richiude da solo dopo ${session.config.idleMinutes} minuti senza domande.</p>
+  <p class="muted">${
+    session.mode === 'cloud' ? 'Agenda sincronizzata' : `Backup del ${esc(info?.exportedAt.slice(0, 10) ?? '?')}`
+  } · si richiude da solo dopo ${session.config.idleMinutes} minuti senza domande${
+    session.config.rememberedPassphrase ? ' (e si riapre da sola: la frase segreta è ricordata nelle impostazioni dell’estensione)' : ''
+  }.</p>
   <form method="post" action="${base}/blocca"><button type="submit" class="secondary">Chiudi adesso</button></form>
+  ${
+    session.mode === 'cloud'
+      ? `<form method="post" action="${base}/scollega"><button type="submit" class="secondary">Scollega questo PC dal cloud</button></form>`
+      : ''
+  }
   <h2>Legenda dei codici</h2>
   <p class="muted">L’AI vede solo questi codici, non i nomi. Questa tabella resta su questo PC.</p>
   <table><thead><tr><th>Codice</th><th>Paziente</th><th>Nascita</th></tr></thead><tbody>${rows}</tbody></table>`
@@ -201,7 +236,7 @@ function page(title: string, body: string): string {
 main{max-width:560px;margin:48px auto;padding:28px;background:var(--surface);border:1px solid var(--line);border-radius:16px}
 h1{font:600 26px/1.2 Georgia,serif;margin:0 0 12px}h2{font:600 19px Georgia,serif;margin:28px 0 4px}
 label{display:block;margin:14px 0 6px;font-weight:600}details label{font-weight:400;margin:6px 0}
-input[type=password]{width:100%;padding:12px;font-size:17px;border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink)}
+input[type=password],input[type=email],input[inputmode=numeric]{width:100%;padding:12px;font-size:17px;border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink)}
 button{margin-top:18px;padding:12px 20px;font-size:16px;font-weight:600;border:0;border-radius:10px;background:var(--accent);color:#fff;cursor:pointer}
 button.secondary{background:transparent;color:var(--accent);border:1px solid var(--line);margin-top:4px}
 details{margin-top:12px;color:var(--ink-2)}.muted{color:var(--ink-2);font-size:14px}
