@@ -10,6 +10,7 @@ import { Oggi } from './pages/Oggi'
 import { PatientCard } from './pages/PatientCard'
 import { PatientForm, PatientList } from './pages/Patients'
 import { Recap } from './pages/Recap'
+import { Recalls } from './pages/Recalls'
 import { Settings } from './pages/Settings'
 import { StudioForm, StudioList, TreatmentList } from './pages/Studios'
 import { VisitForm } from './pages/VisitForm'
@@ -61,6 +62,7 @@ function Gate() {
         <Route path="/studi/:id" element={<StudioForm />} />
         <Route path="/trattamenti" element={<TreatmentList />} />
         <Route path="/recap" element={<Recap />} />
+        <Route path="/richiami" element={<Recalls />} />
         <Route path="/impostazioni" element={<Settings />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

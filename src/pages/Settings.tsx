@@ -8,6 +8,7 @@ import { downloadBlob } from '../ui/format'
 import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { storageStatus } from '../platform/storage'
+import { DEFAULT_RECALL_MESSAGE, DEFAULT_RECALL_MONTHS } from '../domain/recalls'
 
 export function Settings() {
   const { data: s } = useQuery(() => store.settings.get(), [])
@@ -28,7 +29,10 @@ export function Settings() {
         <p className="eyebrow">Lavoro</p>
         <Link className="row-between" to="/studi" style={{ color: 'var(--color-text)', minHeight: 44 }}><span>Studi</span><Icon name="next" size={18} /></Link>
         <Link className="row-between" to="/trattamenti" style={{ color: 'var(--color-text)', minHeight: 44 }}><span>Tipi di seduta e cosa preparare</span><Icon name="next" size={18} /></Link>
+        <Link className="row-between" to="/richiami" style={{ color: 'var(--color-text)', minHeight: 44 }}><span>Lista richiami</span><Icon name="next" size={18} /></Link>
       </section>
+
+      <RecallSettings s={s} save={save} />
 
       <Notifications s={s} save={save} />
       <Security s={s} save={save} />
@@ -41,6 +45,31 @@ export function Settings() {
       </button>
       <p className="muted" style={{ textAlign: 'center' }}>Agenda Igienista · versione {__APP_VERSION__}</p>
     </main>
+  )
+}
+
+function RecallSettings({ s, save }: { s: AppSettings; save: (p: Partial<AppSettings>) => Promise<void> }) {
+  const [msg, setMsg] = useState(s.recallMessage || DEFAULT_RECALL_MESSAGE)
+  const toast = useToast()
+  return (
+    <section className="box" id="richiami">
+      <p className="eyebrow">Richiami</p>
+      <div className="row-between">
+        <span>Richiamo predefinito</span>
+        <select className="input" style={{ width: 132, flex: 'none' }} value={s.recallMonthsDefault || DEFAULT_RECALL_MONTHS} aria-label="Richiamo predefinito in mesi"
+          onChange={(e) => save({ recallMonthsDefault: Number(e.target.value) })}>
+          {[3, 4, 6, 9, 12].map((m) => <option key={m} value={m}>{m} mesi</option>)}
+        </select>
+      </div>
+      <label className="field">
+        <span>Messaggio WhatsApp (puoi usare {'{nome}'}, {'{cognome}'}, {'{studio}'}, {'{mesi}'})</span>
+        <textarea className="input" rows={5} value={msg} onChange={(e) => setMsg(e.target.value)} />
+      </label>
+      <div className="row wrap" style={{ gap: 8 }}>
+        <button className="btn" onClick={async () => { await save({ recallMessage: msg.trim() || undefined }); toast('Messaggio salvato') }}>Salva messaggio</button>
+        <button className="btn btn-ghost" onClick={async () => { setMsg(DEFAULT_RECALL_MESSAGE); await save({ recallMessage: undefined }); toast('Messaggio ripristinato') }}>Ripristina</button>
+      </div>
+    </section>
   )
 }
 
