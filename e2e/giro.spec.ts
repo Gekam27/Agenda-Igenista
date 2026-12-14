@@ -1,0 +1,39 @@
+import { expect, test } from '@playwright/test'
+import { loadDemo, setUpVault, watchErrors } from './helpers'
+
+/** Primo avvio + dati di esempio, poi ogni schermata: niente errori, niente scroll orizzontale. */
+test('primo avvio, demo e giro di tutte le schermate', async ({ page }) => {
+  const errors = watchErrors(page)
+  await setUpVault(page)
+  await expect(page.getByRole('link', { name: 'Dati di esempio' })).toBeVisible()
+  await loadDemo(page)
+
+  // un paziente qualsiasi per le schermate della scheda
+  await page.goto('./#/pazienti')
+  const first = page.locator('a[href^="#/pazienti/"]').filter({ hasNotText: 'Nuovo' }).first()
+  await first.click()
+  await expect(page).toHaveURL(/#\/pazienti\/[^/]+$/)
+  const pid = page.url().split('#/pazienti/')[1]
+
+  const routes = [
+    '/', '/agenda', '/appuntamento/nuovo', '/pazienti', '/pazienti/nuovo', `/pazienti/${pid}`,
+    `/pazienti/${pid}/vista`, `/pazienti/${pid}/modifica`, `/pazienti/${pid}/visita`, `/pazienti/${pid}/condividi`,
+    `/pazienti/${pid}/consenso`, `/pazienti/${pid}/poltrona`, '/privacy', '/studi', '/studi/nuovo', '/trattamenti',
+    '/recap', '/richiami', '/impostazioni', '/esporta-ai', '/esporta-ai?tipo=settimana',
+    `/esporta-ai?paziente=${pid}`,
+  ]
+  const problems: string[] = []
+  for (const r of routes) {
+    await page.goto(`./#${r}`)
+    await page.waitForLoadState('networkidle')
+    await page.waitForTimeout(300)
+    const body = await page.locator('body').innerText()
+    if (body.trim().length < 20) problems.push(`${r}: pagina vuota`)
+    if (/undefined|NaN|\[object Object\]|Invalid Date/.test(body)) problems.push(`${r}: testo sospetto: ${body.match(/.{0,40}(undefined|NaN|\[object Object\]|Invalid Date).{0,40}/)?.[0]}`)
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    if (overflow > 1) problems.push(`${r}: scroll orizzontale di ${overflow}px`)
+    await page.screenshot({ path: test.info().outputPath(`${r.replace(/[^a-z0-9]+/gi, '_') || 'oggi'}.png`), fullPage: true })
+  }
+  expect(problems).toEqual([])
+  expect(errors).toEqual([])
+})

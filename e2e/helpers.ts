@@ -1,0 +1,47 @@
+import { expect, type Page } from '@playwright/test'
+
+export const PASS = 'gatto lampada fiume settembre prova'
+
+/** Raccoglie errori JS e console.error: un test fallisce se ce ne sono. */
+export function watchErrors(page: Page): string[] {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return
+    const t = m.text()
+    // Il service worker in preview può non registrarsi in modo pulito: non è un bug dell'app.
+    if (/service ?worker|sw\.js/i.test(t)) return
+    errors.push(`console: ${t}`)
+  })
+  return errors
+}
+
+/** I dialoghi confirm() dell'app: rispondi sì. */
+export function acceptDialogs(page: Page) {
+  page.on('dialog', (d) => d.accept())
+}
+
+/** Primo avvio: crea la cassaforte e supera la schermata della chiave di recupero. */
+export async function setUpVault(page: Page): Promise<string> {
+  await page.goto('./')
+  await expect(page.getByRole('heading', { name: 'Proteggi i dati dei pazienti' })).toBeVisible()
+  await page.getByLabel('Frase segreta', { exact: true }).fill(PASS)
+  await page.getByLabel('Ripeti la frase segreta').fill(PASS)
+  await page.getByRole('button', { name: 'Continua' }).click()
+  await expect(page.getByRole('heading', { name: 'La tua chiave di recupero' })).toBeVisible({ timeout: 30_000 })
+  const key = (await page.getByLabel('Chiave di recupero').textContent())!.trim()
+  await page.getByLabel("L'ho scritta e messa al sicuro").check()
+  await page.getByRole('button', { name: "Inizia a usare l'app" }).click()
+  return key
+}
+
+export async function loadDemo(page: Page) {
+  await page.goto('./#/impostazioni')
+  await page.getByRole('button', { name: 'Carica dati di esempio' }).click()
+  await expect(page.getByText('Dati di esempio caricati')).toBeVisible({ timeout: 30_000 })
+}
+
+export async function unlock(page: Page, pass = PASS) {
+  await page.getByLabel('Frase segreta', { exact: true }).fill(pass)
+  await page.getByRole('button', { name: 'Apri', exact: true }).click()
+}
