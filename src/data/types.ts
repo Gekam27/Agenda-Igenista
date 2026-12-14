@@ -253,8 +253,13 @@ export interface ShareRecord extends BaseRecord {
   photoIds: string[]
   /** Quante visite sono finite nel PDF. */
   visitCount: number
-  method: 'pdf'
+  /** pdf = file mandato dal telefono; link = link cifrato con scadenza. */
+  method: 'pdf' | 'link'
   fileName: string
+  /** Solo per i link: id sul server, scadenza e revoca. */
+  linkId?: string
+  linkExpiresAt?: ISODateTime
+  linkRevokedAt?: ISODateTime
 }
 
 export const SIGNER_ROLES = ['paziente', 'genitore', 'tutore'] as const

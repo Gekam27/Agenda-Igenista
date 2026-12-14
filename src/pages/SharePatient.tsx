@@ -1,12 +1,14 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { store } from '../data'
-import { RECIPIENT_ROLES, SHARE_FIELDS, type Photo, type RecipientRole, type ShareField } from '../data/types'
+import { RECIPIENT_ROLES, SHARE_FIELDS, type Photo, type RecipientRole, type ShareField, type ShareRecord } from '../data/types'
 import { formatDate, formatShort, today } from '../domain/dates'
 import { currentConsent } from '../domain/informativa'
 import { fullName } from '../domain/patients'
 import { buildPatientPdf, DEFAULT_FIELDS, FIELD_LABEL, pdfFileName } from '../share/patientPdf'
 import { deliverPdf } from '../share/deliver'
+import { createShareLink, LINK_DAYS, linkStats, revokeShareLink, type LinkStat } from '../share/link'
+import { currentSession } from '../sync/cloud'
 import { PageHeader, useToast } from '../ui/Feedback'
 import { useObjectUrl, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
@@ -39,6 +41,10 @@ export function SharePatient() {
   const [visitCount, setVisitCount] = useState<number>(3)
   const [photoIds, setPhotoIds] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const [cloud, setCloud] = useState(false)
+  useEffect(() => {
+    currentSession().then((s) => setCloud(!!s), () => setCloud(false))
+  }, [])
 
   if (!data) return <main className="page" aria-busy="true" />
   const { patient, visits, photos, consents, shares, settings } = data
@@ -51,7 +57,7 @@ export function SharePatient() {
   const chosenVisits = visitCount ? visits.slice(0, visitCount) : visits
   const toggle = <T,>(list: T[], x: T) => (list.includes(x) ? list.filter((y) => y !== x) : [...list, x])
 
-  const create = async () => {
+  const create = async (method: 'pdf' | 'link') => {
     if (!to.trim()) return toast('Scrivi a chi mandi la scheda')
     setBusy(true)
     try {
@@ -75,8 +81,15 @@ export function SharePatient() {
         date,
       })
       const fileName = pdfFileName(patient, date)
-      const sent = await deliverPdf(bytes, fileName, `Scheda ${fullName(patient)}`)
-      if (!sent) return
+      const title = `Scheda ${fullName(patient)}`
+      let link: { id: string; url: string; expiresAt: string } | undefined
+      if (method === 'link') {
+        link = await createShareLink(bytes, { title, fileName })
+        if (!(await deliverLink(link.url, title))) {
+          await revokeShareLink(link.id).catch(() => {})
+          return
+        }
+      } else if (!(await deliverPdf(bytes, fileName, title))) return
       await store.shares.add({
         patientId: id,
         date,
@@ -86,10 +99,12 @@ export function SharePatient() {
         fields,
         photoIds: chosen.map((c) => c.photo.id),
         visitCount: chosenVisits.length,
-        method: 'pdf',
+        method,
         fileName,
+        linkId: link?.id,
+        linkExpiresAt: link?.expiresAt,
       })
-      toast('PDF creato e annotato nel registro')
+      toast(link ? 'Link creato e annotato nel registro' : 'PDF creato e annotato nel registro')
       navigate(`/pazienti/${id}`)
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Errore nel creare il PDF')
@@ -177,21 +192,25 @@ export function SharePatient() {
         </section>
       )}
 
-      <button className="btn btn-primary btn-block" disabled={busy} onClick={create}>
+      <button className="btn btn-primary btn-block" disabled={busy} onClick={() => create('pdf')}>
         <Icon name="pdf" size={18} /> {busy ? 'Creo il PDF…' : 'Crea PDF e condividi'}
       </button>
+      {cloud ? (
+        <button className="btn btn-block" disabled={busy} onClick={() => create('link')}>
+          <Icon name="lock" size={18} /> Manda un link cifrato (scade in {LINK_DAYS} giorni)
+        </button>
+      ) : null}
       <p className="muted small" style={{ textAlign: 'center' }}>
         Il PDF si crea sul telefono. Ogni invio finisce nel registro delle condivisioni.
+        {cloud
+          ? ' Il link è cifrato: la chiave è solo nel link, il server non può leggerlo. Puoi revocarlo quando vuoi.'
+          : ' Per mandare un link cifrato con scadenza attiva la sincronizzazione nelle impostazioni.'}
       </p>
 
       {shares.length > 0 && (
         <section className="box">
           <p className="eyebrow">Già condivisa</p>
-          {shares.map((s) => (
-            <p key={s.id} className="small">
-              {formatShort(s.date)} · {s.recipient} ({ROLE_LABEL[s.recipientRole].toLowerCase()}) · {s.visitCount} visite, {s.photoIds.length} foto
-            </p>
-          ))}
+          <ShareList shares={shares} cloud={cloud} />
         </section>
       )}
     </main>
@@ -206,5 +225,64 @@ function SelectablePhoto({ photo, selected, onToggle }: { photo: Photo; selected
       {url && <img src={url} alt="" />}
       <span className="photo-caption">{selected ? '✓ ' : ''}{photo.caption || photo.kind} · {formatShort(photo.date)}</span>
     </button>
+  )
+}
+
+/** Manda il link col foglio di condivisione (WhatsApp, Mail…) o lo copia. false = annullato. */
+async function deliverLink(url: string, title: string): Promise<boolean> {
+  if (typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title, text: `${title} (link cifrato, scade tra ${LINK_DAYS} giorni)`, url })
+      return true
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return false
+    }
+  }
+  await navigator.clipboard.writeText(url)
+  return true
+}
+
+function ShareList({ shares, cloud }: { shares: ShareRecord[]; cloud: boolean }) {
+  const toast = useToast()
+  const [stats, setStats] = useState<Record<string, LinkStat>>({})
+  const [now] = useState(() => Date.now())
+  const linkIds = shares.flatMap((s) => (s.linkId ? [s.linkId] : [])).join(',')
+  useEffect(() => {
+    if (cloud && linkIds) linkStats(linkIds.split(',')).then(setStats, () => {})
+  }, [cloud, linkIds])
+  const revoke = async (s: ShareRecord) => {
+    try {
+      await revokeShareLink(s.linkId!)
+      await store.shares.add({ ...s, linkRevokedAt: new Date().toISOString() })
+      toast('Link revocato: non si apre più')
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Non riesco a revocare il link')
+    }
+  }
+  return (
+    <>
+      {shares.map((s) => {
+        const st = s.linkId ? stats[s.linkId] : undefined
+        const expired = s.linkExpiresAt ? Date.parse(s.linkExpiresAt) < now : false
+        const revoked = !!s.linkRevokedAt || !!st?.revoked
+        return (
+          <div key={s.id} className="row-between">
+            <p className="small">
+              {formatShort(s.date)} · {s.recipient} ({ROLE_LABEL[s.recipientRole].toLowerCase()}) · {s.visitCount} visite, {s.photoIds.length} foto
+              {s.method === 'link' && (
+                <span className="muted">
+                  {' · link '}
+                  {revoked ? 'revocato' : expired ? 'scaduto' : `fino al ${formatShort(s.linkExpiresAt!.slice(0, 10))}`}
+                  {st ? `, aperto ${st.opened === 1 ? '1 volta' : `${st.opened} volte`}` : ''}
+                </span>
+              )}
+            </p>
+            {s.method === 'link' && cloud && !revoked && !expired && (
+              <button className="btn btn-ghost" onClick={() => revoke(s)}>Revoca</button>
+            )}
+          </div>
+        )
+      })}
+    </>
   )
 }

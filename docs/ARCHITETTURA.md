@@ -106,3 +106,11 @@ Schema e istruzioni: `supabase/`.
 
 Nuove tabelle cifrate: aggiungerle a `PLAIN` in `dexieStore.ts` e al vincolo
 `tbl in (...)` in una nuova migrazione SQL, e chiamare `track()` nelle scritture.
+
+## Link cifrato della scheda
+
+`src/share/link.ts`: PDF cifrato con chiave casuale per link (AAD `share:id:v1`),
+salvato in `shared_cards` (scadenza ≤ 30 giorni, revoca, conteggio aperture).
+L'indirizzo è `#/scheda-condivisa/<id>/<chiave>`: tutto nel frammento, quindi la
+chiave non arriva al server. `open_shared_card` (security definer) consegna il testo
+cifrato solo se valido. La pagina `SharedCard.tsx` si apre senza cassaforte.

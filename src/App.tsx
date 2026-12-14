@@ -18,6 +18,8 @@ import { Privacy } from './pages/Privacy'
 import { Recap } from './pages/Recap'
 import { Recalls } from './pages/Recalls'
 import { Settings } from './pages/Settings'
+import { SharedCardPage } from './pages/SharedCard'
+import { LINK_ROUTE } from './share/link'
 import { SharePatient } from './pages/SharePatient'
 import { StudioForm, StudioList, TreatmentList } from './pages/Studios'
 import { VisitForm } from './pages/VisitForm'
@@ -31,6 +33,18 @@ function ScrollTop() {
     window.scrollTo(0, 0)
   }, [pathname])
   return null
+}
+
+/** Il link di una scheda condivisa si apre senza cassaforte (è per il dentista). */
+function Root() {
+  const { pathname } = useLocation()
+  if (pathname.startsWith(`${LINK_ROUTE}/`))
+    return (
+      <Routes>
+        <Route path={`${LINK_ROUTE}/:id/:key`} element={<SharedCardPage />} />
+      </Routes>
+    )
+  return <Gate />
 }
 
 function Gate() {
@@ -94,7 +108,7 @@ export default function App() {
     <HashRouter>
       <ToastProvider>
         <div className="app">
-          <Gate />
+          <Root />
         </div>
       </ToastProvider>
     </HashRouter>

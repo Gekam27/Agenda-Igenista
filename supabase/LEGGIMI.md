@@ -10,7 +10,7 @@ note, date degli appuntamenti né foto leggibili.
    Piano gratuito va bene per iniziare (attenzione: i progetti gratuiti si mettono in
    pausa dopo una settimana senza uso; per l'uso reale conviene il piano Pro, che ha
    anche i backup giornalieri).
-2. **SQL Editor** › incolla ed esegui `migrations/0001_sync_cifrata.sql`, poi `migrations/0002_condivisione_gdpr.sql`.
+2. **SQL Editor** › incolla ed esegui `migrations/0001_sync_cifrata.sql`, poi `migrations/0002_condivisione_gdpr.sql` e `migrations/0003_link_scheda.sql` (in quest’ordine).
 3. **Authentication › Sign In / Providers › Email**: lascia attivo. Se tieni la conferma
    email, in **Authentication › URL Configuration** metti come Site URL l'indirizzo
    dell'app (es. `https://gekam27.github.io/Agenda-Igienista/`).
@@ -41,3 +41,11 @@ Senza queste voci l'app funziona come prima, solo sul telefono.
   Le cancellazioni viaggiano come «lapidi».
 - Cambio della frase segreta su un telefono: arriva anche sugli altri.
 - Le regole RLS chiedono proprietario = utente **e** secondo fattore (`aal2`).
+
+## Link cifrato della scheda
+
+Da *Condividi la scheda* (con la sincronizzazione attiva) si può mandare un link al
+posto del PDF. Il PDF è cifrato sul telefono con una chiave nuova per ogni link, che
+sta solo dopo il `#` dell'indirizzo: il server non la riceve mai. Il link scade dopo
+7 giorni (massimo 30, imposto dal database), si può revocare e il registro mostra
+quante volte è stato aperto. Chi lo riceve non ha bisogno di account.
