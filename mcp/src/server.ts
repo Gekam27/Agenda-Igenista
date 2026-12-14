@@ -16,31 +16,73 @@ import { z } from 'zod'
 import { LockedError, Session, type Config } from './session'
 import { UnlockPage } from './unlock'
 import type { Views } from './views'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { buildAiNotes, MAX_NOTE, MAX_SUMMARY, MAX_NOTES } from './aiwrite'
+import { supabaseAuth } from './cloud'
 
-export const VERSION = '0.2.0'
+// Indirizzo e chiave pubblica del cloud: messi nel pacchetto al momento della build
+// (da .env.production dell'app), oppure dalle variabili AGENDA_SUPABASE_URL / _KEY.
+declare const __SUPABASE_URL__: string
+declare const __SUPABASE_KEY__: string
+const BUILT_URL = typeof __SUPABASE_URL__ === 'string' ? __SUPABASE_URL__ : ''
+const BUILT_KEY = typeof __SUPABASE_KEY__ === 'string' ? __SUPABASE_KEY__ : ''
+
+export const VERSION = '0.3.0'
 
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env, argv: string[] = process.argv.slice(2)): Config {
   const source = (env.AGENDA_BACKUP || argv[0] || '').trim()
   const minutes = Number(env.AGENDA_BLOCCO_MINUTI)
+  // Claude Desktop passa i campi lasciati vuoti come testo vuoto (o non sostituito).
+  const clean = (v?: string) => (v && !v.includes('${') ? v.trim() : '')
+  const url = clean(env.AGENDA_SUPABASE_URL) || BUILT_URL
+  const key = clean(env.AGENDA_SUPABASE_KEY) || BUILT_KEY
+  const useCloud = clean(env.AGENDA_FONTE).toLowerCase() !== 'backup' && !!(url && key)
+  const dir = clean(env.AGENDA_DATI) || join(homedir(), '.agenda-igienista')
   return {
     source,
     idleMinutes: Number.isFinite(minutes) && minutes >= 1 && minutes <= 480 ? Math.round(minutes) : 30,
+    cloud: useCloud ? { auth: supabaseAuth(url, key), stateFile: join(dir, 'cloud.json') } : undefined,
+    rememberedPassphrase: clean(env.AGENDA_FRASE) || undefined,
   }
 }
 
 const INSTRUCTIONS = `Questo server dà accesso in sola lettura all'agenda di un'igienista dentale (app "Agenda Igienista"): appuntamenti, schede pazienti, sedute, richiami, statistiche.
 - Rispondi in italiano.
-- I dati vengono dall'ultimo backup copiato sul PC: dillo se la domanda riguarda cose più recenti della data del backup.
+- Ogni risposta dice da dove vengono i dati: sincronizzazione (aggiornati) o backup (dillo se la domanda riguarda cose più recenti del backup).
 - I pazienti sono sempre indicati con un codice anonimo (es. P-7K2DX4M). Usa i codici così come sono, non inventare nomi. L'igienista ha la legenda dei codici sul suo PC.
 - Se l'agenda è chiusa, lo strumento risponde con un link locale: chiedi all'utente di aprirlo e scrivere lì la frase segreta. NON chiedere MAI la frase segreta o la chiave di recupero in chat.
-- Non puoi modificare l'agenda: per cambiare qualcosa l'igienista usa l'app sul telefono.
+- Non puoi modificare l'agenda. L'unica scrittura permessa è scrivi_note_ai: note di preparazione e riepilogo che l'igienista vede nell'app come "suggerite dall'AI" e può scartare. Scrivi note concrete e brevi, in italiano, usando i codici dei pazienti.
 - Sono dati sanitari: non riportarli altrove senza che l'utente lo chieda.`
 
 export function createServer(session: Session, unlockPage: UnlockPage): McpServer {
   const server = new McpServer({ name: 'agenda-igienista', version: VERSION }, { instructions: INSTRUCTIONS })
   let lastOpened = 0
 
+  // Apre il browser al massimo una volta al minuto, per non tempestare l'utente.
+  async function openPage(): Promise<string> {
+    if (Date.now() - lastOpened > 60_000) {
+      lastOpened = Date.now()
+      return unlockPage.open()
+    }
+    return unlockPage.url()
+  }
+
   async function lockedText(): Promise<string> {
+    if (session.mode === 'cloud') {
+      const url = await openPage()
+      const linked = await session.cloudLinked()
+      return [
+        linked ? 'L’agenda è chiusa (i dati sono cifrati).' : 'Questo PC non è ancora collegato all’agenda sincronizzata.',
+        linked
+          ? `Per aprirla, l’utente deve andare su questa pagina del suo PC e scrivere lì la frase segreta: ${url}`
+          : `Per collegarlo (una volta sola), l’utente deve aprire questa pagina del suo PC e inserire lì email, password e codice del cloud e la frase segreta: ${url}`,
+        session.waitSeconds() ? `(Dopo troppi tentativi sbagliati bisogna aspettare ${session.waitSeconds()} secondi.)` : '',
+        'Poi rifai la domanda. Non chiedere password, codici o frase segreta in chat.',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    }
     const loc = await session.location()
     if (!session.config.source) {
       return 'Non è stata indicata la cartella dei backup. Nelle impostazioni dell’estensione "Agenda Igienista" scegli la cartella dove salvi i file .agenda.'
@@ -48,12 +90,7 @@ export function createServer(session: Session, unlockPage: UnlockPage): McpServe
     if (!loc) {
       return `Nella cartella indicata (${session.config.source}) non c’è nessun backup .agenda. Dall’app sul telefono: Impostazioni → Fai il backup adesso, poi copia il file in quella cartella.`
     }
-    // Apre il browser al massimo una volta al minuto, per non tempestare l'utente.
-    let url: string
-    if (Date.now() - lastOpened > 60_000) {
-      url = await unlockPage.open()
-      lastOpened = Date.now()
-    } else url = await unlockPage.url()
+    const url = await openPage()
     const wait = session.waitSeconds()
     return [
       'L’agenda è chiusa (i dati sono cifrati).',
@@ -182,6 +219,66 @@ export function createServer(session: Session, unlockPage: UnlockPage): McpServe
   )
 
   server.registerTool(
+    'scrivi_note_ai',
+    {
+      title: 'Scrivi note suggerite nell’agenda',
+      description: `Scrive nell'app dell'igienista note SUGGERITE per un giorno (di solito domani): una nota di preparazione per ciascun paziente in agenda quel giorno (indicato col codice, es. P-7K2DX4M) e, se utile, un riepilogo. L'igienista le vede nel giornale con la scritta "suggerito dall'AI" e può scartarle. Non cambia schede, sedute o appuntamenti. Riscrivere lo stesso giorno sostituisce le note precedenti. Limiti: da ieri a +14 giorni, ${MAX_NOTES} note, ${MAX_NOTE} caratteri a nota, ${MAX_SUMMARY} per il riepilogo.`,
+      inputSchema: {
+        data: z.string().describe('Giorno delle note: "domani" (tipico), "oggi", AAAA-MM-GG.'),
+        riepilogo: z.string().max(MAX_SUMMARY).optional().describe('Riepilogo o consigli per la giornata (facoltativo).'),
+        note: z
+          .array(
+            z.object({
+              paziente: z.string().describe('Codice del paziente (es. P-7K2DX4M).'),
+              testo: z.string().max(MAX_NOTE).describe('Cosa preparare / a cosa stare attenta, in poche righe.'),
+            }),
+          )
+          .max(MAX_NOTES)
+          .describe('Una nota per paziente in agenda quel giorno.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ data, riepilogo, note }) => {
+      try {
+        if (session.mode !== 'cloud') {
+          return {
+            content: [
+              {
+                type: 'text',
+                text: 'Per scrivere note nell’app serve la sincronizzazione col cloud: con il solo backup l’agenda è in sola lettura. Riporta i suggerimenti all’utente in chat.',
+              },
+            ],
+          }
+        }
+        const v = await session.views()
+        const date = v.resolveDate(data)
+        const client = server.server.getClientVersion()?.name ?? ''
+        const source = /claude/i.test(client) ? 'Claude' : /chatgpt|codex|openai/i.test(client) ? 'ChatGPT' : client || 'la tua AI'
+        const notes = buildAiNotes(await session.dataset(), {
+          date,
+          summary: riepilogo,
+          notes: note.map((n) => ({ patient: n.paziente, text: n.testo })),
+          source,
+        })
+        const n = await session.writeAiNotes(notes)
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `Fatto: ${n} note salvate per il ${date}. L’igienista le vedrà nel giornale dell’app (sezione "Suggerito da ${source}").${
+                n < notes.length ? ` ${notes.length - n} non riscritte perché già scartate dall’igienista.` : ''
+              }`,
+            },
+          ],
+        }
+      } catch (e) {
+        if (e instanceof LockedError) return { content: [{ type: 'text', text: await lockedText() }] }
+        return { content: [{ type: 'text', text: e instanceof Error ? e.message : 'Errore.' }], isError: true }
+      }
+    },
+  )
+
+  server.registerTool(
     'chiudi_agenda',
     {
       title: 'Chiudi l’agenda',
@@ -203,6 +300,11 @@ export function createServer(session: Session, unlockPage: UnlockPage): McpServe
     'prepara_domani',
     'Prepara la giornata di domani',
     'Guarda la mia agenda di domani con lo strumento agenda_giorno e preparami una scaletta: per ogni paziente cosa preparare, le avvertenze cliniche e cosa controllare rispetto all’ultima seduta. Chiudi con una lista unica delle cose da mettere in borsa.',
+  )
+  prompt(
+    'fine_giornata',
+    'Fine giornata: prepara domani nell’app',
+    'È fine giornata. 1) Guarda con agenda_giorno com’è andata oggi e cosa c’è domani; per i pazienti di domani apri scheda_paziente quando serve (andamento indici, sondaggio, note dell’ultima seduta). 2) Con scrivi_note_ai salva per DOMANI una nota per ogni paziente: cosa preparare, avvertenze cliniche, cosa ricontrollare rispetto all’ultima volta, in 2-4 righe concrete. Aggiungi un riepilogo breve e gentile: com’è andata oggi e come sarà domani. 3) Rispondimi con due righe su cosa hai scritto. Se l’agenda è chiusa, dimmelo e fermati.',
   )
   prompt(
     'riepilogo_settimana',

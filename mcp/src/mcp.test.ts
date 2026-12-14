@@ -136,13 +136,16 @@ describe('server MCP', () => {
     return { client, page }
   }
 
-  it('elenca strumenti tutti in sola lettura', async () => {
+  it('tutti gli strumenti sono in sola lettura, tranne le note dell’AI', async () => {
     const { client, page } = await connect(session())
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual(
-      ['agenda_giorno', 'agenda_periodo', 'apri_agenda', 'cerca_pazienti', 'chiudi_agenda', 'richiami', 'scheda_paziente', 'statistiche'].sort(),
+      ['agenda_giorno', 'agenda_periodo', 'apri_agenda', 'cerca_pazienti', 'chiudi_agenda', 'richiami', 'scheda_paziente', 'scrivi_note_ai', 'statistiche'].sort(),
     )
-    for (const t of tools) expect(t.annotations?.readOnlyHint).toBe(true)
+    for (const t of tools) expect(t.annotations?.readOnlyHint).toBe(t.name !== 'scrivi_note_ai')
+    // Con il solo backup la scrittura è rifiutata con una spiegazione.
+    const res = await client.callTool({ name: 'scrivi_note_ai', arguments: { data: 'domani', note: [] } })
+    expect((res.content as { text: string }[])[0].text).toMatch(/serve la sincronizzazione/)
     await page.close()
   })
 

@@ -11,7 +11,8 @@ note, date degli appuntamenti né foto leggibili.
    uso); per l'uso vero conviene Pro, che ha anche i backup giornalieri.
 2. **SQL Editor** › New query › incolla ed esegui, uno alla volta e in quest'ordine:
    `migrations/0001_sync_cifrata.sql`, `0002_condivisione_gdpr.sql`,
-   `0003_link_scheda.sql`, `0004_link_aperture_pin.sql`.
+   `0003_link_scheda.sql`, `0004_link_aperture_pin.sql`, `0007_note_ai.sql`
+   (la 0007 serve per le note della tua AI).
    (`0005` e `0006` servono solo per la notifica del mattino ad app chiusa: vedi sotto.)
 3. **Authentication › Users › Add user › Create new user**: email e password
    (almeno 12 caratteri, diversa dalla frase segreta), spunta **Auto Confirm User**.

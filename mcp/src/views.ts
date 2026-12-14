@@ -27,6 +27,9 @@ export class Views {
   private treatments = new Map<string, Dataset['treatmentTypes'][number]>()
   private visitsByPatient = new Map<string, Visit[]>()
 
+  /** true se i dati vengono dalla sincronizzazione (aggiornati), false se da un backup. */
+  live = false
+
   constructor(d: Dataset, now: () => ISODate = () => today()) {
     this.d = d
     this.p = new Privacy(d.patients)
@@ -108,7 +111,10 @@ export class Views {
 
   private header(): string {
     const mode = 'Pazienti indicati con un codice anonimo: la legenda dei codici è solo sul PC dell’igienista.'
-    return `Fonte: backup dell’Agenda Igienista del ${formatDate(this.d.exportedAt.slice(0, 10))} (i dati più recenti potrebbero mancare). ${mode}`
+    const src = this.live
+      ? 'Fonte: Agenda Igienista sincronizzata (dati aggiornati).'
+      : `Fonte: backup dell’Agenda Igienista del ${formatDate(this.d.exportedAt.slice(0, 10))} (i dati più recenti potrebbero mancare).`
+    return `${src} ${mode}`
   }
 
   // ---------- strumenti ----------

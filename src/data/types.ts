@@ -293,3 +293,21 @@ export interface Consent extends BaseRecord {
   signature: string
   revokedAt?: ISODateTime
 }
+
+/**
+ * Nota scritta dalla tua AI (Claude, ChatGPT…) tramite il collegamento sul PC.
+ * È solo un suggerimento: non cambia schede, sedute o appuntamenti.
+ * kind 'preparazione' = per un appuntamento; 'riepilogo' = per la giornata.
+ */
+export interface AiNote extends BaseRecord {
+  /** Giorno a cui si riferisce. */
+  date: ISODate
+  kind: 'preparazione' | 'riepilogo'
+  patientId?: string
+  appointmentId?: string
+  text: string
+  /** Nome del programma che l'ha scritta (es. "Claude"). */
+  source?: string
+  /** Scartata dall'igienista: non si mostra più. */
+  dismissed?: boolean
+}
