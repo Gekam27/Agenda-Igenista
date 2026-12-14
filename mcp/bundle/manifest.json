@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "agenda-igienista",
   "display_name": "Agenda Igienista",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Collega la tua Agenda Igienista alla tua AI, in sola lettura: agenda del giorno, schede pazienti, richiami, statistiche.",
-  "long_description": "Legge l'ultimo backup cifrato (.agenda) che esporti dall'app sul telefono e lo copi in una cartella del PC. Lo apri con la tua frase segreta da una pagina del browser del PC: la frase non passa mai dall'AI. Di predefinito l'AI vede i pazienti solo come codici (es. P-7K2DX), senza nomi, telefono, email o codice fiscale. Non può modificare nulla.",
+  "long_description": "Legge l'ultimo backup cifrato (.agenda) che esporti dall'app sul telefono e lo copi in una cartella del PC. Lo apri con la tua frase segreta da una pagina del browser del PC: la frase non passa mai dall'AI. L'AI vede i pazienti sempre e solo come codici (es. P-7K2DX4M), senza nomi, telefono, email o codice fiscale. Non può modificare nulla.",
   "author": { "name": "Agenda Igienista" },
   "repository": { "type": "git", "url": "https://github.com/Gekam27/Agenda-Igenista" },
   "license": "UNLICENSED",
@@ -17,7 +17,6 @@
       "args": ["${__dirname}/server/index.js"],
       "env": {
         "AGENDA_BACKUP": "${user_config.cartella_backup}",
-        "AGENDA_MOSTRA_NOMI": "${user_config.mostra_nomi}",
         "AGENDA_BLOCCO_MINUTI": "${user_config.minuti_blocco}"
       }
     }
@@ -48,12 +47,6 @@
       "description": "La cartella del PC dove copi i file .agenda esportati dall'app (es. Download o una cartella di iCloud/Google Drive). Si usa sempre il più recente.",
       "required": true,
       "default": "${DOWNLOADS}"
-    },
-    "mostra_nomi": {
-      "type": "boolean",
-      "title": "Mostra i nomi dei pazienti all'AI",
-      "description": "Spento (consigliato): l'AI vede solo codici come P-7K2DX. Acceso: vede nome e cognome, mai telefono, email o codice fiscale.",
-      "default": false
     },
     "minuti_blocco": {
       "type": "number",

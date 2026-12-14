@@ -1,30 +1,29 @@
 /**
  * Privacy dei dati che escono verso l'AI.
  *
- * Modalità "anonima" (predefinita): l'AI non vede nomi, codice fiscale,
- * telefono, email né data di nascita. Ogni paziente ha un codice stabile
- * (es. "P-7K2DX") ricavato dal suo id, e l'età al posto della data di nascita.
+ * Sempre anonimo (revisione di sicurezza, dicembre 2026: tolta la modalità
+ * con i nomi): l'AI non vede nomi, codice fiscale, telefono, email, dentista
+ * né data di nascita. Ogni paziente ha un codice stabile di 7 caratteri
+ * (es. "P-7K2DX4M") ricavato dal suo id, e l'età al posto della data di nascita.
  * Dalle note libere si tolgono i nomi dei pazienti, numeri di telefono,
  * email e codici fiscali. La legenda codice → nome si vede solo in locale,
  * nella pagina di sblocco sul PC.
- *
- * Modalità "nomi": l'AI vede nome e cognome (utile per scrivere messaggi),
- * ma mai codice fiscale, telefono ed email.
  *
  * Attenzione: nessun filtro automatico sulle note libere è perfetto.
  */
 import { createHash } from 'node:crypto'
 import type { Patient } from '../../src/data/types'
 
-export type PrivacyMode = 'anonima' | 'nomi'
-
 const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+
+/** Lettere del codice: 7 caratteri base32 = 35 bit, così due pazienti non finiscono con lo stesso codice. */
+export const CODE_LENGTH = 7
 
 /** Codice stabile del paziente: sempre lo stesso, non reversibile senza i dati. */
 export function patientCode(id: string): string {
   const h = createHash('sha256').update(`agenda-igienista:paziente:${id}`).digest()
   let out = ''
-  for (let i = 0; i < 5; i++) out += B32[h[i] & 31]
+  for (let i = 0; i < CODE_LENGTH; i++) out += B32[h[i] & 31]
   return `P-${out}`
 }
 
@@ -39,20 +38,18 @@ function nameWords(p: Pick<Patient, 'firstName' | 'lastName'>): string[] {
 }
 
 export class Privacy {
-  readonly mode: PrivacyMode
   private byId = new Map<string, Patient>()
   private nameRe: RegExp | null = null
 
-  constructor(mode: PrivacyMode, patients: Patient[]) {
-    this.mode = mode
+  constructor(patients: Patient[]) {
     const words = new Set<string>()
     for (const p of patients) {
       this.byId.set(p.id, p)
-      // In modalità anonima si tolgono dalle note i nomi di TUTTI i pazienti
+      // Si tolgono dalle note i nomi di TUTTI i pazienti
       // (una nota può citare un familiare che è anche paziente).
       for (const w of nameWords(p)) words.add(w)
     }
-    if (mode === 'anonima' && words.size) {
+    if (words.size) {
       const alt = [...words].sort((a, b) => b.length - a.length).map(escapeRe).join('|')
       this.nameRe = new RegExp(`(?<![\\p{L}\\p{N}])(?:${alt})(?![\\p{L}\\p{N}])`, 'giu')
     }
@@ -61,9 +58,7 @@ export class Privacy {
   /** Come chiamare il paziente nel testo per l'AI. */
   label(p: Patient | undefined): string {
     if (!p) return 'paziente sconosciuto'
-    const code = patientCode(p.id)
-    if (this.mode === 'nomi') return `${p.firstName} ${p.lastName} (${code})`
-    return code
+    return patientCode(p.id)
   }
 
   /** Pulisce un testo libero prima che esca verso l'AI. */

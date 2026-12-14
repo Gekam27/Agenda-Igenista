@@ -7,7 +7,7 @@ import { currentConsent } from '../domain/informativa'
 import { fullName } from '../domain/patients'
 import { buildPatientPdf, DEFAULT_FIELDS, FIELD_LABEL, pdfFileName } from '../share/patientPdf'
 import { deliverPdf } from '../share/deliver'
-import { createShareLink, LINK_DAYS, linkStats, revokeShareLink, type LinkStat } from '../share/link'
+import { createShareLink, LINK_DAYS, LINK_MAX_OPENS, LINK_OPEN_CHOICES, linkStats, newPin, revokeShareLink, type LinkStat } from '../share/link'
 import { currentSession } from '../sync/cloud'
 import { PageHeader, useToast } from '../ui/Feedback'
 import { useObjectUrl, useQuery } from '../ui/hooks'
@@ -41,6 +41,8 @@ export function SharePatient() {
   const [visitCount, setVisitCount] = useState<number>(3)
   const [photoIds, setPhotoIds] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const [maxOpens, setMaxOpens] = useState<number>(LINK_MAX_OPENS)
+  const [pin, setPin] = useState<string>()
   const [cloud, setCloud] = useState(false)
   useEffect(() => {
     currentSession().then((s) => setCloud(!!s), () => setCloud(false))
@@ -82,10 +84,10 @@ export function SharePatient() {
       })
       const fileName = pdfFileName(patient, date)
       const title = `Scheda ${fullName(patient)}`
-      let link: { id: string; url: string; expiresAt: string } | undefined
+      let link: { id: string; url: string; expiresAt: string; maxOpens: number } | undefined
       if (method === 'link') {
-        link = await createShareLink(bytes, { title, fileName })
-        if (!(await deliverLink(link.url, title))) {
+        link = await createShareLink(bytes, { title, fileName, maxOpens, pin })
+        if (!(await deliverLink(link.url, title, link.maxOpens, !!pin))) {
           await revokeShareLink(link.id).catch(() => {})
           return
         }
@@ -103,8 +105,10 @@ export function SharePatient() {
         fileName,
         linkId: link?.id,
         linkExpiresAt: link?.expiresAt,
+        linkMaxOpens: link?.maxOpens,
+        linkPin: link ? pin : undefined,
       })
-      toast(link ? 'Link creato e annotato nel registro' : 'PDF creato e annotato nel registro')
+      toast(link ? (pin ? `Link creato. Ricorda di dire il PIN ${pin} a voce` : 'Link creato e annotato nel registro') : 'PDF creato e annotato nel registro')
       navigate(`/pazienti/${id}`)
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Errore nel creare il PDF')
@@ -196,9 +200,28 @@ export function SharePatient() {
         <Icon name="pdf" size={18} /> {busy ? 'Creo il PDF…' : 'Crea PDF e condividi'}
       </button>
       {cloud ? (
-        <button className="btn btn-block" disabled={busy} onClick={() => create('link')}>
-          <Icon name="lock" size={18} /> Manda un link cifrato (scade in {LINK_DAYS} giorni)
-        </button>
+        <section className="box">
+          <p className="eyebrow">Link cifrato</p>
+          <label className="field">
+            <span className="small">Si apre al massimo</span>
+            <select value={maxOpens} onChange={(e) => setMaxOpens(Number(e.target.value))}>
+              {LINK_OPEN_CHOICES.map((n) => <option key={n} value={n}>{n === 1 ? '1 volta' : `${n} volte`}</option>)}
+            </select>
+          </label>
+          <label className="row small">
+            <input type="checkbox" checked={!!pin} onChange={(e) => setPin(e.target.checked ? newPin() : undefined)} />
+            Proteggi con un PIN da dire a voce
+          </label>
+          {pin && (
+            <p className="callout callout-neutral small">
+              PIN: <strong style={{ fontSize: '1.3em', letterSpacing: '0.15em' }}>{pin.slice(0, 3)} {pin.slice(3)}</strong>
+              <br />Dillo a voce o per telefono, mai nello stesso messaggio del link. Dopo 5 PIN sbagliati il link si blocca.
+            </p>
+          )}
+          <button className="btn btn-block" disabled={busy} onClick={() => create('link')}>
+            <Icon name="lock" size={18} /> Manda il link (scade in {LINK_DAYS} giorni)
+          </button>
+        </section>
       ) : null}
       <p className="muted small" style={{ textAlign: 'center' }}>
         Il PDF si crea sul telefono. Ogni invio finisce nel registro delle condivisioni.
@@ -229,10 +252,12 @@ function SelectablePhoto({ photo, selected, onToggle }: { photo: Photo; selected
 }
 
 /** Manda il link col foglio di condivisione (WhatsApp, Mail…) o lo copia. false = annullato. */
-async function deliverLink(url: string, title: string): Promise<boolean> {
+async function deliverLink(url: string, title: string, maxOpens: number, withPin: boolean): Promise<boolean> {
   if (typeof navigator.share === 'function') {
+    const opens = maxOpens === 1 ? 'si apre una volta sola' : `si apre al massimo ${maxOpens} volte`
+    const pinNote = withPin ? ', serve il PIN che ti dico a voce' : ''
     try {
-      await navigator.share({ title, text: `${title} (link cifrato, scade tra ${LINK_DAYS} giorni)`, url })
+      await navigator.share({ title, text: `${title} (link cifrato, scade tra ${LINK_DAYS} giorni, ${opens}${pinNote})`, url })
       return true
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') return false
@@ -273,7 +298,8 @@ function ShareList({ shares, cloud }: { shares: ShareRecord[]; cloud: boolean })
                 <span className="muted">
                   {' · link '}
                   {revoked ? 'revocato' : expired ? 'scaduto' : `fino al ${formatShort(s.linkExpiresAt!.slice(0, 10))}`}
-                  {st ? `, aperto ${st.opened === 1 ? '1 volta' : `${st.opened} volte`}` : ''}
+                  {st ? `, aperto ${st.opened} su ${st.maxOpens}` : ''}
+                  {s.linkPin && !revoked && !expired ? `, PIN ${s.linkPin}` : ''}
                 </span>
               )}
             </p>

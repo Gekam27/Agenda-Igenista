@@ -19,7 +19,7 @@ async function main() {
   process.on('SIGTERM', shutdown)
   // Log solo su stderr: stdout è riservato al protocollo MCP.
   console.error(
-    `[agenda-igienista] avviato, cartella: ${config.source || '(non impostata)'}, modalità: ${config.mode}`,
+    `[agenda-igienista] avviato, cartella: ${config.source || '(non impostata)'}, sempre anonimo`,
   )
 }
 

@@ -29,7 +29,7 @@ const SECRETS = ['Galli', 'Anna', 'GLLNNA80C42H501X', '333', '1234567', 'anna@ex
 
 describe('esporta per la tua AI', () => {
   it('etichette: iniziali e omonimi', () => {
-    const an = new Anonymizer(false)
+    const an = new Anonymizer()
     expect(an.label({ id: '1', firstName: 'Mario', lastName: 'Rossi' } as never)).toBe('M.R.')
     expect(an.label({ id: '2', firstName: 'Marta', lastName: 'Russo' } as never)).toBe('M.R. (2)')
     expect(an.label({ id: '1', firstName: 'Mario', lastName: 'Rossi' } as never)).toBe('M.R.')
@@ -39,7 +39,7 @@ describe('esporta per la tua AI', () => {
 
   it('giornata anonima: niente nomi, contatti, codice fiscale', async () => {
     const { store } = await setup()
-    const r = await exportDay(store, '2026-12-14', { includeNames: false, request: 'Preparami la giornata.' })
+    const r = await exportDay(store, '2026-12-14', { request: 'Preparami la giornata.' })
     for (const s of SECRETS) expect(r.text).not.toContain(s)
     expect(r.text).toContain('## 9:00 · A.G., 46 anni')
     expect(r.text).toContain('M.R.')
@@ -53,25 +53,23 @@ describe('esporta per la tua AI', () => {
     expect(r.patients).toBe(2)
   })
 
-  it('con i nomi: nomi sì, contatti e codice fiscale no', async () => {
+  it('scheda paziente sempre anonima: niente nomi, dentista o contatti', async () => {
     const { store, anna } = await setup()
-    const r = (await exportPatient(store, anna.id, { includeNames: true, today: '2026-12-14' }))!
-    expect(r.text).toContain('Anna Galli')
-    expect(r.text).toContain('Dott. Neri')
-    for (const s of ['GLLNNA80C42H501X', '1234567', 'anna@example.com', 'Via Roma']) expect(r.text).not.toContain(s)
+    const r = (await exportPatient(store, anna.id, { today: '2026-12-14' }))!
+    for (const s of ['Anna Galli', 'Galli', 'Dott. Neri', 'GLLNNA80C42H501X', '1234567', 'anna@example.com', 'Via Roma']) expect(r.text).not.toContain(s)
     expect(r.text).toContain('Visite registrate: 2')
   })
 
   it('paziente anonimo: niente dentista', async () => {
     const { store, anna } = await setup()
-    const r = (await exportPatient(store, anna.id, { includeNames: false, today: '2026-12-14' }))!
+    const r = (await exportPatient(store, anna.id, { today: '2026-12-14' }))!
     for (const s of SECRETS) expect(r.text).not.toContain(s)
     expect(r.title).toBe('Scheda paziente A.G.')
   })
 
   it('settimana: numeri, giorni, settimana prossima', async () => {
     const { store } = await setup()
-    const r = await exportWeek(store, '2026-12-16', { includeNames: false, today: '2026-12-16' })
+    const r = await exportWeek(store, '2026-12-16', { today: '2026-12-16' })
     for (const s of SECRETS) expect(r.text).not.toContain(s)
     expect(r.text).toContain('Sedute fatte: 1')
     expect(r.text).toContain('### Lunedì 14 dicembre')

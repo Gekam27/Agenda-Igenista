@@ -3,14 +3,15 @@
  * in un testo Markdown da incollare in Claude, ChatGPT o un'altra AI.
  *
  * Nessuna AI dentro l'app e nessuna chiamata di rete: qui si costruisce solo
- * il testo. Di default è anonimo (iniziali al posto dei nomi); codice fiscale,
- * telefono, email e indirizzi non escono MAI, nemmeno con i nomi inclusi.
+ * il testo. È SEMPRE anonimo (revisione di sicurezza, dicembre 2026): iniziali
+ * al posto dei nomi, età al posto della data di nascita, niente dentista;
+ * codice fiscale, telefono, email e indirizzi non escono mai.
  */
 import type { DataStore } from '../data/store'
 import type { Appointment, ISODate, Patient, Studio, TreatmentType, Visit } from '../data/types'
 import { addDays, ageAt, capitalize, displayTime, formatDate, formatLong, formatMonth, formatShort, startOfWeek } from './dates'
 import { buildPrepare } from './giornale'
-import { fullName, initials } from './patients'
+import { initials } from './patients'
 import { perioSummary } from './perio'
 import { recallDue } from './recalls'
 import { summarize } from './recap'
@@ -18,8 +19,6 @@ import { summarize } from './recap'
 export type AiScope = 'giorno' | 'settimana' | 'paziente'
 
 export interface AiExportOptions {
-  /** Nomi e cognomi veri (e nomi di dentista/ortodontista). Di default no. */
-  includeNames: boolean
   /** La domanda da fare all'AI, messa in fondo al testo. */
   request?: string
   /** Data di oggi (per età e richiami); di default la data esportata. */
@@ -73,17 +72,13 @@ export class Anonymizer {
   private labels = new Map<string, string>()
   private used = new Map<string, number>()
   private known: Patient[] = []
-  private includeNames: boolean
-  constructor(includeNames: boolean) {
-    this.includeNames = includeNames
-  }
 
   label(p: Patient | undefined): string {
     if (!p) return 'Paziente'
     const got = this.labels.get(p.id)
     if (got) return got
     this.known.push(p)
-    const base = this.includeNames ? fullName(p) : initials(p).split('').join('.') + '.'
+    const base = initials(p).split('').join('.') + '.'
     const n = (this.used.get(base) ?? 0) + 1
     this.used.set(base, n)
     const label = n === 1 ? base : `${base} (${n})`
@@ -100,15 +95,13 @@ export class Anonymizer {
     let t = (text ?? '').trim()
     if (!t) return ''
     t = t.replace(TAX_CODE, '[codice fiscale]').replace(EMAIL, '[email]').replace(PHONE, '[telefono]')
-    if (!this.includeNames) {
-      for (const p of this.known) {
-        const label = this.labels.get(p.id)!
-        const full = [`${p.firstName} ${p.lastName}`, `${p.lastName} ${p.firstName}`]
-        for (const f of full) t = t.replace(new RegExp(`\\b${escapeRe(f.trim())}\\b`, 'gi'), label)
-        for (const part of [p.firstName, p.lastName]) {
-          const w = part.trim()
-          if (w.length >= 3) t = t.replace(new RegExp(`(?<![\\p{L}])${escapeRe(w)}(?![\\p{L}])`, 'giu'), label)
-        }
+    for (const p of this.known) {
+      const label = this.labels.get(p.id)!
+      const full = [`${p.firstName} ${p.lastName}`, `${p.lastName} ${p.firstName}`]
+      for (const f of full) t = t.replace(new RegExp(`\\b${escapeRe(f.trim())}\\b`, 'gi'), label)
+      for (const part of [p.firstName, p.lastName]) {
+        const w = part.trim()
+        if (w.length >= 3) t = t.replace(new RegExp(`(?<![\\p{L}])${escapeRe(w)}(?![\\p{L}])`, 'giu'), label)
       }
     }
     return t
@@ -168,14 +161,12 @@ export function visitText(v: Visit, an: Anonymizer, lk: Lookup): string {
   return `**${head}**${bits.length ? ` — ${bits.join(' ')}` : ''}`
 }
 
-function header(title: string, opts: AiExportOptions, generated: ISODate): string[] {
+function header(title: string, generated: ISODate): string[] {
   return [
     `# ${title}`,
     '',
     `> Dati esportati il ${formatDate(generated)} dall'agenda personale di un'igienista dentale che lavora in più studi.`,
-    opts.includeNames
-      ? '> Contiene i nomi dei pazienti: sono dati sanitari, trattali con riservatezza.'
-      : '> Dati anonimi: i pazienti sono indicati con le iniziali. Codice fiscale, telefono ed email non sono inclusi.',
+    '> Dati anonimi: i pazienti sono indicati con le iniziali. Codice fiscale, telefono ed email non sono inclusi.',
     "> Rispondi in italiano, in modo pratico. Usa solo i dati qui sotto e dimmi se manca qualcosa: non inventare dati clinici.",
     '',
   ]
@@ -188,7 +179,7 @@ function footer(opts: AiExportOptions): string[] {
 
 /** Aggiunge (o cambia) la domanda in fondo a un testo già esportato senza domanda. */
 export function withRequest(text: string, request: string | undefined): string {
-  return text.replace(/\n+$/, '') + '\n' + footer({ includeNames: false, request }).join('\n')
+  return text.replace(/\n+$/, '') + '\n' + footer({ request }).join('\n')
 }
 
 async function lookup(store: DataStore): Promise<Lookup> {
@@ -204,7 +195,7 @@ async function lookup(store: DataStore): Promise<Lookup> {
 
 export async function exportDay(store: DataStore, date: ISODate, opts: AiExportOptions): Promise<AiExport> {
   const lk = await lookup(store)
-  const an = new Anonymizer(opts.includeNames)
+  const an = new Anonymizer()
   const now = opts.today ?? date
   const appts = (await store.appointments.range(date, date)).filter((a) => a.status !== 'annullato')
   const patients = new Map((await store.patients.getMany([...new Set(appts.map((a) => a.patientId))])).map((p) => [p.id, p]))
@@ -212,7 +203,7 @@ export async function exportDay(store: DataStore, date: ISODate, opts: AiExportO
   for (const a of appts) an.label(patients.get(a.patientId))
 
   const title = `Giornata di ${formatLong(date)} ${date.slice(0, 4)}`
-  const out = header(title, opts, now)
+  const out = header(title, now)
   if (!appts.length) out.push('Nessun appuntamento in questa giornata.')
   else {
     const studios = [...new Set(appts.map((a) => lk.studios.get(a.studioId)?.name ?? 'Studio'))]
@@ -251,7 +242,7 @@ export async function exportDay(store: DataStore, date: ISODate, opts: AiExportO
 
 export async function exportWeek(store: DataStore, date: ISODate, opts: AiExportOptions): Promise<AiExport> {
   const lk = await lookup(store)
-  const an = new Anonymizer(opts.includeNames)
+  const an = new Anonymizer()
   const now = opts.today ?? date
   const from = startOfWeek(date)
   const to = addDays(from, 6)
@@ -281,7 +272,7 @@ export async function exportWeek(store: DataStore, date: ISODate, opts: AiExport
   for (const r of recalls) an.label(r.p)
 
   const title = `Settimana dal ${formatShort(from)} al ${formatShort(to)} ${to.slice(0, 4)}`
-  const out = header(title, opts, now)
+  const out = header(title, now)
 
   const s = summarize(from, to, appts, new Map())
   out.push(
@@ -343,7 +334,7 @@ export async function exportPatient(store: DataStore, patientId: string, opts: A
   const p = await store.patients.get(patientId)
   if (!p) return undefined
   const lk = await lookup(store)
-  const an = new Anonymizer(opts.includeNames)
+  const an = new Anonymizer()
   const label = an.label(p)
   const [visits, appts, settings] = await Promise.all([
     store.visits.byPatient(p.id),
@@ -351,17 +342,13 @@ export async function exportPatient(store: DataStore, patientId: string, opts: A
     store.settings.get(),
   ])
   const title = `Scheda paziente ${label}`
-  const out = header(title, opts, opts.today)
+  const out = header(title, opts.today)
   out.push('## Profilo', '')
   if (p.birthDate) out.push(`- Età: ${ageAt(p.birthDate, opts.today)} anni`)
   const studios = p.studioIds.map((id) => lk.studios.get(id)?.name).filter(Boolean)
   if (studios.length) out.push(`- Seguito in: ${studios.join(', ')}`)
   if (p.allergies?.trim()) out.push(`- Allergie: ${oneLine(an.scrub(p.allergies))}`)
   if (p.medicalNotes?.trim()) out.push(`- Anamnesi e avvertenze: ${oneLine(an.scrub(p.medicalNotes))}`)
-  if (opts.includeNames) {
-    if (p.dentist?.trim()) out.push(`- Dentista: ${p.dentist.trim()}`)
-    if (p.orthodontist?.trim()) out.push(`- Ortodontista: ${p.orthodontist.trim()}`)
-  }
   out.push(`- Visite registrate: ${visits.length}`)
   if (visits[0]) out.push(`- Prossimo richiamo: ${formatMonth(recallDue(p, visits[0], settings))}`)
   out.push('')
