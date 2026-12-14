@@ -63,7 +63,7 @@ describe('backup dell’app', () => {
   })
 
   it('rifiuta parametri KDF deboli se non in modalità test', async () => {
-    const s = new Session({ source: dir, mode: 'anonima', idleMinutes: 30 })
+    const s = new Session({ source: dir, idleMinutes: 30 })
     await expect(s.unlock({ passphrase: PASS })).rejects.toThrow(/Parametri di sicurezza/)
   })
 
