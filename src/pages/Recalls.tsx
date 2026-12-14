@@ -1,0 +1,237 @@
+import { useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { store } from '../data'
+import type { Patient, RecallContactStatus, Studio } from '../data/types'
+import { capitalize, formatMonth, formatShort, startOfWeek, today } from '../domain/dates'
+import {
+  DEFAULT_RECALL_MESSAGE,
+  buildRecallList,
+  fillRecallMessage,
+  telLink,
+  whatsappLink,
+  type RecallItem,
+  type RecallState,
+} from '../domain/recalls'
+import { Avatar } from '../ui/Avatar'
+import { Empty, PageHeader, Sheet, useToast } from '../ui/Feedback'
+import { useQuery } from '../ui/hooks'
+import { Icon } from '../ui/Icon'
+import { StudioBadge } from '../ui/studio'
+import { nowIso } from '../data/util'
+
+/** Fumetto per WhatsApp (non c'è nel set del design system). */
+function ChatIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: 'none' }}>
+      <path d="M4.5 19.5l1.2-3.6A7.8 7.8 0 1 1 8.6 18.6z" />
+      <path d="M9 10.5h6M9 13.5h4" />
+    </svg>
+  )
+}
+
+const SECTIONS: { state: RecallState; title: string; empty: string }[] = [
+  { state: 'da_contattare', title: 'Da contattare', empty: 'Nessuno da contattare: ottimo lavoro.' },
+  { state: 'contattato', title: 'Contattati, in attesa di risposta', empty: '' },
+  { state: 'prenotato', title: 'Prenotati', empty: '' },
+]
+
+export function Recalls() {
+  const [params, setParams] = useSearchParams()
+  const studioId = params.get('studio') ?? ''
+  const date = today()
+  const { data: studios } = useQuery(() => store.studios.list(), [])
+  const { data: settings } = useQuery(() => store.settings.get(), [])
+  const { data: list } = useQuery(() => buildRecallList(store, date, { studioId: studioId || undefined }), [date, studioId])
+  const [open, setOpen] = useState<RecallItem>()
+  const [showDone, setShowDone] = useState(false)
+
+  if (!list || !studios || !settings) return <main className="page" aria-busy="true" />
+  const sMap = new Map(studios.map((s) => [s.id, s]))
+  const count = (st: RecallState) => list.filter((x) => x.state === st).length
+  const template = settings.recallMessage || DEFAULT_RECALL_MESSAGE
+
+  return (
+    <main className="page">
+      <PageHeader
+        eyebrow={`Settimana del ${formatShort(startOfWeek(date))}`}
+        title="Richiami"
+        back={<Link className="btn btn-ghost" to="/recap"><Icon name="back" size={18} /> Recap</Link>}
+      />
+      <p className="soft">
+        Chi ha l’igiene in scadenza entro le prossime 4 settimane o già scaduta, e non ha ancora un appuntamento.
+      </p>
+
+      {studios.length > 1 && (
+        <div className="segmented" role="group" aria-label="Filtra per studio">
+          <button type="button" className={`btn ${!studioId ? 'btn-dark' : ''}`} onClick={() => setParams({}, { replace: true })}>Tutti</button>
+          {studios.map((s) => (
+            <button key={s.id} type="button" className={`btn ${studioId === s.id ? 'btn-dark' : ''}`} onClick={() => setParams({ studio: s.id }, { replace: true })}>
+              <StudioBadge studio={s} /> {s.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="grid-2" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+        <div className="box" style={{ gap: 2 }}><p className="big-number" style={{ fontSize: 34 }}>{count('da_contattare')}</p><p className="muted small">da sentire</p></div>
+        <div className="box" style={{ gap: 2 }}><p className="big-number" style={{ fontSize: 34 }}>{count('contattato')}</p><p className="muted small">contattati</p></div>
+        <div className="box" style={{ gap: 2 }}><p className="big-number" style={{ fontSize: 34 }}>{count('prenotato')}</p><p className="muted small">prenotati</p></div>
+      </div>
+
+      {list.length === 0 ? (
+        <Empty><p>Nessun richiamo in scadenza{studioId ? ' in questo studio' : ''}.</p></Empty>
+      ) : (
+        SECTIONS.map(({ state, title, empty }) => {
+          const items = list.filter((x) => x.state === state)
+          if (state === 'prenotato' && items.length && !showDone) {
+            return (
+              <button key={state} type="button" className="btn btn-block" onClick={() => setShowDone(true)}>
+                {items.length === 1 ? 'Mostra il paziente già prenotato' : `Mostra i ${items.length} già prenotati`}
+              </button>
+            )
+          }
+          if (!items.length && !empty) return null
+          return (
+            <section key={state} className="stack" style={{ gap: 8 }} aria-label={title}>
+              <p className="eyebrow">{title} ({items.length})</p>
+              {!items.length && <p className="muted">{empty}</p>}
+              {items.map((x) => (
+                <RecallCard key={x.patient.id} item={x} studios={sMap} onMessage={() => setOpen(x)} />
+              ))}
+            </section>
+          )
+        })
+      )}
+
+      <p className="muted small">
+        L’intervallo si cambia nella scheda di ogni paziente (predefinito: {settings.recallMonthsDefault || 6} mesi, in{' '}
+        <Link to="/impostazioni#richiami">Impostazioni</Link>). Se nell’ultima seduta hai indicato il prossimo richiamo, vale quello.
+      </p>
+
+      {open && (
+        <MessageSheet
+          item={open}
+          studio={studioOf(open.patient, sMap, studioId)}
+          template={template}
+          onClose={() => setOpen(undefined)}
+        />
+      )}
+    </main>
+  )
+}
+
+function studioOf(p: Patient, sMap: Map<string, Studio>, preferred?: string): Studio | undefined {
+  if (preferred && p.studioIds.includes(preferred)) return sMap.get(preferred)
+  return p.studioIds.map((id) => sMap.get(id)).find(Boolean)
+}
+
+async function setContact(p: Patient, due: string, status: RecallContactStatus | undefined) {
+  await store.patients.save({ ...p, recallContact: status ? { status, at: nowIso(), due } : undefined })
+}
+
+function RecallCard({ item: x, studios, onMessage }: { item: RecallItem; studios: Map<string, Studio>; onMessage: () => void }) {
+  const toast = useToast()
+  const p = x.patient
+  const tel = telLink(p.phone)
+  const canWa = !!whatsappLink(p.phone, '')
+  const mark = async (status: RecallContactStatus | undefined, msg: string) => {
+    await setContact(p, x.due, status)
+    toast(msg)
+  }
+  return (
+    <div className="card" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+      <Link to={`/pazienti/${p.id}`} className="row" style={{ color: 'var(--color-text)' }}>
+        <Avatar patient={p} />
+        <div className="grow stack-sm" style={{ gap: 2, minWidth: 0 }}>
+          <p className="strong truncate">{p.lastName} {p.firstName}</p>
+          <p className="small" style={{ color: x.overdue && x.state === 'da_contattare' ? 'var(--color-danger-text)' : 'var(--color-text-muted)' }}>
+            {x.overdue ? 'Scaduto' : 'Scade'} a {formatMonth(x.due)} · ultima seduta {formatShort(x.lastVisit.date)}
+          </p>
+        </div>
+        <div className="row" style={{ gap: 4 }}>
+          {p.studioIds.map((id) => studios.get(id)).filter(Boolean).map((s) => <StudioBadge key={s!.id} studio={s!} />)}
+        </div>
+      </Link>
+
+      {x.state === 'prenotato' && x.nextAppointment ? (
+        <Link to={`/appuntamento/${x.nextAppointment.id}`} className="chip" style={{ alignSelf: 'flex-start' }}>
+          <Icon name="agenda" size={16} /> {capitalize(formatShort(x.nextAppointment.date))} alle {x.nextAppointment.time}
+        </Link>
+      ) : (
+        <>
+          {x.state === 'contattato' && x.contactedAt && (
+            <p className="small muted">Contattato il {formatShort(x.contactedAt.slice(0, 10))}</p>
+          )}
+          {!p.phone && <p className="small muted">Nessun telefono in scheda. <Link to={`/pazienti/${p.id}/modifica`}>Aggiungilo</Link></p>}
+          <div className="row wrap" style={{ gap: 8 }}>
+            {tel && (
+              <a className="btn" href={tel} onClick={() => x.state === 'da_contattare' && setContact(p, x.due, 'contattato')}>
+                <Icon name="phone" size={18} /> Chiama
+              </a>
+            )}
+            {canWa && (
+              <button type="button" className="btn" onClick={onMessage}>
+                <ChatIcon /> WhatsApp
+              </button>
+            )}
+            <Link className="btn btn-dark" to={`/appuntamento/nuovo?patient=${p.id}${p.studioIds[0] ? `&studio=${p.studioIds[0]}` : ''}`}>
+              <Icon name="plus" size={18} /> Fissa
+            </Link>
+          </div>
+          <div className="row wrap" style={{ gap: 8 }}>
+            {x.state === 'da_contattare' ? (
+              <button type="button" className="btn btn-ghost small" onClick={() => mark('contattato', 'Segnato come contattato')}>
+                <Icon name="check" size={16} /> Segna contattato
+              </button>
+            ) : (
+              <button type="button" className="btn btn-ghost small" onClick={() => mark(undefined, 'Tornato tra i da contattare')}>
+                Annulla “contattato”
+              </button>
+            )}
+            {x.state !== 'prenotato' && (
+              <button type="button" className="btn btn-ghost small" onClick={() => mark('prenotato', 'Segnato come prenotato')}>
+                <Icon name="agenda" size={16} /> Prenotato altrove
+              </button>
+            )}
+          </div>
+        </>
+      )}
+      {x.state === 'prenotato' && !x.nextAppointment && (
+        <button type="button" className="btn btn-ghost small" style={{ alignSelf: 'flex-start' }} onClick={() => mark(undefined, 'Tornato tra i da contattare')}>
+          Annulla “prenotato”
+        </button>
+      )}
+    </div>
+  )
+}
+
+function MessageSheet({ item, studio, template, onClose }: { item: RecallItem; studio?: Studio; template: string; onClose: () => void }) {
+  const p = item.patient
+  const [text, setText] = useState(() =>
+    fillRecallMessage(template, { firstName: p.firstName, lastName: p.lastName, studio: studio?.name, months: item.months }),
+  )
+  const href = whatsappLink(p.phone, text)
+  return (
+    <Sheet title={`Messaggio a ${p.firstName}`} onClose={onClose}>
+      <label className="field">
+        <span>Testo (puoi modificarlo prima di inviare)</span>
+        <textarea className="input" rows={6} value={text} onChange={(e) => setText(e.target.value)} />
+      </label>
+      <p className="small muted">Si apre WhatsApp con il testo pronto: l’invio lo fai tu da lì.</p>
+      {href && (
+        <a
+          className="btn btn-primary btn-block"
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={() => {
+            if (item.state === 'da_contattare') setContact(p, item.due, 'contattato')
+            onClose()
+          }}
+        >
+          <ChatIcon /> Apri WhatsApp
+        </a>
+      )}
+    </Sheet>
+  )
+}

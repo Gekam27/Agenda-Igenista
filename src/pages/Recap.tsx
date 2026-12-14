@@ -120,7 +120,10 @@ export function Recap() {
       </div>
 
       <section className="box" aria-label="Richiami da fissare">
-        <p className="eyebrow">Richiami da fissare ({meta.recalls.length})</p>
+        <div className="row-between">
+          <p className="eyebrow">Richiami da fissare ({meta.recalls.length})</p>
+          <Link to="/richiami" className="small strong">Lista richiami</Link>
+        </div>
         {meta.recalls.length === 0 && <p className="muted">Nessun richiamo scaduto senza appuntamento.</p>}
         {meta.recalls.slice(0, 8).map((x) => (
           <Link key={x.patientId} to={`/pazienti/${x.patientId}`} className="row-between small" style={{ color: 'var(--color-text)' }}>
