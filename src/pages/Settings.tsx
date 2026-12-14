@@ -8,6 +8,7 @@ import { downloadBlob } from '../ui/format'
 import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { storageStatus } from '../platform/storage'
+import { SyncSection } from './Sync'
 
 export function Settings() {
   const { data: s } = useQuery(() => store.settings.get(), [])
@@ -32,6 +33,7 @@ export function Settings() {
 
       <Notifications s={s} save={save} />
       <Security s={s} save={save} />
+      <SyncSection />
       <Backup s={s} />
       <Storage />
       <Demo />

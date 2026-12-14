@@ -2,6 +2,8 @@ import { useState, type FormEvent } from 'react'
 import { MIN_PASSPHRASE_LENGTH, store, vault, type BackupFile } from '../data'
 import { useAsyncAction } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
+import { cloudConfigured } from '../sync/cloud'
+import { JoinFromCloud } from './Sync'
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
@@ -31,6 +33,7 @@ export function SetupScreen({ onDone }: { onDone: (recoveryKey: string | null) =
   const [p1, setP1] = useState('')
   const [p2, setP2] = useState('')
   const [restore, setRestore] = useState(false)
+  const [join, setJoin] = useState(false)
   const action = useAsyncAction(async () => {
     if (p1.length < MIN_PASSPHRASE_LENGTH) throw new Error(`Usa almeno ${MIN_PASSPHRASE_LENGTH} caratteri.`)
     if (p1 !== p2) throw new Error('Le due frasi non coincidono.')
@@ -38,6 +41,7 @@ export function SetupScreen({ onDone }: { onDone: (recoveryKey: string | null) =
     onDone(recoveryKey)
   })
   if (restore) return <RestoreScreen onCancel={() => setRestore(false)} onDone={() => onDone(null)} />
+  if (join) return <Shell><JoinFromCloud onCancel={() => setJoin(false)} onDone={() => onDone(null)} /></Shell>
   return (
     <Shell>
       <h1 className="title">Proteggi i dati dei pazienti</h1>
@@ -63,6 +67,11 @@ export function SetupScreen({ onDone }: { onDone: (recoveryKey: string | null) =
       <button type="button" className="btn btn-ghost" onClick={() => setRestore(true)}>
         Ho già un backup da un altro telefono
       </button>
+      {cloudConfigured() && (
+        <button type="button" className="btn btn-ghost" onClick={() => setJoin(true)}>
+          Uso già l'app su un altro telefono (sincronizzazione)
+        </button>
+      )}
     </Shell>
   )
 }

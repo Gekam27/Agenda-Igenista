@@ -1,26 +1,29 @@
 import react from '@vitejs/plugin-react'
+import { loadEnv } from 'vite'
 import { defineConfig } from 'vitest/config'
 import { VitePWA } from 'vite-plugin-pwa'
 import pkg from './package.json' with { type: 'json' }
 
 // Sincronizzazione cifrata: l'unico server esterno ammesso è il progetto Supabase (UE).
-const SUPABASE_ORIGIN = (() => {
+// L'indirizzo arriva da .env.production (pubblico: la chiave "anon" non è un segreto).
+function supabaseOrigin(mode: string): string {
+  const url = loadEnv(mode, process.cwd(), 'VITE_').VITE_SUPABASE_URL
   try {
-    return process.env.VITE_SUPABASE_URL ? new URL(process.env.VITE_SUPABASE_URL).origin : ''
+    return url ? new URL(url).origin : ''
   } catch {
     return ''
   }
-})()
+}
 
 // base relativo: l'app funziona sia alla radice di un dominio sia in una sottocartella
 // (es. GitHub Pages /agenda-igienista/).
-const CSP = [
+const csp = (supabase: string) => [
   "default-src 'self'",
   "script-src 'self' 'wasm-unsafe-eval'",
   "style-src 'self'",
   "img-src 'self' blob: data:",
   "font-src 'self'",
-  `connect-src 'self'${SUPABASE_ORIGIN ? ' ' + SUPABASE_ORIGIN : ''}`,
+  `connect-src 'self'${supabase ? ' ' + supabase : ''}`,
   "worker-src 'self'",
   "manifest-src 'self'",
   "object-src 'none'",
@@ -28,7 +31,7 @@ const CSP = [
   "form-action 'none'",
 ].join('; ')
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   base: './',
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   plugins: [
@@ -38,7 +41,7 @@ export default defineConfig({
       name: 'agenda-csp',
       apply: 'build',
       transformIndexHtml: (html: string) =>
-        html.replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`),
+        html.replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${csp(supabaseOrigin(mode))}" />`),
     },
     VitePWA({
       strategies: 'injectManifest',
@@ -70,4 +73,4 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
   },
-})
+}))
