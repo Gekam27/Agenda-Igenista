@@ -54,7 +54,9 @@ export async function unlock(page: Page, pass = PASS) {
  */
 export async function go(page: Page, hash: string) {
   const h = hash.replace(/^\.?\/?#?/, '#').replace(/^#(?!\/)/, '#/')
-  if (!page.url().includes('#')) return void (await page.goto('./' + h))
-  await page.evaluate((x) => { location.hash = x }, h)
-  await page.waitForFunction((x) => location.hash === x, h)
+  if (!page.url().startsWith('http')) return void (await page.goto('./' + h))
+  await page.evaluate((x) => new Promise<void>((done) => {
+    location.hash = x
+    setTimeout(done, 50)
+  }), h)
 }
