@@ -12,6 +12,7 @@ import { DEFAULT_RECALL_MESSAGE, DEFAULT_RECALL_MONTHS } from '../domain/recalls
 import { speak, speechAvailable, useItalianVoices } from '../ui/speech'
 import { createPasskey, isCancel, passkeySupport, PasskeyUnsupportedError } from '../platform/passkey'
 import { SyncSection } from './Sync'
+import { syncNow } from '../sync'
 
 export function Settings() {
   const { data: s } = useQuery(() => store.settings.get(), [])
@@ -366,6 +367,8 @@ function RestoreSheet({ onClose }: { onClose: () => void }) {
     await store.backup.importAll(file, { passphrase: pass })
     toast('Backup ripristinato')
     onClose()
+    // Se la sincronizzazione era attiva, la sezione "Più telefoni" chiede cosa tenere.
+    if ((await syncNow()).state === 'restore-pending') document.getElementById('sincronizzazione')?.scrollIntoView({ behavior: 'smooth' })
   })
   return (
     <Sheet title="Ripristina da un backup" onClose={onClose}>

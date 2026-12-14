@@ -10,7 +10,7 @@ import {
   verifyTotp,
   type AuthStep,
 } from '../sync/cloud'
-import { onSyncStatus, syncEngine, syncNow, syncStatus, type SyncStatus } from '../sync'
+import { onSyncStatus, resolveRestore, syncEngine, syncNow, syncStatus, type SyncStatus } from '../sync'
 import { Sheet, useToast } from '../ui/Feedback'
 import { useAsyncAction } from '../ui/hooks'
 
@@ -110,7 +110,36 @@ const LABEL: Record<SyncStatus['state'], string> = {
   syncing: 'Sincronizzo…',
   offline: 'Senza rete: riprovo quando torna',
   'needs-login': "Serve un nuovo accesso",
+  'restore-pending': 'In pausa dopo il ripristino di un backup',
   error: 'Errore',
+}
+
+/** Dopo un ripristino con la sync attiva: il backup sostituisce il cloud, o si riscarica dal cloud. */
+export function RestoreChoice({ onDone }: { onDone?: () => void }) {
+  const toast = useToast()
+  const act = useAsyncAction(async (choice: 'backup' | 'cloud') => {
+    if (choice === 'backup' && !confirm('I dati del backup sostituiranno quelli nel cloud e sugli altri telefoni collegati. Continuare?')) return
+    const out = await resolveRestore(choice)
+    toast(choice === 'backup' ? 'Il backup ora è anche nel cloud' : 'Dati riscaricati dal cloud')
+    if (out === 'locked') location.hash = '#/'
+    onDone?.()
+  })
+  return (
+    <div className="callout callout-danger">
+      <p className="callout-title">Sincronizzazione in pausa</p>
+      <p className="small">
+        Hai ripristinato un backup mentre la sincronizzazione era attiva. Scegli quale versione tenere: altrimenti i dati di
+        questo telefono e quelli del cloud si mescolerebbero.
+      </p>
+      {act.error && <p className="error-text">{act.error}</p>}
+      <button className="btn btn-primary" disabled={act.busy} onClick={() => act.run('backup')}>
+        Tieni il backup (sostituisce il cloud)
+      </button>
+      <button className="btn" disabled={act.busy} onClick={() => act.run('cloud')}>
+        Annulla il ripristino: riscarica dal cloud
+      </button>
+    </div>
+  )
 }
 
 /** Sezione delle impostazioni. */
@@ -153,7 +182,9 @@ export function SyncSection() {
             {st.pending ? ` · ${st.pending} modifiche da inviare` : ''}
           </p>
           {st.error && <p className="error-text">{st.error}</p>}
-          {st.state === 'needs-login' ? (
+          {st.state === 'restore-pending' ? (
+            <RestoreChoice />
+          ) : st.state === 'needs-login' ? (
             <button className="btn btn-primary" onClick={() => setSheet('relogin')}>Accedi di nuovo</button>
           ) : (
             <button className="btn" disabled={st.state === 'syncing'} onClick={() => void syncNow()}>Sincronizza adesso</button>

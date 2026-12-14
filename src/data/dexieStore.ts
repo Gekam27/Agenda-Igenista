@@ -558,7 +558,11 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         )
         temp.lock()
         await db.transaction('rw', db.tables, async () => {
-          await Promise.all(db.tables.map((t) => t.clear()))
+          // Lo stato della sincronizzazione resta: se era attiva, la sync si ferma
+          // finché l'utente non sceglie se il backup sostituisce il cloud o no.
+          const syncMeta = await db.syncMeta.get('sync')
+          await Promise.all(db.tables.filter((t) => t.name !== 'syncMeta').map((t) => t.clear()))
+          if (syncMeta) await db.syncMeta.put({ ...syncMeta, restorePending: true })
           for (const t of ENCRYPTED_TABLES) {
             const rows = tables[t] ?? []
             await db.table(t).bulkPut(
