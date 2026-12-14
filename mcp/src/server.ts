@@ -28,7 +28,7 @@ declare const __SUPABASE_KEY__: string
 const BUILT_URL = typeof __SUPABASE_URL__ === 'string' ? __SUPABASE_URL__ : ''
 const BUILT_KEY = typeof __SUPABASE_KEY__ === 'string' ? __SUPABASE_KEY__ : ''
 
-export const VERSION = '0.2.0'
+export const VERSION = '0.3.0'
 
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env, argv: string[] = process.argv.slice(2)): Config {
   const source = (env.AGENDA_BACKUP || argv[0] || '').trim()

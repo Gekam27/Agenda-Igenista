@@ -1,6 +1,6 @@
 {
   "name": "agenda-igienista-mcp",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Collega l'Agenda Igienista alla tua AI (Claude Desktop e altri client MCP), in sola lettura.",
   "type": "module",
