@@ -106,7 +106,10 @@ export function Chair() {
     )
   }, [data, form, patientId])
 
+  // Conta le modifiche: un salvataggio finito non deve «pulire» quelle fatte mentre salvava.
+  const edits = useRef(0)
   const upd = useCallback((p: Partial<Visit>) => {
+    edits.current++
     setForm((f) => ({ ...f, ...p }))
     setDirty(true)
   }, [])
@@ -128,12 +131,14 @@ export function Chair() {
   useEffect(() => {
     if (!dirty || !form) return
     const t = window.setTimeout(() => {
-      persist(form).then(() => setDirty(false), () => {})
+      const at = edits.current
+      persist(form).then(() => { if (edits.current === at) setDirty(false) }, () => {})
     }, 1500)
     return () => window.clearTimeout(t)
   }, [form, dirty, persist])
 
   const dict = useDictation(useCallback((text: string) => setForm((f) => {
+    edits.current++
     setDirty(true)
     const notes = f?.notes ?? ''
     return { ...f, notes: notes && !/[\s\n]$/.test(notes) ? `${notes} ${text}` : notes + text }
