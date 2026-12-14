@@ -6,7 +6,8 @@ import { weekdayName } from '../domain/dates'
 import { Empty, PageHeader, Sheet, useToast } from '../ui/Feedback'
 import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
-import { STUDIO_SLOTS, StudioBadge, studioVars } from '../ui/studio'
+import { StudioBadge, StudioChip, studioHex, studioMark, studioVars } from '../ui/studio'
+import { STUDIO_PALETTE, distance } from '../ui/color'
 import { NativeDateTime } from '../ui/NativeDateTime'
 
 const WEEK = [1, 2, 3, 4, 5, 6, 0]
@@ -54,8 +55,9 @@ export function StudioForm() {
   const [form, setForm] = useState<Partial<Studio>>()
   useEffect(() => {
     if (form || existing === undefined || !all) return
-    const used = new Set(all.map((s) => s.color))
-    setForm(existing ?? { name: `Studio ${all.length + 1}`, color: STUDIO_SLOTS.find((c) => !used.has(c)) ?? 's1', weekdays: [] })
+    const used = all.filter((s) => !s.archived).map((s) => studioHex(s))
+    const free = STUDIO_PALETTE.find((c) => used.every((u) => distance(u, c.hex) > 12))
+    setForm(existing ?? { name: `Studio ${all.length + 1}`, color: free?.hex ?? STUDIO_PALETTE[0].hex, weekdays: [] })
   }, [existing, all, form])
 
   const save = useAsyncAction(async () => {
@@ -88,16 +90,12 @@ export function StudioForm() {
           <span>Indirizzo</span>
           <input className="input" value={form.address ?? ''} onChange={(e) => upd({ address: e.target.value })} placeholder="Via Roma 12, Milano" />
         </label>
-        <div className="field">
-          <span>Colore</span>
-          <div className="segmented">
-            {STUDIO_SLOTS.map((c) => (
-              <button key={c} type="button" className={`btn ${form.color === c ? 'btn-dark' : ''}`} aria-pressed={form.color === c} onClick={() => upd({ color: c })}>
-                <StudioBadge studio={{ color: c, name: '' }} size={20} />
-              </button>
-            ))}
-          </div>
-        </div>
+        <ColorPicker
+          value={form.color}
+          name={form.name || 'Studio'}
+          others={(all ?? []).filter((s) => s.id !== id && !s.archived)}
+          onChange={(color) => upd({ color })}
+        />
         <div className="field">
           <span>Giorni fissi</span>
           <div className="segmented">
@@ -138,6 +136,66 @@ export function StudioForm() {
         </div>
       </form>
     </main>
+  )
+}
+
+/**
+ * Scelta del colore dello studio: 16 tinte pronte oppure qualunque colore col
+ * selettore del telefono. L'anteprima mostra badge e chip in chiaro e in scuro,
+ * già corretti per il contrasto; avvisa se il colore somiglia a quello di un altro studio.
+ */
+function ColorPicker({ value, name, others, onChange }: { value?: string; name: string; others: Studio[]; onChange: (c: string) => void }) {
+  const hex = studioHex({ color: value ?? '' })
+  const inPalette = STUDIO_PALETTE.some((c) => c.hex.toLowerCase() === hex.toLowerCase())
+  const similar = others.find((o) => distance(studioHex(o), hex) < 10)
+  const preview = { name, color: hex }
+  return (
+    <div className="field">
+      <span>Colore</span>
+      <div className="swatches" role="radiogroup" aria-label="Colore dello studio">
+        {STUDIO_PALETTE.map((c) => {
+          const on = c.hex.toLowerCase() === hex.toLowerCase()
+          const taken = others.find((o) => studioHex(o).toLowerCase() === c.hex.toLowerCase())
+          return (
+            <button
+              key={c.hex}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              aria-label={`${c.name}${taken ? ` (usato da ${taken.name})` : ''}`}
+              title={c.name}
+              className={`swatch${on ? ' on' : ''}${taken ? ' taken' : ''}`}
+              style={{ background: c.hex }}
+              onClick={() => onChange(c.hex)}
+            >
+              {on ? <Icon name="fatto" size={16} strokeWidth={2.5} /> : taken ? <span className="swatch-mark">{studioMark(taken)}</span> : null}
+            </button>
+          )
+        })}
+      </div>
+      <label className={`swatch-custom${!inPalette ? ' on' : ''}`}>
+        <span className="swatch" style={{ background: hex }} aria-hidden="true" />
+        <span className="grow">
+          <span className="strong">Su misura</span>
+          <span className="muted small"> · qualsiasi tinta</span>
+        </span>
+        <span className="muted small num">{hex.toUpperCase()}</span>
+        <input type="color" value={hex.toLowerCase()} onChange={(e) => onChange(e.target.value.toUpperCase())} aria-label="Scegli un colore su misura" />
+      </label>
+      <div className="swatch-preview">
+        <div style={{ colorScheme: 'light', background: '#F5F3EE', color: '#1B1F27' }}>
+          <StudioChip studio={preview} />
+        </div>
+        <div style={{ colorScheme: 'dark', background: '#121417', color: '#EDEBE6' }}>
+          <StudioChip studio={preview} />
+        </div>
+      </div>
+      <p className="muted small">
+        {similar
+          ? `Somiglia molto al colore di ${similar.name}: in agenda potresti confonderli.`
+          : 'Testo e numero vengono schiariti o scuriti quanto serve per restare leggibili, di giorno e di notte.'}
+      </p>
+    </div>
   )
 }
 
