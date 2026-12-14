@@ -3,6 +3,7 @@ import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-d
 import { store, vault } from './data'
 import { ensureDefaultTreatments } from './domain/seed'
 import { startNotificationLoop } from './notifications/client'
+import { startAutoSync } from './sync'
 import { Agenda } from './pages/Agenda'
 import { Chair } from './pages/Chair'
 import { AppointmentForm } from './pages/AppointmentForm'
@@ -76,6 +77,7 @@ function Gate() {
 export default function App() {
   useEffect(() => {
     startNotificationLoop()
+    startAutoSync()
   }, [])
   return (
     <HashRouter>

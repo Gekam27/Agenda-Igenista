@@ -58,6 +58,20 @@ interface PhotoRow extends Row {
 
 type SettingsRow = Settings
 
+/** Modifica locale ancora da inviare al cloud (una per record: l'ultima vince). */
+export interface OutboxEntry {
+  tbl: string
+  id: string
+  /** Quando è avvenuta (ISO): per una cancellazione è la data della lapide. */
+  at: string
+}
+
+/** Stato della sincronizzazione su questo telefono (id fisso 'sync'). */
+export interface SyncMetaRow {
+  id: 'sync'
+  [k: string]: unknown
+}
+
 export class AgendaDB extends Dexie {
   studios!: Table<Row, string>
   treatmentTypes!: Table<Row, string>
@@ -67,6 +81,8 @@ export class AgendaDB extends Dexie {
   photos!: Table<PhotoRow, string>
   settings!: Table<SettingsRow, string>
   vault!: Table<VaultRecord, string>
+  outbox!: Table<OutboxEntry, [string, string]>
+  syncMeta!: Table<SyncMetaRow, string>
 
   constructor(name: string) {
     super(name)
@@ -79,6 +95,11 @@ export class AgendaDB extends Dexie {
       photos: 'id, [patientId+date]',
       settings: 'id',
       vault: 'id',
+    })
+    // v2: coda delle modifiche da sincronizzare e stato della sincronizzazione.
+    this.version(2).stores({
+      outbox: '[tbl+id]',
+      syncMeta: 'id',
     })
   }
 }
@@ -94,6 +115,8 @@ const PLAIN: Record<string, readonly string[]> = {
 }
 const ALWAYS_PLAIN = ['id', 'createdAt', 'updatedAt']
 const ENCRYPTED_TABLES = Object.keys(PLAIN)
+/** Tabelle che viaggiano verso il cloud (cifrate una seconda volta, per intero). */
+export const SYNC_TABLES = ENCRYPTED_TABLES
 
 const MIN = '0000-00-00'
 const MAX = '9999-99-99'
@@ -108,7 +131,14 @@ export interface DexieStoreOptions {
   fastKdfForTests?: boolean
 }
 
-export type AgendaStore = DataStore & { db: AgendaDB; vault: Vault }
+export type AgendaStore = DataStore & {
+  db: AgendaDB
+  vault: Vault
+  /** Avvisa schermate e altre schede di dati cambiati dall'esterno (sincronizzazione). */
+  notifyChanged(): void
+  /** Mette in coda per il cloud tutte le righe esistenti (prima attivazione). */
+  enqueueAll(): Promise<void>
+}
 
 export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   const dbName = opts.dbName ?? 'agenda-igienista'
@@ -116,7 +146,12 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   const vault = new Vault(
     {
       load: () => db.vault.get('vault'),
-      save: async (r) => void (await db.vault.put(r)),
+      save: async (r) => {
+        await db.transaction('rw', db.vault, db.outbox, async () => {
+          await db.vault.put(r)
+          await db.outbox.put({ tbl: 'vault', id: 'vault', at: nowIso() })
+        })
+      },
       loadAttempts: async () => {
         const r = (await db.table('vault').get('attempts')) as (AttemptState & { id: string }) | undefined
         return r && { failures: r.failures, waitUntil: r.waitUntil }
@@ -145,6 +180,18 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     cache.clear()
     listeners.forEach((l) => l())
   })
+
+  // ---- Coda per il cloud: da chiamare dentro la transazione della scrittura ----
+  function track(tbl: string, id: string, at = nowIso()) {
+    return db.outbox.put({ tbl, id, at })
+  }
+  async function removeIn(table: 'appointments' | 'visits' | 'photos', id: string) {
+    await db.transaction('rw', db[table], db.outbox, async () => {
+      await db[table].delete(id)
+      await track(table, id)
+    })
+    changed()
+  }
 
   // ---- Codifica/decodifica righe ----
   async function encode<T extends { id: string }>(table: string, rec: T): Promise<Row> {
@@ -192,7 +239,11 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     const record = stamp<T>(draft, existing)
     // Le proprietà undefined non vanno nel payload.
     const clean = JSON.parse(JSON.stringify(record)) as T
-    await db[table].put(await encode(table, clean))
+    const row = await encode(table, clean)
+    await db.transaction('rw', db[table], db.outbox, async () => {
+      await db[table].put(row)
+      await track(table, record.id, record.updatedAt)
+    })
     changed()
     return record
   }
@@ -306,10 +357,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         if (!a) return
         await saveIn<Appointment>('appointments', { ...a, status })
       },
-      async remove(id) {
-        await db.appointments.delete(id)
-        changed()
-      },
+      remove: (id) => removeIn('appointments', id),
     },
 
     visits: {
@@ -337,10 +385,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         return decodeAll<Visit>('visits', await db.visits.where('date').between(from, to, true, true).toArray())
       },
       save: (d) => saveIn<Visit>('visits', d),
-      async remove(id) {
-        await db.visits.delete(id)
-        changed()
-      },
+      remove: (id) => removeIn('visits', id),
     },
 
     photos: {
@@ -380,7 +425,10 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         rawKey.fill(0)
         row.image = await encryptBytes(fileKey, new Uint8Array(await input.image.arrayBuffer()), aad('photos', id, 'image'))
         row.thumb = await encryptBytes(fileKey, new Uint8Array(await input.thumb.arrayBuffer()), aad('photos', id, 'thumb'))
-        await db.photos.put(row)
+        await db.transaction('rw', db.photos, db.outbox, async () => {
+          await db.photos.put(row)
+          await track('photos', id, now)
+        })
         changed()
         return meta
       },
@@ -390,16 +438,16 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         const secret = await decryptJson<Record<string, unknown>>(vault.key(), row.payload, aad('photos', row.id))
         const next = { ...photo, updatedAt: nowIso(), fileKey: secret.fileKey }
         const enc = await encode('photos', JSON.parse(JSON.stringify(next)) as typeof next)
-        await db.photos.put({ ...row, ...enc })
+        await db.transaction('rw', db.photos, db.outbox, async () => {
+          await db.photos.put({ ...row, ...enc })
+          await track('photos', row.id, next.updatedAt)
+        })
         changed()
         const out: Record<string, unknown> = { ...next }
         delete out.fileKey
         return out as unknown as typeof photo
       },
-      async remove(id) {
-        await db.photos.delete(id)
-        changed()
-      },
+      remove: (id) => removeIn('photos', id),
     },
 
     settings: {
@@ -491,6 +539,19 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       async isEmpty() {
         return (await db.studios.count()) === 0 && (await db.patients.count()) === 0
       },
+    },
+
+    notifyChanged: changed,
+
+    async enqueueAll() {
+      const at = nowIso()
+      await db.transaction('rw', [...ENCRYPTED_TABLES.map((t) => db.table(t)), db.outbox], async () => {
+        for (const t of ENCRYPTED_TABLES) {
+          const keys = (await db.table(t).toCollection().primaryKeys()) as string[]
+          await db.outbox.bulkPut(keys.map((id) => ({ tbl: t, id, at })))
+        }
+        await db.outbox.put({ tbl: 'vault', id: 'vault', at })
+      })
     },
 
     subscribe(listener) {

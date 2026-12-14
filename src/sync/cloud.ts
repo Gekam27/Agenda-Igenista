@@ -1,0 +1,180 @@
+/**
+ * Collegamento a Supabase (UE): configurazione, accesso con secondo fattore
+ * (TOTP) e adattatore SyncRemote. supabase-js si carica solo quando serve,
+ * così l'avvio dell'app non rallenta per chi non usa la sincronizzazione.
+ *
+ * Configurazione: variabili VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY al
+ * momento della build (la chiave "anon" è pubblica per natura: la protezione
+ * sono le regole RLS e la cifratura lato client).
+ */
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { RemoteRecord, SyncRemote } from './engine'
+
+export const SUPABASE_URL: string = import.meta.env.VITE_SUPABASE_URL ?? ''
+export const SUPABASE_ANON_KEY: string = import.meta.env.VITE_SUPABASE_ANON_KEY ?? ''
+export const cloudConfigured = () => !!(SUPABASE_URL && SUPABASE_ANON_KEY)
+
+let clientP: Promise<SupabaseClient> | null = null
+export function client(): Promise<SupabaseClient> {
+  if (!cloudConfigured()) return Promise.reject(new Error('Sincronizzazione non configurata in questa versione.'))
+  clientP ??= import('@supabase/supabase-js').then(({ createClient }) =>
+    createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: { storageKey: 'agenda-sync-auth', persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
+    }),
+  )
+  return clientP
+}
+
+function fail(error: { message: string } | null, fallback?: string): void {
+  if (!error) return
+  const m = error.message || fallback || 'Errore del servizio cloud.'
+  if (/invalid login credentials/i.test(m)) throw new Error('Email o password non corrette.')
+  if (/email not confirmed/i.test(m)) throw new Error("Conferma prima l'email: controlla la posta.")
+  if (/already registered/i.test(m)) throw new Error('Esiste già un account con questa email: accedi.')
+  if (/invalid totp|code.*(invalid|expired)/i.test(m)) throw new Error('Codice non valido o scaduto.')
+  if (/fetch|network/i.test(m)) throw new Error('Nessuna connessione con il cloud.')
+  throw new Error(m)
+}
+
+/** Cosa manca dopo email e password. */
+export type AuthStep = 'confirm-email' | 'enroll' | 'challenge' | 'ok'
+
+export interface CloudSession {
+  userId: string
+  email?: string
+}
+
+async function nextStep(sb: SupabaseClient): Promise<AuthStep> {
+  const { data, error } = await sb.auth.mfa.getAuthenticatorAssuranceLevel()
+  fail(error)
+  if (data?.currentLevel === 'aal2') return 'ok'
+  return data?.nextLevel === 'aal2' ? 'challenge' : 'enroll'
+}
+
+export async function signUp(email: string, password: string): Promise<AuthStep> {
+  if (password.length < 12) throw new Error('La password del cloud deve avere almeno 12 caratteri.')
+  const sb = await client()
+  const { data, error } = await sb.auth.signUp({ email, password })
+  fail(error)
+  return data.session ? nextStep(sb) : 'confirm-email'
+}
+
+export async function signIn(email: string, password: string): Promise<AuthStep> {
+  const sb = await client()
+  const { error } = await sb.auth.signInWithPassword({ email, password })
+  fail(error)
+  return nextStep(sb)
+}
+
+/** Attiva l'app di autenticazione (Google Authenticator, Authy, Password di iPhone…). */
+export async function enrollTotp(): Promise<{ factorId: string; qr: string; secret: string }> {
+  const sb = await client()
+  // Tentativi lasciati a metà: si tolgono, altrimenti il nome è già usato.
+  const { data: list } = await sb.auth.mfa.listFactors()
+  for (const f of list?.all ?? []) {
+    if (f.factor_type === 'totp' && f.status === 'unverified') await sb.auth.mfa.unenroll({ factorId: f.id })
+  }
+  const { data, error } = await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Agenda Igienista', issuer: 'Agenda Igienista' })
+  fail(error)
+  return { factorId: data!.id, qr: data!.totp.qr_code, secret: data!.totp.secret }
+}
+
+/** Verifica il codice a 6 cifre (dopo l'attivazione o a ogni accesso). */
+export async function verifyTotp(code: string, factorId?: string): Promise<void> {
+  const sb = await client()
+  let id = factorId
+  if (!id) {
+    const { data, error } = await sb.auth.mfa.listFactors()
+    fail(error)
+    id = data?.totp.find((f) => f.status === 'verified')?.id
+    if (!id) throw new Error('Nessuna app di autenticazione attiva su questo account.')
+  }
+  const { error } = await sb.auth.mfa.challengeAndVerify({ factorId: id, code: code.replace(/\s/g, '') })
+  fail(error)
+}
+
+/** Sessione valida col secondo fattore, o null. */
+export async function currentSession(): Promise<CloudSession | null> {
+  if (!cloudConfigured()) return null
+  const sb = await client()
+  const { data } = await sb.auth.getSession()
+  const s = data.session
+  if (!s) return null
+  if ((await nextStep(sb)) !== 'ok') return null
+  return { userId: s.user.id, email: s.user.email }
+}
+
+export async function signOut(): Promise<void> {
+  if (!cloudConfigured()) return
+  const sb = await client()
+  await sb.auth.signOut({ scope: 'local' })
+}
+
+/** Adattatore verso le tabelle `vaults`, `records` e il bucket `photos`. */
+export async function supabaseRemote(): Promise<SyncRemote> {
+  const sb = await client()
+  const session = await currentSession()
+  if (!session) throw new Error('Accedi di nuovo al cloud per sincronizzare.')
+  const uid = session.userId
+  const photos = () => sb.storage.from('photos')
+  return {
+    userId: () => uid,
+    async getVault() {
+      const { data, error } = await sb.from('vaults').select('record, dek_check, updated_at').maybeSingle()
+      fail(error)
+      return data ? { record: data.record, dekCheck: data.dek_check, updatedAt: data.updated_at } : null
+    },
+    async putVault(v) {
+      const { error } = await sb
+        .from('vaults')
+        .upsert({ owner_id: uid, record: v.record, dek_check: v.dekCheck, updated_at: v.updatedAt })
+      fail(error)
+    },
+    async push(records) {
+      if (!records.length) return
+      const { error } = await sb.from('records').upsert(
+        records.map((r) => ({
+          owner_id: uid,
+          tbl: r.tbl,
+          id: r.id,
+          updated_at: r.updatedAt,
+          deleted: r.deleted,
+          payload: r.payload,
+        })),
+        { onConflict: 'owner_id,tbl,id' },
+      )
+      fail(error)
+    },
+    async pull(after, limit) {
+      const { data, error } = await sb
+        .from('records')
+        .select('tbl, id, updated_at, deleted, payload, rev')
+        .gt('rev', after)
+        .order('rev')
+        .limit(limit)
+      fail(error)
+      return (data ?? []).map(
+        (r): RemoteRecord => ({ tbl: r.tbl, id: r.id, updatedAt: r.updated_at, deleted: r.deleted, payload: r.payload, rev: Number(r.rev) }),
+      )
+    },
+    async putBlob(path, bytes) {
+      const { error } = await photos().upload(path, new Blob([bytes], { type: 'application/octet-stream' }), {
+        upsert: true,
+        contentType: 'application/octet-stream',
+      })
+      fail(error)
+    },
+    async getBlob(path) {
+      const { data, error } = await photos().download(path)
+      if (error) {
+        if (/not.?found|404|400/i.test(error.message + ((error as { status?: number }).status ?? ''))) return undefined
+        fail(error)
+      }
+      return data ? new Uint8Array(await data.arrayBuffer()) : undefined
+    },
+    async removeBlobs(paths) {
+      const { error } = await photos().remove(paths)
+      fail(error)
+    },
+  }
+}
