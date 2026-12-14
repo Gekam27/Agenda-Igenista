@@ -1001,3 +1001,141 @@ textarea.input {
   min-height: 60px;
   font-size: 17px;
 }
+
+/* Modalità "in poltrona": grande, ad alto contrasto, tasti per i guanti */
+body.chair-on .tabbar {
+  display: none;
+}
+.chair {
+  --color-text-soft: var(--ink);
+  --color-text-muted: var(--ink-2);
+  --color-border: var(--ink-3);
+  font-size: 19px;
+  padding-bottom: 40px;
+  gap: var(--space-5);
+}
+.chair-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.chair-btn {
+  min-height: 60px;
+  font-size: 18px;
+  padding: 10px 22px;
+  border-width: 2px;
+}
+.chair-saved {
+  color: var(--color-text-muted);
+}
+.chair-name {
+  font-family: var(--font-display);
+  font-size: 38px;
+  line-height: 1.1;
+  font-weight: 600;
+}
+.chair-meta {
+  font-size: 20px;
+  color: var(--ink-2);
+  margin-top: 4px;
+}
+.chair-alert {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-l);
+  background: var(--critical-soft);
+  color: var(--critical);
+  border: 2px solid var(--critical);
+  font-size: 19px;
+  font-weight: 600;
+}
+.chair-box {
+  border: 2px solid var(--line);
+  border-radius: var(--radius-l);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.chair-label {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.chair-todo {
+  font-weight: 700;
+  color: var(--warning);
+}
+.chair-soft {
+  font-size: 16px;
+}
+.chair-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+.chair-mic {
+  min-height: 96px;
+  font-size: 21px;
+  border-radius: var(--radius-l);
+  border-width: 2px;
+  border-color: var(--ink);
+  gap: var(--space-3);
+}
+.chair-mic.on {
+  background: var(--critical);
+  border-color: var(--critical);
+  color: #fff;
+}
+.chair-interim {
+  font-style: italic;
+  color: var(--ink-2);
+}
+.chair-notes,
+.chair-input {
+  font-size: 20px;
+  line-height: 1.45;
+  border-width: 2px;
+}
+.chair-templates {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+.chair-template {
+  min-height: 64px;
+  border-radius: var(--radius-m);
+  border-width: 2px;
+  font-size: 16px;
+  line-height: 1.25;
+  padding: 8px 12px;
+}
+.chair-steppers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+.chair-stepper .row {
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.chair-step {
+  width: 64px;
+  height: 64px;
+  font-size: 30px;
+  border-width: 2px;
+  padding: 0;
+}
+.chair-value {
+  font-family: var(--font-display);
+  font-size: 28px;
+  font-weight: 600;
+}
+.chair-finish {
+  min-height: 72px;
+  font-size: 21px;
+  border-radius: var(--radius-l);
+}
