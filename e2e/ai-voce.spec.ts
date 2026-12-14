@@ -1,9 +1,14 @@
 import { expect, test } from '@playwright/test'
 import { loadDemo, setUpVault, watchErrors } from './helpers'
 
-test('esporta per la tua AI: testo anonimo copiato', async ({ page, context }) => {
+test('esporta per la tua AI: testo anonimo copiato', async ({ page }) => {
   const errors = watchErrors(page)
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  // appunti finti: funziona uguale su Chrome e Safari
+  await page.addInitScript(() => {
+    const w = window as unknown as { __copied: string }
+    w.__copied = ''
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t: string) => { w.__copied = t }, readText: async () => w.__copied } })
+  })
   await page.clock.setFixedTime(new Date('2026-12-14T08:00:00'))
   await setUpVault(page)
   await loadDemo(page)
@@ -12,7 +17,8 @@ test('esporta per la tua AI: testo anonimo copiato', async ({ page, context }) =
   const preview = page.getByRole('region', { name: 'Anteprima' })
   await expect(preview).toContainText('14')
   await page.getByRole('button', { name: 'Copia il testo' }).click()
-  const text = await page.evaluate(() => navigator.clipboard.readText())
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __copied: string }).__copied.length)).toBeGreaterThan(0)
+  const text = await page.evaluate(() => (window as unknown as { __copied: string }).__copied)
   expect(text.length).toBeGreaterThan(200)
   // anonimo: niente nomi e cognomi dei pazienti del giorno, niente telefoni
   for (const nome of ['Barbieri', 'Rinaldi', 'Moretti', 'Rossi', 'Giorgio', 'Alessia']) expect(text).not.toContain(nome)

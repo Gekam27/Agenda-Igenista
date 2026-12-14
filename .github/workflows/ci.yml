@@ -47,3 +47,27 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 7
+  e2e-iphone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      E2E_IPHONE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps webkit
+      - run: npm run build
+      - run: npm run build:e2e-sync
+      - run: npx playwright test --project=iphone
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report-iphone
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7

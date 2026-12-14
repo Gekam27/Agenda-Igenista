@@ -27,6 +27,10 @@ export default defineConfig({
       testMatch: /sync\.spec/,
       use: { ...phone, colorScheme: 'light', baseURL: 'http://localhost:4174/', serviceWorkers: 'block' },
     },
+    // iPhone (Safari/WebKit): solo se il browser è installato (job CI e2e-iphone)
+    ...(process.env.E2E_IPHONE
+      ? [{ name: 'iphone', testIgnore: /sync\.spec|faceid\.spec/, use: { ...devices['iPhone 15'] } }]
+      : []),
   ],
   webServer: [
     {
