@@ -1,0 +1,216 @@
+/**
+ * Cassaforte delle chiavi.
+ *
+ * - DEK (data encryption key): AES-256-GCM casuale, cifra tutti i dati.
+ *   Vive SOLO in memoria mentre l'app è sbloccata; al blocco si dimentica.
+ * - La DEK è salvata due volte, "incartata" (cifrata):
+ *   1. con una chiave derivata dalla frase segreta (Argon2id);
+ *   2. con una chiave derivata dalla chiave di recupero (da stampare/conservare).
+ * - Cambiare la frase segreta re-incarta la DEK: i dati non vanno ricifrati.
+ */
+import {
+  DEFAULT_KDF,
+  aad,
+  decryptBytes,
+  deriveFromPassphrase,
+  deriveFromRecoveryKey,
+  encryptBytes,
+  exportRawKey,
+  fromB64Url,
+  generateKey,
+  importRawKey,
+  newRecoveryKey,
+  randomBytes,
+  toB64Url,
+  type KdfParams,
+} from './crypto'
+
+export interface VaultRecord {
+  id: 'vault'
+  version: 1
+  createdAt: string
+  kdf: KdfParams
+  /** DEK cifrata con la chiave della frase segreta. */
+  dekByPassphrase: string
+  recoverySalt: string
+  /** DEK cifrata con la chiave di recupero. */
+  dekByRecovery: string
+}
+
+export interface VaultStorage {
+  load(): Promise<VaultRecord | undefined>
+  save(rec: VaultRecord): Promise<void>
+}
+
+export class LockedError extends Error {
+  constructor() {
+    super("L'app è bloccata: inserisci la frase segreta.")
+    this.name = 'LockedError'
+  }
+}
+
+export class WrongSecretError extends Error {
+  constructor(what = 'Frase segreta') {
+    super(`${what} non corretta.`)
+    this.name = 'WrongSecretError'
+  }
+}
+
+export const MIN_PASSPHRASE_LENGTH = 10
+
+const WRAP_AAD = aad('vault', 'dek')
+
+async function wrapRaw(rawDek: Uint8Array<ArrayBuffer>, kek: CryptoKey): Promise<string> {
+  return toB64Url(await encryptBytes(kek, rawDek, WRAP_AAD))
+}
+
+async function unwrapRaw(wrapped: string, kek: CryptoKey): Promise<Uint8Array<ArrayBuffer>> {
+  return decryptBytes(kek, fromB64Url(wrapped), WRAP_AAD)
+}
+
+/** La DEK sbloccata non è esportabile: nessun codice può più leggerne i byte. */
+async function toDek(raw: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
+  const key = await importRawKey(raw)
+  raw.fill(0)
+  return key
+}
+
+export class Vault {
+  private dek: CryptoKey | null = null
+  private listeners = new Set<() => void>()
+  private storage: VaultStorage
+  private kdfOverride?: Omit<KdfParams, 'salt'>
+
+  constructor(storage: VaultStorage, kdfOverride?: Omit<KdfParams, 'salt'>) {
+    this.storage = storage
+    this.kdfOverride = kdfOverride
+  }
+
+  get unlocked(): boolean {
+    return this.dek !== null
+  }
+
+  async isSetUp(): Promise<boolean> {
+    return !!(await this.storage.load())
+  }
+
+  key(): CryptoKey {
+    if (!this.dek) throw new LockedError()
+    return this.dek
+  }
+
+  /** Primo avvio: crea la DEK e ritorna la chiave di recupero da mostrare UNA volta. */
+  async setUp(passphrase: string): Promise<{ recoveryKey: string }> {
+    if (await this.storage.load()) throw new Error('La cassaforte esiste già.')
+    if (passphrase.length < MIN_PASSPHRASE_LENGTH)
+      throw new Error(`La frase segreta deve avere almeno ${MIN_PASSPHRASE_LENGTH} caratteri.`)
+    const raw = await exportRawKey(await generateKey())
+    const kdf: KdfParams = { ...(this.kdfOverride ?? DEFAULT_KDF), salt: toB64Url(randomBytes(16)) }
+    const recoveryKey = newRecoveryKey()
+    const recoverySalt = toB64Url(randomBytes(16))
+    const rec: VaultRecord = {
+      id: 'vault',
+      version: 1,
+      createdAt: new Date().toISOString(),
+      kdf,
+      dekByPassphrase: await wrapRaw(raw, await deriveFromPassphrase(passphrase, kdf)),
+      recoverySalt,
+      dekByRecovery: await wrapRaw(raw, await deriveFromRecoveryKey(recoveryKey, recoverySalt)),
+    }
+    await this.storage.save(rec)
+    this.dek = await toDek(raw)
+    this.emit()
+    return { recoveryKey }
+  }
+
+  async unlock(passphrase: string): Promise<void> {
+    const rec = await this.mustLoad()
+    try {
+      this.dek = await toDek(await unwrapRaw(rec.dekByPassphrase, await deriveFromPassphrase(passphrase, rec.kdf)))
+    } catch {
+      throw new WrongSecretError()
+    }
+    this.emit()
+  }
+
+  /** Frase dimenticata: si entra con la chiave di recupero e si sceglie una nuova frase. */
+  async recover(recoveryKey: string, newPassphrase: string): Promise<void> {
+    const rec = await this.mustLoad()
+    let raw: Uint8Array<ArrayBuffer>
+    try {
+      raw = await unwrapRaw(rec.dekByRecovery, await deriveFromRecoveryKey(recoveryKey, rec.recoverySalt))
+    } catch {
+      throw new WrongSecretError('Chiave di recupero')
+    }
+    await this.rewrapPassphrase(rec, raw, newPassphrase)
+    this.dek = await toDek(raw)
+    this.emit()
+  }
+
+  async changePassphrase(current: string, next: string): Promise<void> {
+    const rec = await this.mustLoad()
+    const raw = await this.rawWithPassphrase(rec, current)
+    await this.rewrapPassphrase(rec, raw, next)
+    raw.fill(0)
+  }
+
+  /** Nuova chiave di recupero (la vecchia smette di funzionare). */
+  async newRecoveryKey(passphrase: string): Promise<string> {
+    const rec = await this.mustLoad()
+    const raw = await this.rawWithPassphrase(rec, passphrase)
+    const recoveryKey = newRecoveryKey()
+    const recoverySalt = toB64Url(randomBytes(16))
+    await this.storage.save({
+      ...rec,
+      recoverySalt,
+      dekByRecovery: await wrapRaw(raw, await deriveFromRecoveryKey(recoveryKey, recoverySalt)),
+    })
+    raw.fill(0)
+    return recoveryKey
+  }
+
+  lock(): void {
+    if (!this.dek) return
+    this.dek = null
+    this.emit()
+  }
+
+  onChange(l: () => void): () => void {
+    this.listeners.add(l)
+    return () => this.listeners.delete(l)
+  }
+
+  /** Per il backup cifrato: la DEK incartata viaggia con il file. */
+  async record(): Promise<VaultRecord> {
+    return this.mustLoad()
+  }
+
+  private async rawWithPassphrase(rec: VaultRecord, passphrase: string) {
+    try {
+      return await unwrapRaw(rec.dekByPassphrase, await deriveFromPassphrase(passphrase, rec.kdf))
+    } catch {
+      throw new WrongSecretError()
+    }
+  }
+
+  private async rewrapPassphrase(rec: VaultRecord, raw: Uint8Array<ArrayBuffer>, passphrase: string) {
+    if (passphrase.length < MIN_PASSPHRASE_LENGTH)
+      throw new Error(`La frase segreta deve avere almeno ${MIN_PASSPHRASE_LENGTH} caratteri.`)
+    const kdf: KdfParams = { ...(this.kdfOverride ?? DEFAULT_KDF), salt: toB64Url(randomBytes(16)) }
+    await this.storage.save({
+      ...rec,
+      kdf,
+      dekByPassphrase: await wrapRaw(raw, await deriveFromPassphrase(passphrase, kdf)),
+    })
+  }
+
+  private async mustLoad(): Promise<VaultRecord> {
+    const rec = await this.storage.load()
+    if (!rec) throw new Error('Cassaforte non inizializzata.')
+    return rec
+  }
+
+  private emit() {
+    this.listeners.forEach((l) => l())
+  }
+}

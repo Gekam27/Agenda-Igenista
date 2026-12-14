@@ -1,0 +1,96 @@
+import type {
+  Appointment,
+  AppointmentStatus,
+  BackupFile,
+  ISODate,
+  Patient,
+  Photo,
+  PhotoInput,
+  Settings,
+  Studio,
+  TreatmentType,
+  Visit,
+} from './types'
+
+/** Dati per creare o aggiornare un record: id/createdAt/updatedAt li gestisce lo store. */
+export type Draft<T extends { id: string }> = Omit<T, 'id' | 'createdAt' | 'updatedAt'> & {
+  id?: string
+}
+
+/**
+ * Contratto del livello dati. L'interfaccia utente parla SOLO con questo.
+ *
+ * Oggi l'implementazione è locale (IndexedDB, vedi dexieStore.ts). Una futura
+ * implementazione cloud (es. Supabase in UE) o cifrata deve solo rispettare
+ * questa interfaccia: nessuna schermata va riscritta.
+ */
+export interface DataStore {
+  studios: {
+    list(opts?: { includeArchived?: boolean }): Promise<Studio[]>
+    get(id: string): Promise<Studio | undefined>
+    save(draft: Draft<Studio>): Promise<Studio>
+  }
+  treatmentTypes: {
+    list(opts?: { includeArchived?: boolean }): Promise<TreatmentType[]>
+    get(id: string): Promise<TreatmentType | undefined>
+    save(draft: Draft<TreatmentType>): Promise<TreatmentType>
+  }
+  patients: {
+    list(opts?: { studioId?: string; includeArchived?: boolean }): Promise<Patient[]>
+    get(id: string): Promise<Patient | undefined>
+    getMany(ids: string[]): Promise<Patient[]>
+    search(query: string, opts?: { studioId?: string; limit?: number }): Promise<Patient[]>
+    save(draft: Draft<Patient>): Promise<Patient>
+  }
+  appointments: {
+    get(id: string): Promise<Appointment | undefined>
+    /** Appuntamenti tra due date incluse, ordinati per data e ora. */
+    range(from: ISODate, to: ISODate, opts?: { studioId?: string }): Promise<Appointment[]>
+    byPatient(patientId: string): Promise<Appointment[]>
+    save(draft: Draft<Appointment>): Promise<Appointment>
+    setStatus(id: string, status: AppointmentStatus): Promise<void>
+    remove(id: string): Promise<void>
+  }
+  visits: {
+    get(id: string): Promise<Visit | undefined>
+    /** Visite di un paziente, dalla più recente. */
+    byPatient(patientId: string): Promise<Visit[]>
+    /** Ultima visita di un paziente prima di una data (esclusa). */
+    lastBefore(patientId: string, date: ISODate): Promise<Visit | undefined>
+    byAppointment(appointmentId: string): Promise<Visit | undefined>
+    range(from: ISODate, to: ISODate): Promise<Visit[]>
+    save(draft: Draft<Visit>): Promise<Visit>
+    remove(id: string): Promise<void>
+  }
+  photos: {
+    get(id: string): Promise<Photo | undefined>
+    /** Foto di un paziente, dalla più recente (solo metadati). */
+    byPatient(patientId: string): Promise<Photo[]>
+    /** Immagine a piena risoluzione. */
+    image(id: string): Promise<Blob | undefined>
+    thumb(id: string): Promise<Blob | undefined>
+    add(input: PhotoInput): Promise<Photo>
+    update(photo: Photo): Promise<Photo>
+    remove(id: string): Promise<void>
+  }
+  settings: {
+    get(): Promise<Settings>
+    save(settings: Settings): Promise<void>
+  }
+  backup: {
+    /** Backup completo, cifrato. */
+    exportAll(): Promise<BackupFile>
+    /**
+     * Sostituisce TUTTI i dati (e la cassaforte) con quelli del backup.
+     * Serve la frase segreta o la chiave di recupero valida quando è stato fatto.
+     */
+    importAll(
+      file: BackupFile,
+      secret: { passphrase: string } | { recoveryKey: string; newPassphrase: string },
+    ): Promise<void>
+    wipe(): Promise<void>
+    isEmpty(): Promise<boolean>
+  }
+  /** Notifica ogni modifica ai dati; ritorna la funzione per smettere di ascoltare. */
+  subscribe(listener: () => void): () => void
+}
