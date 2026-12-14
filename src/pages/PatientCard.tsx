@@ -377,10 +377,10 @@ function LatestPerio({ visits }: { visits: Visit[] }) {
   return (
     <section className="box stack-sm">
       <div className="row-between">
-        <p className="eyebrow">Sondaggio · {formatDate(now.date)}</p>
+        <p className="eyebrow">Sondaggio · {formatDate(now.date)}{before && mode === 'compare' ? ` vs ${formatDate(before.date)}` : ''}</p>
         {before && (
           <button type="button" className="btn btn-ghost small" onClick={() => setMode(mode === 'depth' ? 'compare' : 'depth')}>
-            {mode === 'depth' ? `Confronta con ${formatDate(before.date)}` : 'Mostra profondità'}
+            {mode === 'depth' ? 'Confronta' : 'Profondità'}
           </button>
         )}
       </div>

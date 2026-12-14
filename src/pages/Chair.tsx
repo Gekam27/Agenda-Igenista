@@ -107,11 +107,17 @@ export function Chair() {
     setDirty(true)
   }, [])
 
-  const persist = useCallback(async (f: Partial<Visit>) => {
-    const v = await store.visits.save({ ...(f as Visit), id: savedId.current ?? f.id, notes: f.notes ?? '', perio: hasPerioData(f.perio) ? f.perio : undefined })
-    savedId.current = v.id
-    setSaved(true)
-    return v
+  // I salvataggi vanno in fila: così il primo crea la visita e i successivi la aggiornano.
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
+  const persist = useCallback((f: Partial<Visit>) => {
+    const run = queue.current.catch(() => {}).then(async () => {
+      const v = await store.visits.save({ ...(f as Visit), id: savedId.current ?? f.id, notes: f.notes ?? '', perio: hasPerioData(f.perio) ? f.perio : undefined })
+      savedId.current = v.id
+      setSaved(true)
+      return v
+    })
+    queue.current = run
+    return run
   }, [])
 
   // Salvataggio automatico 1,5 s dopo l'ultima modifica.

@@ -97,23 +97,22 @@ export function PerioEditor({
       <PerioSummary chart={chart} previous={canCompare ? previous : undefined} />
 
       <div className="perio-pad box stack-sm">
-        <div className="row-between">
-          <p className="strong" aria-live="polite">
-            Dente <span className="serif" style={{ fontSize: '1.4em' }}>{cur.tooth}</span> · {tooth.missing ? 'assente' : siteName(cur.site)}
-          </p>
-          <div className="row" style={{ gap: 4 }}>
-            {[0, 1, 2, 3, 4, 5].map((s) => (
-              <button
-                key={s}
-                type="button"
-                className={`perio-site-chip${s === cur.site ? ' active' : ''}`}
-                onClick={() => setCur({ ...cur, site: s })}
-                aria-label={`Sito ${siteName(s)}: ${tooth.pd[s] ?? 'vuoto'}`}
-              >
-                {tooth.pd[s] ?? '·'}
-              </button>
-            ))}
-          </div>
+        <p className="strong perio-where" aria-live="polite">
+          Dente <span className="serif perio-tooth">{cur.tooth}</span> {tooth.missing ? 'assente' : siteName(cur.site)}
+        </p>
+        <div className="perio-sites" role="group" aria-label="Siti del dente">
+          {[0, 1, 2, 3, 4, 5].map((s) => (
+            <button
+              key={s}
+              type="button"
+              className={`perio-site-chip${s === cur.site ? ' active' : ''}${s === 3 ? ' gap' : ''}`}
+              onClick={() => setCur({ ...cur, site: s })}
+              aria-label={`Sito ${siteName(s)}: ${tooth.pd[s] ?? 'vuoto'}`}
+            >
+              <span className="small muted">{SITE_LABELS[s]}</span>
+              {tooth.pd[s] ?? '·'}
+            </button>
+          ))}
         </div>
         <div className="perio-keys">
           {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => (
@@ -125,7 +124,7 @@ export function PerioEditor({
         <div className="perio-actions">
           <button type="button" className="btn" onClick={back}>Indietro</button>
           <button type="button" className={`btn ${lastBop ? 'btn-bop-on' : ''}`} onClick={toggleBop}>
-            {lastBop ? 'Sanguina ✓' : 'Sanguina'}{last ? ` (${last.tooth} ${SITE_LABELS[last.site]})` : ''}
+            Sanguina{last ? ` ${last.tooth} ${SITE_LABELS[last.site]}` : ''}{lastBop ? ' ✓' : ''}
           </button>
           <button type="button" className="btn" onClick={() => put(null)}>Salta</button>
           <button type="button" className="btn" onClick={toggleMissing}>{tooth.missing ? 'Dente presente' : 'Dente assente'}</button>
@@ -154,10 +153,16 @@ function StatCell({ value, label, before }: { value: string; label: string; befo
   )
 }
 
+function sameTeeth(previous: Chart, now: Chart | undefined): Chart {
+  const measured = Object.entries(now?.teeth ?? {}).filter(([, t]) => !t.missing && t.pd.some((v) => v != null)).map(([k]) => k)
+  return { teeth: Object.fromEntries(measured.filter((k) => previous.teeth[k]).map((k) => [k, previous.teeth[k]])) }
+}
+
 export function PerioSummary({ chart, previous }: { chart?: Chart; previous?: Chart }) {
   const s: PerioStats = perioStats(chart)
   if (!s.sites) return null
-  const p = previous ? perioStats(previous) : undefined
+  // Se il sondaggio di oggi è ancora parziale, il "prima" conta solo gli stessi denti.
+  const p = previous ? perioStats(sameTeeth(previous, chart)) : undefined
   const cmp = previous ? comparePerio(chart, previous) : undefined
   return (
     <div className="stack-sm">
