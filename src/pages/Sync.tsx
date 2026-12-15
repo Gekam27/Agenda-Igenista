@@ -11,6 +11,7 @@ import {
   verifyTotp,
   type AuthStep,
 } from '../sync/cloud'
+import { NoCloudDataError } from '../sync/engine'
 import { onSyncStatus, resolveRestore, syncEngine, syncNow, syncStatus, type SyncStatus } from '../sync'
 import { Sheet, useToast } from '../ui/Feedback'
 import { useAsyncAction } from '../ui/hooks'
@@ -254,6 +255,23 @@ function LinkSheet({ onClose }: { onClose: () => void }) {
 
 /** Dal primo avvio: "uso già l'app su un altro dispositivo". */
 export function JoinFromCloud({ onCancel, onDone }: { onCancel: () => void; onDone: () => void }) {
+  const [empty, setEmpty] = useState(false)
+  if (empty)
+    return (
+      <div className="stack">
+        <h1 className="title">Il cloud è ancora vuoto</h1>
+        <p className="soft">
+          L'accesso è riuscito, ma nessun dispositivo ha ancora caricato l'agenda. Fai così:
+        </p>
+        <ol className="soft" style={{ paddingLeft: '1.2em', display: 'grid', gap: 8 }}>
+          <li>Sul dispositivo che ha già i dati (di solito il telefono) apri Altro › Impostazioni › <strong>Telefono, iPad e computer</strong> › <strong>Attiva la sincronizzazione</strong>.</li>
+          <li>Aspetta che dica «Sincronizzazione attiva».</li>
+          <li>Torna qui e scegli di nuovo «Uso già l'app su un altro dispositivo».</li>
+        </ol>
+        <p className="muted small">Se invece questo è il primo dispositivo, torna indietro, scegli la frase segreta e attiva la sincronizzazione dalle impostazioni.</p>
+        <button type="button" className="btn btn-primary" onClick={() => { setEmpty(false); onCancel() }}>Ho capito, torna indietro</button>
+      </div>
+    )
   return (
     <div className="stack">
       <h1 className="title">Collega questo dispositivo</h1>
@@ -261,10 +279,19 @@ export function JoinFromCloud({ onCancel, onDone }: { onCancel: () => void; onDo
         Accedi con l'account del cloud usato sull'altro dispositivo (telefono, iPad o computer). Poi ti chiederemo la frase segreta di quel dispositivo:
         i dati si scaricano e si aprono solo qui.
       </p>
+      <p className="muted small">Prima attiva la sincronizzazione sul dispositivo che ha già i dati.</p>
       <CloudLogin
         allowSignUp={false}
         onDone={async (email) => {
-          await syncEngine.adoptRemoteVault(await supabaseRemote(), email)
+          try {
+            await syncEngine.adoptRemoteVault(await supabaseRemote(), email)
+          } catch (e) {
+            if (e instanceof NoCloudDataError) {
+              setEmpty(true)
+              return
+            }
+            throw e
+          }
           onDone()
         }}
       />

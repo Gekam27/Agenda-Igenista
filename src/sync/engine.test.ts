@@ -173,3 +173,12 @@ describe('ripristino di un backup con la sincronizzazione attiva', () => {
     expect((await a.getMeta())?.restorePending).toBe(false)
   })
 })
+
+describe('cloud vuoto', () => {
+  it('un nuovo dispositivo su un account vuoto riceve un errore riconoscibile', async () => {
+    const { NoCloudDataError } = await import('./engine')
+    const store = createDexieStore({ dbName: `sync-vuoto-${Date.now()}`, fastKdfForTests: true })
+    const engine = createSyncEngine(store, { allowTestKdf: true })
+    await expect(engine.adoptRemoteVault(new FakeCloud().remote())).rejects.toBeInstanceOf(NoCloudDataError)
+  })
+})
