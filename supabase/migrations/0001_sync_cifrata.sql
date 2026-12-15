@@ -37,7 +37,8 @@ create table if not exists public.records (
 create index if not exists records_owner_rev on public.records (owner_id, rev);
 
 create or replace function public.records_before_write() returns trigger
-language plpgsql set search_path = '' as $$
+-- security definer: gli utenti non hanno accesso diretto alla sequenza sync_rev.
+language plpgsql security definer set search_path = '' as $$
 begin
   if tg_op = 'UPDATE' then
     if new.owner_id <> old.owner_id or new.tbl <> old.tbl or new.id <> old.id then
