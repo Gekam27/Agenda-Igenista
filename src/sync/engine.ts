@@ -71,6 +71,14 @@ export class RestorePendingError extends Error {
   }
 }
 
+/** L'account esiste ma nessun dispositivo ha ancora caricato la sua agenda. */
+export class NoCloudDataError extends Error {
+  constructor() {
+    super("Nel cloud non c'è ancora nessuna agenda: attiva prima la sincronizzazione sul dispositivo che ha i dati.")
+    this.name = 'NoCloudDataError'
+  }
+}
+
 export type LinkResult = 'uploaded' | 'joined' | 'other-vault'
 
 export interface SyncResult {
@@ -152,7 +160,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
    */
   async function adoptRemoteVault(remote: SyncRemote, email?: string): Promise<void> {
     const rv = await remote.getVault()
-    if (!rv) throw new Error('Su questo account non ci sono ancora dati.')
+    if (!rv) throw new NoCloudDataError()
     validateKdf(rv.record?.kdf, !!opts.allowTestKdf)
     if (rv.record.id !== 'vault' || typeof rv.record.dekByPassphrase !== 'string') {
       throw new Error('Dati del cloud non validi.')
