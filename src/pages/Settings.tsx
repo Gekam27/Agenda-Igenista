@@ -11,7 +11,7 @@ import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { storageStatus } from '../platform/storage'
 import { DEFAULT_RECALL_MESSAGE, DEFAULT_RECALL_MONTHS } from '../domain/recalls'
-import { speak, speechAvailable, useItalianVoices, voiceGender } from '../ui/speech'
+import { hasGoodVoice, pickVoice, speak, speechAvailable, useItalianVoices, voiceGender, voiceQuality } from '../ui/speech'
 import { createPasskey, isCancel, passkeySupport, PasskeyUnsupportedError } from '../platform/passkey'
 import { SyncSection } from './Sync'
 import { syncNow } from '../sync'
@@ -111,21 +111,34 @@ function Voice({ s, save }: { s: AppSettings; save: (p: Partial<AppSettings>) =>
       <label className="field">
         <span>Voce</span>
         {voices.length ? (
-          <select className="input" value={s.voiceURI ?? voices[0].voiceURI} onChange={(e) => save({ voiceURI: e.target.value })}>
+          <select className="input" value={pickVoice(voices, s.voiceURI)?.voiceURI ?? ''} onChange={(e) => save({ voiceURI: e.target.value })}>
             {voices.map((v) => {
               const g = voiceGender(v)
-              return <option key={v.voiceURI} value={v.voiceURI}>{v.name}{g ? ` · ${g}` : ''}{v.localService ? '' : ' · online'}</option>
+              const q = voiceQuality(v)
+              const tag = [g, q === 'premium' ? 'Premium' : q === 'migliorata' ? 'migliorata' : q === 'robotica' ? 'robotica' : '', v.localService ? '' : 'online'].filter(Boolean)
+              return <option key={v.voiceURI} value={v.voiceURI}>{v.name.replace(/\s*\((enhanced|premium|migliorata)\)/i, '')}{tag.length ? ` · ${tag.join(' · ')}` : ''}</option>
             })}
           </select>
         ) : (
           <p className="soft">Nessuna voce italiana trovata su questo dispositivo.</p>
         )}
       </label>
-      <p className="muted small">
-        Le voci sono quelle installate sul telefono. Per averne altre (per esempio Luca, maschile, o Federica e Paola):
-        su iPhone apri Impostazioni › Accessibilità › Contenuto letto ad alta voce › Voci › Italiano e scarica quelle
-        che vuoi; su Android Impostazioni › Sintesi vocale. Poi riapri l’app.
-      </p>
+      {!hasGoodVoice(voices) ? (
+        <div className="callout callout-neutral">
+          <p className="callout-title">Per una voce più naturale</p>
+          <p className="small">
+            Le voci sono quelle del telefono e quella di base suona metallica. Su iPhone apri <strong>Impostazioni ›
+            Accessibilità › Contenuto letto ad alta voce › Voci › Italiano</strong> e scarica una voce
+            <strong> Premium</strong> o <strong>Migliorata</strong> (per esempio Federica, Alice o Luca, maschile).
+            Poi chiudi e riapri l’app: la sceglie da sola.
+          </p>
+        </div>
+      ) : (
+        <p className="muted small">
+          Le voci Premium e Migliorate sono in cima. Per altre voci: su iPhone Impostazioni › Accessibilità › Contenuto
+          letto ad alta voce › Voci › Italiano; su Android Impostazioni › Sintesi vocale.
+        </p>
+      )}
       <label className="field">
         <span>Velocità: {rate === 1 ? 'normale' : rate < 1 ? 'più lenta' : 'più veloce'}</span>
         <input type="range" min={0.8} max={1.3} step={0.05} value={rate} onChange={(e) => save({ voiceRate: Number(e.target.value) })} />

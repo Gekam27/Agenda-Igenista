@@ -24,13 +24,49 @@ export function voiceGender(v: SpeechSynthesisVoice): VoiceGender {
   return undefined
 }
 
-/** Voci italiane: prima quelle locali (offline), poi le altre. Senza doppioni di nome. */
+// Voci "Eloquence" di Apple: suono sintetico anni '90, mai come scelta automatica.
+const ROBOTIC = ['eddy', 'flo', 'grandma', 'grandpa', 'nonna', 'nonno', 'reed', 'rocko', 'sandy', 'shelley']
+
+export type VoiceQuality = 'premium' | 'migliorata' | 'standard' | 'robotica'
+
+/** Qualità della voce, da nome e identificativo (iOS/macOS: …voice.premium… / …voice.enhanced…). */
+export function voiceQuality(v: SpeechSynthesisVoice): VoiceQuality {
+  const id = `${v.voiceURI} ${v.name}`.toLowerCase()
+  if (/premium/.test(id)) return 'premium'
+  if (/enhanced|migliorat|neural|natural|naturale|wavenet|online/.test(id)) return 'migliorata'
+  if (/eloquence/.test(id) || ROBOTIC.some((r) => new RegExp(`\\b${r}\\b`).test(v.name.toLowerCase()))) return 'robotica'
+  return 'standard'
+}
+
+const RANK: Record<VoiceQuality, number> = { premium: 0, migliorata: 1, standard: 2, robotica: 3 }
+
+/** Voci italiane, dalla migliore: Premium, Migliorata, standard, robotiche. A parità, prima le locali. */
 export function italianVoices(): SpeechSynthesisVoice[] {
   if (!speechAvailable()) return []
   const it = window.speechSynthesis.getVoices().filter((v) => v.lang?.toLowerCase().replace('_', '-').startsWith('it'))
-  const sorted = [...it.filter((v) => v.localService), ...it.filter((v) => !v.localService)]
   const seen = new Set<string>()
-  return sorted.filter((v) => (seen.has(v.name) ? false : (seen.add(v.name), true)))
+  return it
+    .filter((v) => (seen.has(v.voiceURI) ? false : (seen.add(v.voiceURI), true)))
+    .sort((a, b) => RANK[voiceQuality(a)] - RANK[voiceQuality(b)] || Number(b.localService) - Number(a.localService))
+}
+
+const baseName = (v: SpeechSynthesisVoice) => v.name.toLowerCase().split(/[\s(]/)[0]
+
+/**
+ * La voce da usare: quella scelta, ma se della stessa voce c'è una versione
+ * migliore (es. "Alice" scelta e poi scaricata "Alice Migliorata") usa la migliore.
+ * Senza scelta: la migliore disponibile.
+ */
+export function pickVoice(voices: SpeechSynthesisVoice[], voiceURI?: string): SpeechSynthesisVoice | undefined {
+  const chosen = voices.find((x) => x.voiceURI === voiceURI)
+  if (!chosen) return voices[0]
+  const better = voices.find((x) => baseName(x) === baseName(chosen) && RANK[voiceQuality(x)] < RANK[voiceQuality(chosen)])
+  return better ?? chosen
+}
+
+/** C'è almeno una voce italiana Premium o Migliorata? */
+export function hasGoodVoice(voices: SpeechSynthesisVoice[]): boolean {
+  return voices.some((v) => RANK[voiceQuality(v)] <= 1)
 }
 
 /** Le voci arrivano in ritardo su alcuni browser: si aggiorna con "voiceschanged". */
@@ -85,7 +121,7 @@ export function speak(text: string, opts: SpeakOptions = {}): () => void {
   if (synth.speaking || synth.pending) synth.cancel()
   synth.resume() // Chrome/Android a volte resta in pausa
   const voices = italianVoices()
-  const voice = voices.find((x) => x.voiceURI === opts.voiceURI) ?? voices[0]
+  const voice = pickVoice(voices, opts.voiceURI)
   const rate = Math.min(1.3, Math.max(0.8, opts.rate ?? 1))
   const chunks = chunkText(text)
   let ended = false
