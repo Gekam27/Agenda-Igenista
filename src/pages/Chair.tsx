@@ -189,8 +189,24 @@ export function Chair() {
     navigate(-1)
   }
 
+  const notesRef = useRef<HTMLTextAreaElement>(null)
+  const [keyboardTip, setKeyboardTip] = useState(false)
+
   const startDictation = () => {
     if (dict.listening) return dict.stop()
+    // iPhone/iPad (Safari) non sa riconoscere la voce solo sul telefono dentro una pagina web:
+    // si apre subito la tastiera sulle note, il cui microfono (dettatura di iOS) lavora sul telefono.
+    // Il focus deve avvenire qui, dentro il tocco, altrimenti iOS non mostra la tastiera.
+    if (!dict.supported) {
+      const el = notesRef.current
+      if (el) {
+        el.focus()
+        const end = el.value.length
+        el.setSelectionRange(end, end)
+      }
+      setKeyboardTip(true)
+      return
+    }
     if (!localStorage.getItem(ACK_KEY)) return setAskDictation(true)
     dict.start()
   }
@@ -251,10 +267,16 @@ export function Chair() {
             </svg>
             {dict.preparing ? 'Scarico l’italiano sul telefono…' : dict.listening ? 'Sto ascoltando… tocca per fermare' : 'Detta le note'}
           </button>
+          {keyboardTip && !dict.supported && (
+            <p className="soft chair-soft" role="status">
+              Tocca il microfono in basso sulla tastiera e parla: la dettatura di iPhone lavora sul telefono. Di’ “punto”, “virgola”, “a capo”.
+            </p>
+          )}
           {dict.listening && dict.interim && <p className="chair-interim">{dict.interim}</p>}
           {dict.error && <p className="error-text chair-soft">{dict.error}</p>}
 
           <textarea
+            ref={notesRef}
             className="input chair-notes"
             rows={6}
             value={form.notes ?? ''}
