@@ -247,6 +247,25 @@ describe('foto e documenti', () => {
     expect(await bytes(await b.store.photos.image(photo.id))).toEqual(new Uint8Array([7, 7]))
   })
 
+  it('la modifica dei dati di un documento senza cambiare il file arriva sull’altro telefono (file locale riusato)', async () => {
+    const { store, passphrase, cloud, a } = await twoDevices()
+    const doc = await store.docs.save({ title: 'Polizza', category: 'assicurazione', date: '2026-01-01', expires: '2026-12-31', file: img(4, 4, 4), fileName: 'p.pdf' })
+    await a.link(cloud.remote())
+    const b = await secondDevice(cloud, passphrase)
+    await b.engine.sync(cloud.remote())
+    await new Promise((r) => setTimeout(r, 5))
+    // Solo titolo e scadenza: nessun file nuovo.
+    await store.docs.save({ id: doc.id, title: 'Polizza RC rinnovata', category: 'assicurazione', date: '2026-01-01', expires: '2027-12-31' })
+    await a.sync(cloud.remote())
+    const res = await b.engine.sync(cloud.remote())
+    expect(res.deferred).toBe(0)
+    const got = await b.store.docs.get(doc.id)
+    expect(got?.title).toBe('Polizza RC rinnovata')
+    expect(got?.expires).toBe('2027-12-31')
+    expect(got?.fileName).toBe('p.pdf')
+    expect(await bytes(await b.store.docs.file(doc.id))).toEqual(new Uint8Array([4, 4, 4]))
+  })
+
   it('una foto cancellata qui ma modificata dopo su un altro telefono non perde i file nel cloud', async () => {
     const { store, passphrase, cloud, a } = await twoDevices()
     const p = await store.patients.save({ firstName: 'Anna', lastName: 'Prova', studioIds: [] })
