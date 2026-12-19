@@ -80,6 +80,8 @@ Alternative scartate:
 
 ### P3. File sostituiti in contemporanea: il file di chi vince può essere sovrascritto
 
+> **Aggiornamento:** implementato con percorsi per versione, doppia scrittura in transizione, pulizia con attesa (ora del server, stato del cloud) e riparazione automatica. Dettagli: [FILE-IMMUTABILI.md](FILE-IMMUTABILI.md).
+
 Confermato (`it.fails` "due telefoni sostituiscono lo stesso file…"). I file stanno in un percorso
 unico per record (`<utente>/<id>/image`), quindi l'invio del telefono che perde può arrivare dopo e
 sovrascrivere il file di chi vince. Il record resta in attesa per sempre sugli altri telefoni: non

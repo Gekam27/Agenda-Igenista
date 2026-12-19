@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createDexieStore } from '../data/dexieStore'
 import { freshStore } from '../test/helpers'
-import { createSyncEngine } from './engine'
+import { LEGACY_BLOB_WRITE, createSyncEngine } from './engine'
 import { FakeCloud } from './fakeRemote'
 
 let n = 0
@@ -21,6 +21,8 @@ async function secondDevice(cloud: FakeCloud, passphrase: string) {
   return { store, engine }
 }
 afterEach(() => vi.restoreAllMocks())
+/** File di una foto viva nel cloud: la versione immutabile (2) e, in transizione, il percorso vecchio (2). */
+const FILES = LEGACY_BLOB_WRITE ? 4 : 2
 
 describe('ripristino e rimozioni di file in sospeso', () => {
   it('R1: ripristino di un backup dopo una rimozione di file fallita: i file della foto ripristinata restano nel cloud', async () => {
@@ -49,7 +51,7 @@ describe('ripristino e rimozioni di file in sospeso', () => {
     expect(await store.photos.get(photo.id)).toBeTruthy()
 
     // La foto è viva nel cloud: i suoi file devono esserci, e un altro telefono deve riceverla.
-    expect([...cloud.blobs.keys()].filter((k) => k.includes(photo.id))).toHaveLength(2)
+    expect([...cloud.blobs.keys()].filter((k) => k.includes(photo.id))).toHaveLength(FILES)
     const b = await secondDevice(cloud, passphrase)
     await b.engine.sync(cloud.remote())
     expect(await b.store.photos.get(photo.id)).toBeTruthy()
@@ -79,10 +81,10 @@ describe('ripristino e rimozioni di file in sospeso', () => {
     await b.engine.sync(cloud.remote())
     await b.store.backup.importAll(backupB, { passphrase })
     await b.engine.resolveRestore(cloud.remote(), 'backup')
-    expect([...cloud.blobs.keys()].filter((k) => k.includes(photo.id))).toHaveLength(2)
+    expect([...cloud.blobs.keys()].filter((k) => k.includes(photo.id))).toHaveLength(FILES)
     // A sincronizza con la rete tornata: riceve la foto viva, poi toglie i file "orfani".
     await a.sync(cloud.remote())
     expect(await store.photos.get(photo.id)).toBeTruthy()
-    expect([...cloud.blobs.keys()].filter((k) => k.includes(photo.id))).toHaveLength(2)
+    expect([...cloud.blobs.keys()].filter((k) => k.includes(photo.id))).toHaveLength(FILES)
   })
 })
