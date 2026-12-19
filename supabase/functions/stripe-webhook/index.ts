@@ -31,12 +31,23 @@ Deno.serve(async (req) => {
   const sb = adminClient()
   // Si "prenota" l'evento prima di elaborarlo: con due consegne simultanee solo una
   // riesce a inserire la riga e procede (l'altra risponde "già elaborato").
+  // Una prenotazione mai completata da più di 10 minuti (funzione morta) si riprende.
   const { data: claimed, error: claimError } = await sb
     .from('stripe_events')
     .upsert({ id: event.id, type: event.type }, { onConflict: 'id', ignoreDuplicates: true })
     .select('id')
   if (claimError) return new Response('errore, riprova', { status: 500 })
-  if (!claimed?.length) return new Response('già elaborato', { status: 200 })
+  if (!claimed?.length) {
+    const { data: retaken, error: retakeError } = await sb
+      .from('stripe_events')
+      .update({ received_at: new Date().toISOString() })
+      .eq('id', event.id)
+      .is('processed_at', null)
+      .lt('received_at', new Date(Date.now() - 10 * 60 * 1000).toISOString())
+      .select('id')
+    if (retakeError) return new Response('errore, riprova', { status: 500 })
+    if (!retaken?.length) return new Response('già elaborato', { status: 200 })
+  }
 
   const prices = priceTableFromEnv((n) => Deno.env.get(n))
   try {
@@ -97,5 +108,6 @@ Deno.serve(async (req) => {
     await sb.from('stripe_events').delete().eq('id', event.id)
     return new Response('errore, riprova', { status: 500 })
   }
+  await sb.from('stripe_events').update({ processed_at: new Date().toISOString() }).eq('id', event.id)
   return new Response('ok', { status: 200 })
 })
