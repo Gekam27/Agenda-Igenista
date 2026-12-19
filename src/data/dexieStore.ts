@@ -79,11 +79,21 @@ export interface StoredConflict {
   winnerVer?: string
   /** La riga persa così com'era (con il suo payload cifrato), senza file. */
   lostRow?: Record<string, unknown>
+  /**
+   * Foto/documenti: il file della versione persa è conservato col conflitto (campi
+   * image e thumb della riga locale, cifrati con la chiave di quella versione; nel cloud
+   * in <uid>/conflicts/<id>/). Solo finché il conflitto è aperto.
+   */
+  file?: boolean
   resolution?: ConflictView['resolution']
 }
 
-/** Quante versioni precedenti si ricordano. Oltre, un conflitto vero resta riconosciuto; al massimo se ne segnala uno in più. */
-const ANC_MAX = 32
+/**
+ * Quante versioni precedenti si ricordano. Le versioni mai uscite dal telefono non
+ * entrano (vedi lineIn), quindi bastano per molti giri di modifiche tra dispositivi;
+ * oltre, un conflitto vero resta riconosciuto e al massimo se ne segnala uno in più.
+ */
+const ANC_MAX = 128
 const newVer = () => toB64Url(randomBytes(9))
 /** Una nuova versione che discende da `prev`. */
 export function lineage(prev?: Lineage, extra: string[] = []): Required<Lineage> {
@@ -122,6 +132,8 @@ export interface OutboxEntry {
   /** Solo per le cancellazioni: discendenza della lapide (viaggia cifrata con essa). */
   ver?: string
   anc?: string[]
+  /** Versione della riga che un invio ha già letto (può essere arrivata al cloud): vedi lineIn. */
+  sent?: string
 }
 
 /** Stato della sincronizzazione su questo telefono (id fisso 'sync'). */
@@ -186,9 +198,9 @@ export class AgendaDB extends Dexie {
     })
     // v6: versioni parallele conservate dalla sincronizzazione (conflitti da rivedere).
     this.version(6).stores({
-      conflicts: 'id, [tbl+recordId]',
+      conflicts: 'id, [tbl+recordId], status',
       // Solo locale (mai sincronizzata né nei backup): ultima cancellazione nota per record.
-      graves: '[tbl+id]',
+      graves: '[tbl+id], at',
     })
   }
 }
@@ -208,7 +220,7 @@ const PLAIN: Record<string, readonly string[]> = {
   ecm: ['date'],
   deadlines: ['due'],
   docs: ['date'],
-  conflicts: ['tbl', 'recordId', 'status'],
+  conflicts: ['tbl', 'recordId', 'status', 'file'],
 }
 /** Tabelle con file cifrati a parte (campi image e thumb, ognuno con la sua chiave per file). */
 export const BLOB_TABLES = ['photos', 'docs']
@@ -294,13 +306,24 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   function track(tbl: string, id: string, at = nowIso(), lin?: Lineage) {
     return db.outbox.put({ tbl, id, at, ...(lin ?? {}) })
   }
+  /**
+   * Discendenza della nuova versione di un record, da calcolare DENTRO la transazione
+   * della scrittura (con outbox). Se la versione precedente non è mai uscita dal
+   * telefono (in coda e mai letta da un invio), nessun altro può averla vista: non
+   * entra tra le antenate. Così cento salvataggi automatici non riempiono la lista.
+   */
+  async function lineIn(tbl: string, id: string, prev?: Lineage, extra: string[] = []): Promise<Required<Lineage>> {
+    if (!prev?.ver) return lineage(prev, extra)
+    const p = await db.outbox.get([tbl, id])
+    return lineage(p && p.sent !== prev.ver ? { anc: prev.anc } : prev, extra)
+  }
   async function removeIn(table: 'appointments' | 'visits' | 'photos' | 'payments' | 'ecm' | 'deadlines' | 'docs', id: string) {
     await db.transaction('rw', db[table], db.outbox, async () => {
       const prev = await db[table].get(id)
       await db[table].delete(id)
       // La lapide è sempre più recente della versione che cancella (vedi nextStamp)
       // e ne discende (vedi lineage): così le modifiche parallele si riconoscono.
-      await track(table, id, nextStamp(prev?.updatedAt), prev ? lineage(prev) : undefined)
+      await track(table, id, nextStamp(prev?.updatedAt), prev ? await lineIn(table, id, prev) : undefined)
     })
     changed()
   }
@@ -322,7 +345,10 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     const { payload, ver: _ver, anc: _anc, ...plain } = row
     const secret = await decryptJson<Record<string, unknown>>(vault.key(), payload, aad(table, row.id))
     const out: Record<string, unknown> = { ...secret, ...plain }
-    if (BLOB_TABLES.includes(table)) {
+    // Righe scritte da versioni vecchie dell'app possono avere ver/anc dentro il payload.
+    delete out.ver
+    delete out.anc
+    if (BLOB_TABLES.includes(table) || table === 'conflicts') {
       delete out.image
       delete out.thumb
       delete out.fileKey
@@ -364,9 +390,10 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     const record = stamp<T>(draft, existing)
     // Le proprietà undefined non vanno nel payload.
     const clean = JSON.parse(JSON.stringify(record)) as T
-    const row = { ...(await encode(table, clean)), ...lineage(existing, extraAnc) }
+    const enc = await encode(table, clean)
     await db.transaction('rw', db[table], db.outbox, async () => {
-      await db[table].put(row)
+      const cur = (await db[table].get(record.id)) as Row | undefined
+      await db[table].put({ ...enc, ...(await lineIn(table, record.id, cur, extraAnc)) })
       await track(table, record.id, record.updatedAt)
     })
     changed()
@@ -436,41 +463,58 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       // File nuovo: chiave nuova.
       const rawKey = randomBytes(32)
       const fileKey = await importRawKey(rawKey)
-      row = { ...(await encode('docs', { ...clean, fileKey: toB64Url(rawKey) })), ...lineage(old) } as PhotoRow
+      row = (await encode('docs', { ...clean, fileKey: toB64Url(rawKey) })) as PhotoRow
       rawKey.fill(0)
       row.image = await encryptBytes(fileKey, new Uint8Array(await input.file.arrayBuffer()), aad('docs', id, 'image'))
       const thumb = input.thumb ? new Uint8Array(await input.thumb.arrayBuffer()) : new Uint8Array(0)
       row.thumb = await encryptBytes(fileKey, thumb, aad('docs', id, 'thumb'))
     } else {
-      row = { ...old!, ...(await encode('docs', { ...clean, fileKey: prevMeta!.fileKey })), ...lineage(old) } as PhotoRow
+      row = { ...old!, ...(await encode('docs', { ...clean, fileKey: prevMeta!.fileKey })) } as PhotoRow
     }
     await db.transaction('rw', db.docs, db.outbox, async () => {
-      await db.docs.put(row)
+      await db.docs.put({ ...row, ...(await lineIn('docs', id, old)) })
       await track('docs', id, now)
     })
     changed()
     return meta
   }
 
-  /** La versione persa di un conflitto diventa la nuova versione attuale (discende da entrambe). */
-  async function restoreVersion(tbl: string, recordId: string, lostRow: Row, lostVer?: string) {
-    const lost = await decode<Record<string, unknown>>(tbl, lostRow)
-    const extra = lostVer ? [lostVer] : []
+  /**
+   * La versione persa di un conflitto diventa la nuova versione attuale. Discende sia
+   * da lei sia dalla versione che l'aveva superata (`extra`): sugli altri telefoni non
+   * è una modifica parallela e non crea un nuovo conflitto.
+   */
+  async function restoreVersion(tbl: string, recordId: string, lostRow: Row, extra: string[], file?: { image: Uint8Array<ArrayBuffer>; thumb: Uint8Array<ArrayBuffer> }) {
     if (tbl === 'photos' || tbl === 'docs') {
-      // Solo i dati (didascalia, titolo…): il file resta quello attuale.
       const cur = await db[tbl].get(recordId)
-      if (!cur) throw new Error('Il file non esiste più su questo dispositivo: non si può ripristinare questa versione.')
-      const secret = await decryptJson<Record<string, unknown>>(vault.key(), cur.payload, aad(tbl, recordId))
-      const keep = tbl === 'docs' ? { mime: secret.mime, fileName: secret.fileName, size: secret.size } : { mime: secret.mime }
-      const next = { ...lost, ...keep, id: recordId, createdAt: cur.createdAt, updatedAt: nextStamp(cur.updatedAt), fileKey: secret.fileKey }
-      const enc = await encode(tbl, JSON.parse(JSON.stringify(next)) as typeof next)
+      const lostSecret = await decryptJson<Record<string, unknown>>(vault.key(), lostRow.payload, aad(tbl, recordId))
+      let next: Record<string, unknown>
+      let bytes: { image: Uint8Array<ArrayBuffer>; thumb: Uint8Array<ArrayBuffer> }
+      if (file) {
+        // Il file della versione persa è stato conservato: torna tutto, file compreso.
+        const { payload: _p, ver: _v, anc: _a, image: _i, thumb: _t, ...plain } = lostRow
+        next = { ...lostSecret, ...plain }
+        bytes = file
+      } else {
+        // Solo i dati (didascalia, titolo…): il file resta quello attuale.
+        if (!cur) throw new Error('Il file non esiste più su questo dispositivo: non si può ripristinare questa versione.')
+        const secret = await decryptJson<Record<string, unknown>>(vault.key(), cur.payload, aad(tbl, recordId))
+        const keep = tbl === 'docs' ? { mime: secret.mime, fileName: secret.fileName, size: secret.size } : { mime: secret.mime }
+        const { payload: _p, ver: _v, anc: _a, image: _i, thumb: _t, ...plain } = lostRow
+        next = { ...lostSecret, ...plain, ...keep, fileKey: secret.fileKey }
+        bytes = { image: cur.image, thumb: cur.thumb }
+      }
+      next = { ...next, id: recordId, createdAt: cur?.createdAt ?? lostRow.createdAt, updatedAt: nextStamp(cur?.updatedAt ?? lostRow.updatedAt) }
+      const enc = await encode(tbl, JSON.parse(JSON.stringify(next)) as { id: string })
       await db.transaction('rw', db[tbl], db.outbox, async () => {
-        await db[tbl].put({ ...cur, ...enc, ...lineage(cur, extra) })
-        await track(tbl, recordId, next.updatedAt)
+        const now = await db[tbl].get(recordId)
+        await db[tbl].put({ ...enc, ...bytes, ...(await lineIn(tbl, recordId, now, extra)) } as PhotoRow)
+        await track(tbl, recordId, next.updatedAt as string)
       })
       changed()
       return
     }
+    const lost = await decode<Record<string, unknown>>(tbl, lostRow)
     const { createdAt: _c, updatedAt: _u, ...draft } = lost
     await saveIn(tbl as 'visits', { ...(draft as object), id: recordId } as Draft<Visit>, extra)
   }
@@ -482,7 +526,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       const prev = (await db.table(tbl).get(id)) as Row | undefined
       if (!prev) return
       await db.table(tbl).delete(id)
-      await track(tbl, id, nextStamp(prev.updatedAt), lineage(prev))
+      await track(tbl, id, nextStamp(prev.updatedAt), await lineIn(tbl, id, prev))
     })
     changed()
   }
@@ -547,12 +591,12 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         await db.transaction('rw', [db.patients, ...tables.map((t) => db[t]), db.outbox], async () => {
           for (const t of tables) {
             // Ogni cancellazione va in coda, così sparisce anche dagli altri telefoni.
-            for (const row of (await range(db[t]).toArray()) as Row[]) await track(t, row.id, nextStamp(row.updatedAt), lineage(row))
+            for (const row of (await range(db[t]).toArray()) as Row[]) await track(t, row.id, nextStamp(row.updatedAt), await lineIn(t, row.id, row))
             await range(db[t]).delete()
           }
           const prev = await db.patients.get(id)
           await db.patients.delete(id)
-          await track('patients', id, nextStamp(prev?.updatedAt), prev ? lineage(prev) : undefined)
+          await track('patients', id, nextStamp(prev?.updatedAt), prev ? await lineIn('patients', id, prev) : undefined)
         })
         changed()
       },
@@ -664,7 +708,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         const next = { ...photo, updatedAt: nextStamp(row.updatedAt), fileKey: secret.fileKey }
         const enc = await encode('photos', JSON.parse(JSON.stringify(next)) as typeof next)
         await db.transaction('rw', db.photos, db.outbox, async () => {
-          await db.photos.put({ ...row, ...enc, ...lineage(row) })
+          await db.photos.put({ ...row, ...enc, ...(await lineIn('photos', row.id, row)) })
           await track('photos', row.id, next.updatedAt)
         })
         changed()
@@ -752,18 +796,18 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     conflicts: {
       async list(o) {
         vault.key()
-        const rows = await db.conflicts.toArray()
+        const rows = o?.includeResolved ? await db.conflicts.toArray() : await db.conflicts.where('status').equals('open').toArray()
         const out: ConflictView[] = []
         for (const r of rows) {
           const c = await decode<StoredConflict>('conflicts', r)
           if (c.status !== 'open' && !o?.includeResolved) continue
           const lost = c.lostRow ? await decode<Record<string, unknown>>(c.tbl, c.lostRow as Row).catch(() => undefined) : undefined
-          out.push({ id: c.id, tbl: c.tbl, recordId: c.recordId, kind: c.kind, status: c.status, lostAt: c.lostAt, lost, resolution: c.resolution })
+          out.push({ id: c.id, tbl: c.tbl, recordId: c.recordId, kind: c.kind, status: c.status, lostAt: c.lostAt, lost, hasFile: !!c.file, resolution: c.resolution })
         }
         return out.sort((a, b) => b.lostAt.localeCompare(a.lostAt))
       },
       async count() {
-        return db.conflicts.filter((r) => r.status === 'open').count()
+        return db.conflicts.where('status').equals('open').count()
       },
       async resolve(id, choice) {
         vault.key()
@@ -774,7 +818,10 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         if (choice === 'apply-lost') {
           if (c.kind === 'edit') {
             if (!c.lostRow) throw new Error('Versione non disponibile.')
-            await restoreVersion(c.tbl, c.recordId, c.lostRow as Row, c.lostVer)
+            const f = row as Row & { image?: Uint8Array<ArrayBuffer>; thumb?: Uint8Array<ArrayBuffer> }
+            const file = c.file && f.image && f.thumb ? { image: f.image, thumb: f.thumb } : undefined
+            if (c.file && !file) throw new Error('Il file di questa versione non è ancora arrivato su questo dispositivo: riprova dopo la sincronizzazione.')
+            await restoreVersion(c.tbl, c.recordId, c.lostRow as Row, [c.lostVer, c.winnerVer].filter((v): v is string => !!v), file)
           } else {
             await removeAny(c.tbl, c.recordId)
           }
@@ -806,8 +853,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           for (const t of ENCRYPTED_TABLES) {
             const rows = (await db.table(t).toArray()) as Row[]
             tables[t] =
-              BLOB_TABLES.includes(t)
-                ? (rows as PhotoRow[]).map((r) => ({ ...r, image: toB64Url(r.image), thumb: toB64Url(r.thumb) }))
+              BLOB_TABLES.includes(t) || t === 'conflicts'
+                ? (rows as PhotoRow[]).map((r) => (r.image ? { ...r, image: toB64Url(r.image), thumb: toB64Url(r.thumb) } : r))
                 : rows
           }
           tables.settings = await db.settings.toArray()
@@ -869,8 +916,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           for (const t of ENCRYPTED_TABLES) {
             const rows = tables[t] ?? []
             await db.table(t).bulkPut(
-              BLOB_TABLES.includes(t)
-                ? rows.map((r) => ({ ...r, image: fromB64Url(r.image as string), thumb: fromB64Url(r.thumb as string) }))
+              BLOB_TABLES.includes(t) || t === 'conflicts'
+                ? rows.map((r) => (typeof r.image === 'string' ? { ...r, image: fromB64Url(r.image), thumb: fromB64Url(r.thumb as string) } : r))
                 : rows,
             )
           }

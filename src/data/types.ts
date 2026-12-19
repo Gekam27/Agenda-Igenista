@@ -446,8 +446,10 @@ export interface ConflictView {
   status: 'open' | 'resolved'
   /** Quando è avvenuta la versione persa (o la cancellazione persa). */
   lostAt: string
-  /** La versione superata, decifrata (solo per `edit`; per foto/documenti solo i dati, il file resta quello attuale). */
+  /** La versione superata, decifrata (solo per `edit`; per foto/documenti solo i dati: il file c'è se `hasFile`). */
   lost?: Record<string, unknown>
+  /** Foto/documenti: anche il file della versione persa è conservato e torna con "applica". */
+  hasFile?: boolean
   /** Come è stato risolto. */
   resolution?: 'keep-current' | 'apply-lost'
 }

@@ -15,7 +15,7 @@
  * download di tutto ciò che è cambiato dopo l'ultimo "rev" visto.
  */
 import type { AgendaStore, Lineage, OutboxEntry, StoredConflict, SyncMetaRow } from '../data/dexieStore'
-import { BLOB_TABLES, SYNC_TABLES } from '../data/dexieStore'
+import { BLOB_TABLES, SYNC_TABLES, lineage } from '../data/dexieStore'
 import { aad, decryptBytes, decryptJson, encryptJson, fromB64Url, importRawKey } from '../data/crypto/crypto'
 import { newId, nextStamp } from '../data/util'
 import { validateKdf, type VaultRecord } from '../data/crypto/vault'
@@ -160,6 +160,8 @@ function shareable(rec: VaultRecord): VaultRecord {
 
 const t = (iso: string | undefined) => (iso ? Date.parse(iso) : 0)
 const blobPath = (uid: string, id: string, which: 'image' | 'thumb') => `${uid}/${id}/${which}`
+/** File della versione persa di una foto/documento, conservato col suo conflitto. */
+const conflictBlobPath = (uid: string, id: string, which: 'image' | 'thumb') => `${uid}/conflicts/${id}/${which}`
 
 export interface SyncEngineOptions {
   /** Solo test: accetta i parametri Argon2id leggeri. */
@@ -281,9 +283,9 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         await adoptRemoteVault(remote, meta.email)
         return 'locked'
       }
-      await db.transaction('rw', [...SYNC_TABLES.map((tb) => db.table(tb)), db.outbox, db.syncMeta], async () => {
+      await db.transaction('rw', [...SYNC_TABLES.map((tb) => db.table(tb)), db.outbox, db.syncMeta, db.graves], async () => {
         stillPending(await db.syncMeta.get('sync'))
-        await Promise.all([...SYNC_TABLES.map((tb) => db.table(tb).clear()), db.outbox.clear()])
+        await Promise.all([...SYNC_TABLES.map((tb) => db.table(tb).clear()), db.outbox.clear(), db.graves.clear()])
         // vaultUpdatedAt vuoto: la cassaforte del cloud (frase segreta attuale) torna qui.
         await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false, deferred: [], skipped: undefined, orphanBlobs: [], linkId: newId() } as SyncMetaRow)
       })
@@ -321,15 +323,26 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       // Nel frattempo (scansione del cloud) si può aver scelto "cloud", scollegato o ricollegato.
       stillPending(await db.syncMeta.get('sync'))
       for (const tb of SYNC_TABLES) {
+        if (tb === 'conflicts') {
+          // I conflitti non si sostituiscono: si uniscono (risolto vince su aperto, vedi
+          // applyConflictRow). Partono con la loro ora, non con quella del ripristino.
+          const rows = (await db.conflicts.toArray()) as LocalRow[]
+          await db.outbox.bulkPut(rows.map((r) => ({ tbl: tb, id: r.id as string, at: r.updatedAt! })))
+          for (const r of rows) alive.delete(`${tb}:${r.id}`)
+          continue
+        }
         await db.table(tb).toCollection().modify({ updatedAt: now })
         const keys = (await db.table(tb).toCollection().primaryKeys()) as string[]
         await db.outbox.bulkPut(keys.map((id) => ({ tbl: tb, id, at: now })))
         for (const k of keys) alive.delete(`${tb}:${k}`)
       }
-      // Lapidi per ciò che il backup non contiene.
-      await db.outbox.bulkPut([...alive.values()].map((r) => ({ tbl: r.tbl, id: r.id, at: now })))
+      // Conflitti nel cloud che il backup non ha: si scaricano (sono già oltre il cursore).
+      const keep = [...alive.values()].filter((r) => r.tbl === 'conflicts')
+      // Lapidi per ciò che il backup non contiene (mai per i conflitti: sono le versioni perse).
+      await db.outbox.bulkPut([...alive.values()].filter((r) => r.tbl !== 'conflicts').map((r) => ({ tbl: r.tbl, id: r.id, at: now })))
       await db.outbox.put({ tbl: 'vault', id: 'vault', at: now })
-      await db.syncMeta.put({ ...meta, cursor, restorePending: false, deferred: [], skipped: undefined } as SyncMetaRow)
+      const deferred = keep.map(({ tbl, id, updatedAt, deleted, payload, rev }) => ({ tbl, id, updatedAt, deleted, payload, rev, reason: 'conflitto da unire dopo il ripristino' }))
+      await db.syncMeta.put({ ...meta, cursor, restorePending: false, deferred, skipped: undefined } as SyncMetaRow)
     })
     store.notifyChanged()
     await running?.catch(() => undefined)
@@ -398,9 +411,30 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     })
   }
 
+  /**
+   * Modifiche in coda scritte prima dell'aggiornamento (senza discendenza): ricevono
+   * una versione propria prima di partire. Nessun altro può averle viste, quindi se
+   * perdono contro una modifica parallela vengono conservate come conflitto. Le righe
+   * non in coda restano senza versione (non sono mai parallele: niente conflitti finti).
+   */
+  async function adoptLegacyPending(run: Run) {
+    const legacy = (await db.outbox.toArray()).filter((e) => SYNC_TABLES.includes(e.tbl) && e.tbl !== 'conflicts')
+    for (const e of legacy) {
+      await db.transaction('rw', db.table(e.tbl), db.outbox, db.syncMeta, async () => {
+        await checkRun(run)
+        const cur = await db.outbox.get([e.tbl, e.id])
+        if (!cur) return
+        const row = (await db.table(e.tbl).get(e.id)) as LocalRow | undefined
+        if (row && !row.ver) await db.table(e.tbl).put({ ...row, ...lineage() })
+        else if (!row && !cur.ver) await db.outbox.put({ ...cur, ...lineage() })
+      })
+    }
+  }
+
   async function push(remote: SyncRemote, run: Run): Promise<number> {
     const link = run.link
     const uid = remote.userId()
+    await adoptLegacyPending(run)
     const all = (await db.outbox.toArray()).filter((e) => SYNC_TABLES.includes(e.tbl))
     // Un gruppo per tabella: se il cloud rifiuta una tabella nuova, le altre passano lo stesso.
     const groups = new Map<string, OutboxEntry[]>()
@@ -425,12 +459,17 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     for (let i = 0; i < entries.length; i += PUSH_BATCH) {
       const batch = entries.slice(i, i + PUSH_BATCH)
       const out: Omit<RemoteRecord, 'rev'>[] = []
+      const resolvedFiles: string[] = []
       for (const e of batch) {
         // Riga letta solo se il giro è ancora valido: dopo un ripristino una riga "mancante"
         // diventerebbe una lapide e cancellerebbe il record nel cloud.
-        const row = (await db.transaction('r', db.table(e.tbl), db.syncMeta, async () => {
+        const row = (await db.transaction('rw', db.table(e.tbl), db.syncMeta, db.outbox, async () => {
           await checkRun(run)
-          return db.table(e.tbl).get(e.id)
+          const r = (await db.table(e.tbl).get(e.id)) as LocalRow | undefined
+          // Da qui questa versione può arrivare al cloud: le versioni successive la terranno tra le antenate.
+          const cur = await db.outbox.get([e.tbl, e.id])
+          if (r?.ver && cur && cur.sent !== r.ver) await db.outbox.put({ ...cur, sent: r.ver })
+          return r
         })) as Record<string, unknown> | undefined
         if (!row) {
           // I file nel cloud NON si tolgono qui: se il server rifiuta la lapide perché
@@ -442,20 +481,33 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
           continue
         }
         const { image, thumb, ...rest } = row
+        const withFile = BLOB_TABLES.includes(e.tbl) || (e.tbl === 'conflicts' && image instanceof Uint8Array)
         if (BLOB_TABLES.includes(e.tbl)) {
           await remote.putBlob(blobPath(uid, e.id, 'image'), image as Uint8Array<ArrayBuffer>)
           await remote.putBlob(blobPath(uid, e.id, 'thumb'), thumb as Uint8Array<ArrayBuffer>)
+        } else if (withFile) {
+          await remote.putBlob(conflictBlobPath(uid, e.id, 'image'), image as Uint8Array<ArrayBuffer>)
+          await remote.putBlob(conflictBlobPath(uid, e.id, 'thumb'), thumb as Uint8Array<ArrayBuffer>)
+        }
+        // Conflitto risolto: il file della versione persa non serve più nel cloud.
+        if (e.tbl === 'conflicts' && row.file && row.status === 'resolved') {
+          resolvedFiles.push(conflictBlobPath(uid, e.id, 'image'), conflictBlobPath(uid, e.id, 'thumb'))
         }
         out.push({
           tbl: e.tbl,
           id: e.id,
           updatedAt: (row.updatedAt as string) || e.at,
           deleted: false,
-          payload: await encryptJson(run.key, BLOB_TABLES.includes(e.tbl) ? rest : row, aad(`sync:${e.tbl}`, e.id)),
+          payload: await encryptJson(run.key, withFile ? rest : row, aad(`sync:${e.tbl}`, e.id)),
         })
       }
       await remote.push(out)
       for (const e of batch) await removeIfUnchanged(e, run)
+      if (resolvedFiles.length) {
+        // Se non si riesce, si riprova con gli altri file orfani al prossimo giro.
+        const orphans = (await getMeta())?.orphanBlobs ?? []
+        await remote.removeBlobs(resolvedFiles).catch(() => patchMeta(run.link, { orphanBlobs: [...new Set([...orphans, ...resolvedFiles])] }))
+      }
       n += out.length
     }
     return n
@@ -531,19 +583,23 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
   const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
   /**
-   * Applica un record del cloud. Decifrare e scaricare i file è asincrono e fuori
-   * transazione: nel frattempo l'utente (o un'altra scheda) può scrivere. Per
-   * questo la decisione si rifà DENTRO la transazione finale, rileggendo riga e
-   * coda: una modifica locale più recente non viene mai sovrascritta né tolta dalla coda.
+   * La versione che perde (`loser`) va conservata come conflitto?
+   * - Entrambe con discendenza: sì se `loser` non è tra le antenate di `winner`
+   *   (scritta senza averla vista).
+   * - `loser` senza discendenza (modifica fatta prima dell'aggiornamento dell'app):
+   *   sì se era ancora in coda, cioè di sicuro mai vista da nessuno.
+   * - `winner` senza discendenza (scritta da una versione vecchia dell'app): sì,
+   *   per prudenza. Al massimo un conflitto in più finché ci sono app vecchie.
    */
-  /** `loser` è stata scritta senza vedere `winner`? (versione non tra le sue antenate) */
-  function parallel(loser: Lineage | undefined, winner: Lineage | undefined): boolean {
-    return !!loser?.ver && !!winner?.ver && loser.ver !== winner.ver && !(winner.anc ?? []).includes(loser.ver)
+  function parallel(loser: Lineage | undefined, winner: Lineage | undefined, loserPending = false): boolean {
+    if (!loser?.ver) return loserPending
+    if (!winner?.ver) return true
+    return loser.ver !== winner.ver && !(winner.anc ?? []).includes(loser.ver)
   }
 
-  /** Id del conflitto uguale su ogni dispositivo che lo rileva: niente doppioni. */
-  async function conflictId(tbl: string, id: string, lostVer: string, kind: string): Promise<string> {
-    const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`conflict:${tbl}:${id}:${lostVer}:${kind}`)))
+  /** Id del conflitto uguale su ogni dispositivo che lo rileva: niente doppioni. Dipende solo dalla versione persa. */
+  async function conflictId(tbl: string, id: string, lostVer: string): Promise<string> {
+    const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`conflict:${tbl}:${id}:${lostVer}`)))
     h[6] = (h[6] & 0x0f) | 0x50
     h[8] = (h[8] & 0x3f) | 0x80
     const x = [...h.slice(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join('')
@@ -553,16 +609,20 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
   interface ConflictDraft {
     kind: StoredConflict['kind']
     lostAt: string
-    lostVer: string
-    winnerVer: string
-    winnerAt: string
+    lostVer?: string
+    winnerVer?: string
     lostRow?: LocalRow
+    /** Foto/documenti: il file della versione persa (cifrato con la sua chiave). */
+    file?: { image: Uint8Array; thumb: Uint8Array }
   }
 
   async function buildConflict(tbl: string, recordId: string, c: ConflictDraft) {
-    const id = await conflictId(tbl, recordId, c.lostVer, c.kind)
-    // Ore uguali su ogni dispositivo: una risoluzione (nextStamp) vince sempre su una nuova rilevazione.
-    const at = t(c.lostAt) > t(c.winnerAt) ? c.lostAt : c.winnerAt
+    // Versione senza discendenza (app vecchia): la si riconosce dall'ora, uguale ovunque.
+    const lostVer = c.lostVer ?? `senza-versione:${c.lostAt}`
+    const id = await conflictId(tbl, recordId, lostVer)
+    // Ora fissa per quella versione persa, uguale su ogni dispositivo: una risoluzione
+    // (nextStamp) è sempre più recente di qualunque nuova rilevazione dello stesso conflitto.
+    const at = c.lostAt
     const rec: StoredConflict = {
       id,
       createdAt: at,
@@ -572,23 +632,44 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       kind: c.kind,
       status: 'open',
       lostAt: c.lostAt,
-      lostVer: c.lostVer,
-      winnerVer: c.winnerVer,
+      lostVer,
+      ...(c.winnerVer ? { winnerVer: c.winnerVer } : {}),
       ...(c.lostRow ? { lostRow: withoutBlobs(c.lostRow) } : {}),
+      ...(c.file ? { file: true } : {}),
     }
-    return store.encodeRow('conflicts', JSON.parse(JSON.stringify(rec)) as StoredConflict & Record<string, unknown>)
+    const row = (await store.encodeRow('conflicts', JSON.parse(JSON.stringify(rec)) as StoredConflict & Record<string, unknown>)) as LocalRow
+    if (c.file) {
+      row.image = c.file.image
+      row.thumb = c.file.thumb
+    }
+    return row
   }
 
   /** Conserva il conflitto (se non c'è già) e lo mette in coda per gli altri dispositivi. Dentro una transazione con conflicts e outbox. */
-  async function putConflict(row: Awaited<ReturnType<typeof buildConflict>>) {
-    if (await db.conflicts.get(row.id)) return
-    await db.conflicts.put(row)
-    await db.outbox.put({ tbl: 'conflicts', id: row.id, at: row.updatedAt })
+  async function putConflict(row: LocalRow & { id?: unknown }) {
+    const id = row.id as string
+    if (await db.conflicts.get(id)) return
+    await db.conflicts.put(row as never)
+    await db.outbox.put({ tbl: 'conflicts', id, at: row.updatedAt! })
     touched = true
     conflictsQueued = true
   }
 
-  const same = (a: LocalRow | undefined, b: LocalRow | undefined) => a?.updatedAt === b?.updatedAt && a?.ver === b?.ver && a?.payload === b?.payload
+  /** Chiave del file di una riga di foto/documento (dal suo payload cifrato). */
+  async function fileKeyOf(tbl: string, id: string, row: LocalRow | undefined): Promise<string | undefined> {
+    if (!row?.payload) return undefined
+    const s = await decryptJson<{ fileKey?: string }>(vault.key(), row.payload, aad(tbl, id)).catch(() => undefined)
+    return s?.fileKey
+  }
+
+  /** Il file della versione locale che perde va conservato? (cancellata o file diverso nella vincente) */
+  async function lostFile(tbl: string, id: string, local: LocalRow | undefined, winner: LocalRow | undefined) {
+    if (!BLOB_TABLES.includes(tbl) || !local?.image || !local.thumb) return undefined
+    if (winner && (await fileKeyOf(tbl, id, local)) === (await fileKeyOf(tbl, id, winner))) return undefined
+    return { image: local.image, thumb: local.thumb }
+  }
+
+  const same = (a: LocalRow | undefined, b: LocalRow | undefined) => a?.updatedAt === b?.updatedAt && a?.ver === b?.ver && a?.payload === b?.payload && a?.status === b?.status
   const samePending = (a: OutboxEntry | undefined, b: OutboxEntry | undefined) => a?.at === b?.at && a?.ver === b?.ver
 
   /**
@@ -602,10 +683,103 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
    */
   async function apply(remote: SyncRemote, link: string, r: RemoteRecord): Promise<boolean> {
     for (let attempt = 0; ; attempt++) {
-      const res = await applyOnce(remote, link, r)
+      const res = r.tbl === 'conflicts' ? await applyConflictRow(remote, link, r) : await applyOnce(remote, link, r)
       if (res !== 'retry') return res
       if (attempt >= 4) throw new Error('Dati cambiati durante la sincronizzazione, riprovo.')
     }
+  }
+
+  /**
+   * Un conflitto arrivato dal cloud. "Risolto" vince sempre su "aperto", qualunque sia
+   * l'ora: un conflitto risolto non si riapre mai (né per una rilevazione tardiva su un
+   * altro telefono, né per un backup vecchio). Se la versione risolta è la meno recente,
+   * la si rimanda con un'ora nuova così vince anche nel cloud.
+   */
+  async function applyConflictRow(remote: SyncRemote, link: string, r: RemoteRecord): Promise<boolean | 'retry'> {
+    const local0 = (await db.conflicts.get(r.id)) as LocalRow | undefined
+    const pending0 = await db.outbox.get(['conflicts', r.id])
+    const key = vault.key()
+    let row: LocalRow | undefined
+    if (!r.deleted) {
+      try {
+        row = await decryptJson<LocalRow>(key, r.payload, aad('sync:conflicts', r.id))
+      } catch {
+        throw new DeferError('contenuto illeggibile')
+      }
+      if (!row || row.id !== r.id) throw new DeferError('record del cloud non coerente')
+    }
+    const rank = (x: LocalRow | undefined) => (x?.status === 'resolved' ? 1 : 0)
+    const localAt = [local0?.updatedAt, pending0?.at].filter(Boolean).sort().pop()
+    let take: boolean
+    let requeue = false
+    if (!local0) take = r.deleted ? !!pending0 && remoteWins(r, undefined, pending0) : true
+    else if (row && rank(row) !== rank(local0)) {
+      take = rank(row) > rank(local0)
+      requeue = true
+    } else take = remoteWins(r, local0, pending0)
+
+    if (!take) {
+      // Si tiene il risolto locale; se il cloud ha un'ora uguale o più recente, va rimandato.
+      if (!requeue || (localAt && t(localAt) > t(r.updatedAt) && pending0)) return false
+      return db.transaction('rw', db.conflicts, db.outbox, db.syncMeta, async () => {
+        const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
+        if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
+        const local = (await db.conflicts.get(r.id)) as LocalRow | undefined
+        if (!same(local, local0) || !samePending(await db.outbox.get(['conflicts', r.id]), pending0)) return 'retry' as const
+        const at = nextStamp(localAt && t(localAt) > t(r.updatedAt) ? localAt : r.updatedAt)
+        await db.conflicts.put({ ...local!, updatedAt: at } as never)
+        await db.outbox.put({ tbl: 'conflicts', id: r.id, at })
+        touched = true
+        return false
+      })
+    }
+
+    if (row && local0 && !requeue && sameJson(withoutBlobs(local0), row)) return false
+    // Conflitto aperto con file: il file si scarica (o si riusa quello già qui).
+    if (row?.file && row.status === 'open') {
+      if (local0?.image && local0.thumb) {
+        row.image = local0.image
+        row.thumb = local0.thumb
+      } else {
+        // tbl e recordId sono tra i campi in chiaro della riga, il resto nel payload.
+        const c = { ...(await decryptJson<StoredConflict>(key, row.payload!, aad('conflicts', r.id))), tbl: row.tbl as string, recordId: row.recordId as string }
+        const fileKey = await fileKeyOf(c.tbl, c.recordId, c.lostRow as LocalRow)
+        try {
+          const uid = remote.userId()
+          const [image, thumb] = await Promise.all([remote.getBlob(conflictBlobPath(uid, r.id, 'image')), remote.getBlob(conflictBlobPath(uid, r.id, 'thumb'))])
+          if (!image || !thumb || !fileKey) throw new Error('mancante')
+          const k = await importRawKey(fromB64Url(fileKey))
+          await decryptBytes(k, image, aad(c.tbl, c.recordId, 'image'))
+          await decryptBytes(k, thumb, aad(c.tbl, c.recordId, 'thumb'))
+          row.image = image
+          row.thumb = thumb
+        } catch {
+          throw new DeferError('file del conflitto non ancora disponibile')
+        }
+      }
+    }
+    return db.transaction('rw', db.conflicts, db.outbox, db.syncMeta, async () => {
+      const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
+      if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
+      const local = (await db.conflicts.get(r.id)) as LocalRow | undefined
+      const pending = await db.outbox.get(['conflicts', r.id])
+      if (!same(local, local0) || !samePending(pending, pending0)) return 'retry' as const
+      touched = true
+      if (r.deleted) {
+        if (pending) await db.outbox.delete(['conflicts', r.id])
+        if (local) await db.conflicts.delete(r.id)
+        return !!local
+      }
+      let out = row!
+      if (requeue && localAt && t(localAt) >= t(r.updatedAt)) {
+        // Il risolto arrivato è meno recente dell'aperto che c'era: lo si rimanda più nuovo.
+        const at = nextStamp(localAt)
+        out = { ...out, updatedAt: at }
+        await db.outbox.put({ tbl: 'conflicts', id: r.id, at })
+      } else if (pending) await db.outbox.delete(['conflicts', r.id])
+      await db.conflicts.put(out as never)
+      return true
+    })
   }
 
   async function applyOnce(remote: SyncRemote, link: string, r: RemoteRecord): Promise<boolean | 'retry'> {
@@ -613,8 +787,6 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     const local0 = (await table.get(r.id)) as LocalRow | undefined
     const pending0 = await db.outbox.get([r.tbl, r.id])
     const wins = remoteWins(r, local0, pending0)
-    const tracked = r.tbl !== 'conflicts'
-    if (!wins && !tracked) return false
     // Fuori dai try: se l'app si blocca a metà giro è un errore vero, non un record illeggibile.
     const key = vault.key()
 
@@ -644,13 +816,13 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
 
     if (!wins) {
       // Vince la versione locale. Quella remota va conservata se era parallela.
-      if (!parallel(rLin, lLin) || (r.deleted && !local0)) return false
+      // (Una versione remota senza discendenza che perde non si può riconoscere: vedi docs.)
+      if (!rLin?.ver || !parallel(rLin, lLin) || (r.deleted && !local0)) return false
       const conflict = await buildConflict(r.tbl, r.id, {
         kind: r.deleted ? 'deleted-elsewhere' : 'edit',
         lostAt: r.updatedAt,
-        lostVer: rLin!.ver!,
-        winnerVer: lLin!.ver!,
-        winnerAt: local0?.updatedAt ?? pending0!.at,
+        lostVer: rLin.ver,
+        winnerVer: lLin?.ver,
         lostRow: r.deleted ? undefined : row,
       })
       return db.transaction('rw', table, db.outbox, db.syncMeta, db.conflicts, async () => {
@@ -677,15 +849,15 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     }
 
     // Vince la versione remota. Quella locale va conservata se era parallela.
-    let conflict: Awaited<ReturnType<typeof buildConflict>> | undefined
-    if (tracked && parallel(lLin, rLin) && (local0 || !r.deleted)) {
+    let conflict: LocalRow | undefined
+    if (parallel(lLin, rLin, !!pending0) && (local0 || !r.deleted)) {
       conflict = await buildConflict(r.tbl, r.id, {
         kind: local0 ? 'edit' : 'deleted-here',
         lostAt: local0?.updatedAt ?? pending0?.at ?? grave0!.at,
-        lostVer: lLin!.ver!,
-        winnerVer: rLin!.ver!,
-        winnerAt: r.updatedAt,
+        lostVer: lLin?.ver,
+        winnerVer: rLin?.ver,
         lostRow: local0,
+        file: await lostFile(r.tbl, r.id, local0, row),
       })
     }
 
@@ -699,10 +871,8 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       if (reusedFrom && !same(local, reusedFrom)) return 'retry' as const
       if (conflict) await putConflict(conflict)
       // Lo stato locale ora è quello del cloud: si ricorda la sua cancellazione, o nessuna.
-      if (tracked) {
-        if (r.deleted && rLin?.ver) await db.graves.put({ tbl: r.tbl, id: r.id, at: r.updatedAt, ver: rLin.ver, anc: rLin.anc ?? [] })
-        else await db.graves.delete([r.tbl, r.id])
-      }
+      if (r.deleted && rLin?.ver) await db.graves.put({ tbl: r.tbl, id: r.id, at: r.updatedAt, ver: rLin.ver, anc: rLin.anc ?? [] })
+      else await db.graves.delete([r.tbl, r.id])
       if (r.deleted) {
         if (pending) await db.outbox.delete([r.tbl, r.id])
         if (!local) return false
