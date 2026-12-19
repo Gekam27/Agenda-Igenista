@@ -77,3 +77,30 @@ describe('notesAsText', () => {
     expect(notesAsText('testo libero')).toBe('testo libero')
   })
 })
+
+describe('dettatura senza punteggiatura', () => {
+  it('va a capo prima delle parole che aprono una frase nuova', () => {
+    const out = tidyNotes(
+      'Placca interprossimale abbondante allora la paziente riferisce sensibilità al freddo tasche di 5 mm zona 36 ho fatto ultrasuoni e curette ' +
+        'Rimotivazione all’igiene domiciliare consigliato scovolino prossimo richiamo tra 4 mesi presenza di placca è stato applicato fluoro',
+    )
+    expect(out).toBe([
+      '**Quadro clinico**',
+      '- Placca interprossimale abbondante',
+      '- La paziente riferisce sensibilità al freddo',
+      '- **Tasche** di **5 mm** **zona 36**',
+      '- Presenza di placca',
+      '',
+      '**Trattamento eseguito**',
+      '- Ho fatto ultrasuoni e curette',
+      '- È stato applicato fluoro',
+      '',
+      '**Consigli al paziente**',
+      '- Rimotivazione all’igiene domiciliare',
+      '- Consigliato scovolino',
+      '',
+      '**Prossima volta**',
+      '- Prossimo richiamo tra **4 mesi**',
+    ].join('\n'))
+  })
+})

@@ -66,11 +66,26 @@ const CONNECTOR_SPLIT = /\s*(?:,\s*)?\b(?:e poi|poi|inoltre|dopodich[eé]|dopo d
 /** Dopo "e" o una virgola, una parola che apre una frase nuova va su una riga sua. */
 const CUE_SPLIT = /(?:,\s*|\s+e\s+)(?=(?:consigliat|raccomandat|applicat|eseguit|effettuat|rimotivat|istruit|spiegat|prossim|richiam|fissat|sanguinament|placca|tartaro|tasch)\w*)/gi
 
+/**
+ * Dettatura senza punteggiatura ("abbondante allora la paziente riferisce… consigliato scovolino prossimo richiamo"):
+ * si va a capo prima delle parole che aprono di solito una frase nuova, se la parola prima non le lega
+ * ("presenza di placca", "ho fatto", "è stato applicato" restano interi).
+ */
+const SOFT_SPLIT = new RegExp(
+  "(?<!(?<![\\p{L}])(?:di|del|della|dello|dei|delle|il|la|lo|le|gli|i|un|una|uno|al|alla|ai|da|dal|per|con|su|non|e|ed|è|ha|ho|hanno|viene|vengono|stato|stata|stati|molto|poco|senza|nessun|nessuna|ridotto|ridotta|prossimo|prossima|il|nel|nella))" +
+    "\\s+(?=(?:allora|ehm|ho\\s+(?:fatto|eseguito|applicato|consigliato|spiegato)|(?:è|sono)\\s+stat[oaie]\\s|rimotivazion|(?:presenza|assenza)\\s+di\\s|consigliat|raccomandat|applicat|eseguit|effettuat|rimotivat|istruit|spiegat|prossim[oa]\\s+(?:richiamo|seduta|volta|controllo|appuntamento)|richiamo\\s+tra|fatt[oa]\\s+(?!di\\b)|(?:la|il)\\s+paziente|sanguinament|placca|tartaro|tasch[ae])[\\p{L}]*)",
+  'giu',
+)
+
 function splitFragments(text: string): string[] {
   return text
+    .split('\n')
+    .filter((l) => !isHeading(l))
+    .join('\n')
     .split(/\n|(?<=[.;!?])\s+|(?<=[a-zàèéìòù%)])\.(?=[A-ZÀÈÉÌÒÙ])/)
     .flatMap((p) => p.split(CONNECTOR_SPLIT))
     .flatMap((p) => p.split(CUE_SPLIT))
+    .flatMap((p) => p.split(SOFT_SPLIT))
 }
 
 function cleanFragment(raw: string): string {

@@ -45,3 +45,39 @@ test('in poltrona: note, sondaggio e fine seduta', async ({ page }) => {
   }
   expect(errors).toEqual([])
 })
+
+/** "Sistema le note": il pastone dettato diventa sezioni, elenchi e grassetto, con anteprima e Annulla. */
+test('in poltrona: sistema le note', async ({ page }) => {
+  const errors = watchErrors(page)
+  await page.clock.setFixedTime(new Date('2026-12-14T08:30:00'))
+  await setUpVault(page)
+  await loadDemo(page)
+  await go(page, '#/')
+  await page.getByRole('link', { name: 'In poltrona' }).click()
+  const notes = page.getByRole('textbox', { name: 'Note della seduta' })
+  await page.getByRole('button', { name: 'Placca interprossimale abbondante' }).click()
+  const messy = ' allora la paziente riferisce sensibilità al freddo, tasche di 5 mm zona 36 e poi fatto ultrasuoni e curette e consigliato scovolino prossimo richiamo tra 4 mesi'
+  await notes.fill((await notes.inputValue()) + messy)
+  await page.getByRole('button', { name: 'Rimotivazione all’igiene domiciliare' }).click()
+  await notes.pressSequentially(' consigliato scovolino')
+
+  await page.getByRole('button', { name: 'Sistema le note' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Note riordinate' })
+  await expect(sheet.getByText('Quadro clinico')).toBeVisible()
+  await expect(sheet.locator('strong', { hasText: '5 mm' })).toBeVisible()
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/anteprima-${test.info().project.name}.png` })
+  await sheet.getByRole('button', { name: 'Usa questa versione' }).click()
+
+  // in poltrona le note ordinate si leggono già in ordine
+  await expect(page.locator('.chair-notes-view li')).toHaveCount(7)
+  await expect(page.locator('.chair-notes-view').getByText('Consigliato scovolino')).toHaveCount(1)
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/poltrona-${test.info().project.name}.png`, fullPage: true })
+  // Annulla riporta il testo di prima
+  await page.getByRole('button', { name: 'Annulla' }).click()
+  await expect(notes).toHaveValue(/allora la paziente/)
+  await page.getByRole('button', { name: 'Sistema le note' }).click()
+  await page.getByRole('dialog', { name: 'Note riordinate' }).getByRole('button', { name: 'Usa questa versione' }).click()
+  await page.getByRole('button', { name: 'Modifica il testo' }).click()
+  await expect(notes).toHaveValue(/^\*\*Quadro clinico\*\*/)
+  expect(errors).toEqual([])
+})
