@@ -10,8 +10,10 @@
 -- `proto` = il loro protocollo; chi non lo invia vale 1. I telefoni scrivono solo con
 -- upsert (insert … on conflict do update): il controllo sull'INSERT proposto ferma
 -- già una versione vecchia anche quando la riga esiste. Dopo un UPDATE il trigger
--- rimette `proto` a 0, così anche un UPDATE diretto senza la colonna vale 1.
--- (Sull'INSERT non si azzera: in un upsert EXCLUDED.proto deve restare quello inviato.)
+-- rimette `proto` a 0. (Sull'INSERT non si azzera: in un upsert EXCLUDED.proto deve
+-- restare quello inviato.) Limite noto: un UPDATE diretto senza `proto` su una riga
+-- appena INSERITA da una versione nuova passerebbe. Nessuna versione dell'app fa UPDATE
+-- diretti (solo upsert), quindi le versioni vecchie restano comunque fermate.
 --
 -- Oggi min_protocol = 1: nessuno viene rifiutato. Solo aggiunte, rieseguibile.
 -- Alzarlo: `update public.sync_config set min_protocol = N;` (solo dal pannello / service_role).

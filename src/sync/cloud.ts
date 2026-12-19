@@ -128,7 +128,10 @@ export async function supabaseRemote(): Promise<SyncRemote> {
     async minProtocol() {
       const { data, error } = await sb.from('sync_config').select('min_protocol').maybeSingle()
       if (error) {
-        if (/sync_config|does not exist|schema cache|PGRST205|42P01/i.test(`${error.message} ${(error as { code?: string }).code ?? ''}`)) {
+        // Solo "tabella inesistente" (migrazione 0014 non ancora eseguita); qualsiasi altro
+        // errore (rete, permessi) ferma la sincronizzazione invece di spegnere la protezione.
+        const code = (error as { code?: string }).code ?? ''
+        if (code === 'PGRST205' || code === '42P01' || /schema cache|does not exist/i.test(error.message)) {
           protoSupported = false
           return 1
         }

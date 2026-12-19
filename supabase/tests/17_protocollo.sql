@@ -40,7 +40,7 @@ select pg_temp.check(pg_temp.rejected($$insert into public.records (tbl, id, upd
   on conflict (owner_id, tbl, id) do update set updated_at = excluded.updated_at, payload = excluded.payload$$),
   'min 2: upsert di una versione vecchia rifiutato anche su una riga scritta da una nuova');
 select pg_temp.check(pg_temp.rejected($$update public.records set payload = 'v1.y' where id = 'bbbbbbbb-0000-4000-8000-000000000001'$$),
-  'min 2: update diretto senza proto rifiutato');
+  'min 2: update diretto senza proto rifiutato (riga già aggiornata almeno una volta)');
 select pg_temp.check(pg_temp.rejected($$insert into public.vaults (record, dek_check, updated_at) values ('{}', 'c', now())$$), 'min 2: cassaforte di una versione vecchia rifiutata');
 insert into public.records (tbl, id, updated_at, payload, proto) values ('patients', 'bbbbbbbb-0000-4000-8000-000000000002', '2026-12-19 11:00+00', 'v1.nuova2', 2)
   on conflict (owner_id, tbl, id) do update set updated_at = excluded.updated_at, payload = excluded.payload, proto = excluded.proto;
