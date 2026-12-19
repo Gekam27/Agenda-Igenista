@@ -20,7 +20,7 @@ Apri [il laboratorio](http://127.0.0.1:5184/). I pulsanti in alto limitano la la
 | [Colori](http://127.0.0.1:5184/?section=color&theme=dark&device=tablet) | Alterna i temi e osserva le coppie per azioni e avvisi. |
 | [Spazi e superfici](http://127.0.0.1:5184/?section=space&theme=light&device=desktop) | Confronta in scala reale misure, raggi e piani. |
 | [Componenti](http://127.0.0.1:5184/?section=components&theme=dark&device=mobile) | Seleziona uno studio, modifica un promemoria fittizio, spunta e ripristina il modulo. Al cambio di sezione si perdono le prove. |
-| [Oggi A e B](http://127.0.0.1:5184/?oggi=compare) | [Confronta le due proposte](oggi.md) con lo stesso [giorno di prova](playground/oggi/day.ts). |
+| [Oggi A, B e C](http://127.0.0.1:5184/?oggi=compare) | [Confronta le tre proposte](oggi.md) con lo stesso [giorno di prova](playground/oggi/day.ts). |
 
 I campioni utilizzano [esempi locali](playground/specimens.ts). Non inserire dati reali. I [quattro caratteri variabili](playground/fonts/README.md) sono inclusi con le licenze. Nessuna famiglia è stata scelta per l’app.
 

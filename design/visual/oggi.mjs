@@ -32,12 +32,12 @@ try {
       return route.abort()
     })
     for (const theme of ['light', 'dark'])
-      for (const v of ['a', 'b']) {
+      for (const v of ['a', 'b', 'c']) {
         await page.goto(origin + '/?oggi=' + v + '&theme=' + theme)
         await page.locator('.oggi.' + v).waitFor()
         await page.evaluate(() => document.fonts.ready)
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
-        const font = v === 'a' ? 'Source Sans 3' : 'Geist'
+        const font = v !== 'b' ? 'Source Sans 3' : 'Geist'
         const cdp = await page.context().newCDPSession(page)
         await cdp.send('DOM.enable')
         await cdp.send('CSS.enable')
@@ -84,9 +84,30 @@ try {
         if (device === 'mobile') {
           await page.locator('.prep-button').click()
           await page.screenshot({ path: path + '-prep.png' })
-          await page.locator('.prep-button').click()
+          if (v !== 'c') await page.locator('.prep-button').click()
         }
-        const first = page.locator('.row-head').first()
+        const inspector = v === 'c' && device !== 'mobile'
+        if (v === 'c') {
+          if (inspector) {
+            const row = page.locator('.row-head').nth(2)
+            const before = await row.boundingBox()
+            await row.click()
+            assert.deepEqual(await row.boundingBox(), before)
+            await page.locator('.detail-name').filter({ hasText: 'Bianca Maria De Santis' }).waitFor()
+            assert.equal(await page.getByRole('dialog').count(), 0)
+          } else {
+            await page.getByText('Settimana', { exact: true }).click()
+          }
+          await page.screenshot({ path: path + (inspector ? '-selected' : '-week') + '.png' })
+          if (!inspector) await page.getByText('Settimana', { exact: true }).click()
+          if (!inspector) await page.locator('.prep-button').click()
+          await page.getByRole('checkbox').first().check()
+          await page.screenshot({ path: path + '-checked.png' })
+          await page.getByRole('checkbox').first().uncheck()
+          if (!inspector) await page.locator('.prep-button').click()
+          if (inspector) await page.locator('.row-head').first().click()
+        }
+        const first = inspector ? page.locator('.detail-name') : page.locator('.row-head').first()
         await first.focus()
         await page.keyboard.press('Enter')
         const dialog = page.getByRole('dialog')
@@ -102,6 +123,7 @@ try {
         if (device === 'mobile') await page.locator('.prep-button').click()
         await page.getByRole('checkbox').first().check()
         await page.locator('.row-head').nth(1).click()
+        if (inspector) await page.getByText('Gestisci seduta').click()
         await page.getByRole('button', { name: 'Non presentato' }).click()
         await page.locator('.current').getByText('Bianca Maria De Santis').waitFor()
         await page.locator('.add').click()
@@ -123,7 +145,7 @@ try {
   await compare.goto(origin + '/?oggi=compare')
   for (const d of ['mobile', 'desktop', 'tablet']) {
     await compare.getByRole('button', { name: d, exact: true }).click()
-    for (const name of ['Nordic Editorial', 'Nordic Precision']) {
+    for (const name of ['Nordic Editorial', 'Nordic Precision', 'Nordic Clinical']) {
       const frame = compare.frameLocator('iframe[title="' + name + '"]')
       await frame.getByText('Marta Bellini', { exact: true }).first().waitFor()
       await frame

@@ -1,6 +1,6 @@
 # Oggi · Nordic Clinical
 
-Avvia `npm run design:dev` dalla radice. Apri [il confronto](http://127.0.0.1:5184/?oggi=compare), [A](http://127.0.0.1:5184/?oggi=a) o [B](http://127.0.0.1:5184/?oggi=b). Nel confronto puoi scegliere schermo, tema e scala. Il titolo apre la proposta a finestra intera. Le due simulazioni sono indipendenti. Ricaricando la pagina o cambiando tema si riparte dallo stato iniziale.
+Avvia `npm run design:dev` dalla radice. Apri [il confronto](http://127.0.0.1:5184/?oggi=compare), [A](http://127.0.0.1:5184/?oggi=a), [B](http://127.0.0.1:5184/?oggi=b) o [C](http://127.0.0.1:5184/?oggi=c). Nel confronto puoi scegliere schermo, tema e scala. Il titolo apre la proposta a finestra intera. Le tre simulazioni sono indipendenti. Ricaricando la pagina o cambiando tema si riparte dallo stato iniziale.
 
 ## Prova di lettura
 
@@ -33,3 +33,18 @@ Lo script misura i caratteri effettivamente disegnati da Chromium e verifica le 
 I sei scatti Alba sono nell’archivio della revisione. Per ricomporre le tavole a tre, copia la cartella `alba` dell’archivio in `design-artifacts/oggi/` prima della prova. Lo script non carica il codice di produzione. Le immagini sono candidate alla revisione umana e restano separate dalle baseline.
 
 Le immagini in chiaro e scuro sono state ispezionate in Chrome su macOS alle tre dimensioni. Dopo le due critiche indipendenti sono stati corretti il comando audio e la navigazione di A, il rilievo della prossima visita e la posizione dello studio in B e il primo promemoria su entrambi i telefoni. Restano da verificare dispositivi fisici, tecnologie assistive, ingrandimento del testo e audio reale.
+
+## C · Nordic Clinical
+
+Source Sans 3 è la preferenza provvisoria. Il margine petrolio indica la prossima seduta, il fondo salvia indica la selezione. Il testo delle avvertenze rimane nella riga e il pannello lo ripete. Il tratto e il tempo residuo permettono di ritrovare la prossima visita anche durante la consultazione di un altro appuntamento.
+
+- Sul telefono settimana e preparazioni si alternano. Il dettaglio sale dal basso e i moduli occupano lo schermo. A 390 × 844, anche con le tre preparazioni aperte, le due azioni rimangono sopra la navigazione.
+- Da 768 px la selezione aggiorna il pannello senza aprire un dialogo. Gestione e moduli usano un foglio laterale. Dopo la revisione indipendente la selezione lascia ferma la lista e la scadenza con la data è visibile su tablet e desktop.
+- Da 1100 px la barra laterale scorre indipendentemente. Per l’espansione prevedere gruppi Clinica (pazienti e richiami), Professione (amministrazione, ECM e documenti) e Contabilità (finanze e fisco). La prova mantiene le cinque destinazioni attuali. La colonna centrale ospita l’elenco, quella contestuale segue la selezione.
+- I confronti sono in `design-artifacts/oggi/confronto/abc-*.png`. In `c/` i suffissi `-selected`, `-checked` e `-week` mostrano la selezione, la preparazione e la settimana. Verifica visiva in Chrome, tre dimensioni, due temi. Restano aperte le prove con tastiera virtuale, lettore di schermo e testo ingrandito.
+
+### Esportazione AI · osservazione UX
+
+Lettura di `src/pages/AiExport.tsx` e `src/domain/aiExport.ts` su e6595cc. Il testo viene preparato localmente. Copia e condivisione sono azioni esplicite. La frase «sempre anonimo» contrasta con il successivo invito a verificare il filtro. Iniziali, età, orario e note possono rendere riconoscibile una persona. La domanda libera viene aggiunta al testo senza lo stesso filtro delle note.
+
+Proposta per una revisione futura vicino all’anteprima e ai comandi di uscita. «Abbiamo rimosso alcuni dati identificativi. Controlla note, orari e domanda prima di copiare o condividere. Chi riceve il testo potrebbe riconoscere una persona.» Mostrare anche ambito, intervallo e numero di persone. Nessun cambiamento al flusso o alle diciture in questa prova.

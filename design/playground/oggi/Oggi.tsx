@@ -18,6 +18,7 @@ import {
 } from './day'
 import { Icon, Twig, Wordmark } from './Icon'
 import './oggi.css'
+import './clinical.css'
 
 const tabs = { Oggi: 'today', Agenda: 'calendar', Pazienti: 'people', Recap: 'chart', Altro: 'more' } as const
 const initials = (v: Visit) =>
@@ -89,8 +90,19 @@ function Week({ offset, go }: { offset: number; go: (day: number) => void }) {
   )
 }
 
-export function Oggi({ variant, dark }: { variant: 'a' | 'b'; dark: boolean }) {
-  const a = variant === 'a'
+export function Oggi({ variant, dark }: { variant: 'a' | 'b' | 'c'; dark: boolean }) {
+  const clinical = variant === 'c'
+  const [wide, setWide] = useState(() => matchMedia('(min-width:768px)').matches)
+  useEffect(() => {
+    if (!clinical) return
+    const media = matchMedia('(min-width:768px)')
+    const update = () => setWide(media.matches)
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [clinical])
+  const inspect = clinical && wide
+  const a = variant === 'a' || (clinical && !wide)
+  const [week, setWeek] = useState(false)
   const [offset, setOffset] = useState(0)
   const [days, setDays] = useState<Record<number, Visit[]>>({ 0: today, 1: tomorrow })
   const [checks, setChecks] = useState<string[]>([])
@@ -160,6 +172,7 @@ export function Oggi({ variant, dark }: { variant: 'a' | 'b'; dark: boolean }) {
     close()
     setSelected('')
     setExpanded(false)
+    setWeek(false)
     setOffset(day)
     window.scrollTo(0, 0)
   }
@@ -233,12 +246,34 @@ export function Oggi({ variant, dark }: { variant: 'a' | 'b'; dark: boolean }) {
         <h1>{dateTitle(offset)}</h1>
         {arrows}
       </div>
-      <p className="summary">{summary}</p>
+      <div className="summary">
+        {summary}
+        {clinical && !wide && (
+          <button
+            aria-expanded={week}
+            onClick={() => {
+              setExpanded(false)
+              setWeek(!week)
+            }}
+          >
+            <Icon name="calendar" size={16} />
+            Settimana
+            <Icon name="down" size={14} />
+          </button>
+        )}
+      </div>
     </div>
   )
   const prep = tasks.length > 0 && (
     <div className="prep">
-      <button className="prep-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      <button
+        className="prep-button"
+        aria-expanded={expanded}
+        onClick={() => {
+          setWeek(false)
+          setExpanded(!expanded)
+        }}
+      >
         <Icon name="prep" />
         <span className="prep-text">
           <strong>Da preparare</strong>
@@ -272,7 +307,7 @@ export function Oggi({ variant, dark }: { variant: 'a' | 'b'; dark: boolean }) {
               }
             />
             <span>
-              {v.task}
+              {clinical ? <span>{v.task}</span> : v.task}
               <small>
                 {v.time} · {v.name}
               </small>
@@ -338,6 +373,7 @@ export function Oggi({ variant, dark }: { variant: 'a' | 'b'; dark: boolean }) {
       </div>
     )
   }
+  const focusVisit = inspect ? visit : next
   const schedule = (
     <section className="schedule" aria-label="La giornata">
       <div className="schedule-title">
@@ -373,13 +409,22 @@ export function Oggi({ variant, dark }: { variant: 'a' | 'b'; dark: boolean }) {
               </div>
             )}
             <article className={'row' + (isNext ? ' current' : '')}>
-              <button className="row-head" onClick={() => open('Appuntamento', v)}>
+              <button
+                className="row-head"
+                aria-pressed={inspect ? v === focusVisit : undefined}
+                onClick={() => {
+                  if (!inspect) return open('Appuntamento', v)
+                  setSelected(v.id)
+                  const pane = document.querySelector('.inspector')
+                  if (pane && pane.getBoundingClientRect().top < 0) pane.scrollIntoView({ block: 'nearest' })
+                }}
+              >
                 <span className="time">
                   <time>{v.time}</time>
                   <small>{v.duration} min</small>
                   {!a && timing}
                 </span>
-                {!a && (
+                {variant === 'b' && (
                   <span className="initials" aria-hidden="true">
                     {initials(v)}
                   </span>
@@ -388,14 +433,14 @@ export function Oggi({ variant, dark }: { variant: 'a' | 'b'; dark: boolean }) {
                   {a && timing}
                   <strong>
                     {v.name}
-                    {!a && isNext && v.warning && (
+                    {variant === 'b' && isNext && v.warning && (
                       <span className="flag" aria-label={v.warning} role="img">
                         <Icon name="alert" size={16} />
                       </span>
                     )}
                   </strong>
                   <span>{v.treatment}</span>
-                  {!isNext && <Warning visit={v} />}
+                  {(inspect || !isNext) && <Warning visit={v} />}
                   {v.status && <small>{v.status === 'fatto' ? 'Fatta' : 'Non presentato'}</small>}
                 </span>
                 <Icon name="right" size={17} />
@@ -420,25 +465,38 @@ export function Oggi({ variant, dark }: { variant: 'a' | 'b'; dark: boolean }) {
       )}
     </section>
   )
-  const nextPanel = next && (
+  const nextPanel = focusVisit && (
     <section className="next-panel">
       <div className="next-label">
-        Prossima seduta{' '}
+        {focusVisit === next ? 'Prossima seduta' : 'Seduta selezionata'}
         <span>
-          {next.time} – {end(next)}
+          {focusVisit.time} – {end(focusVisit)}
         </span>
       </div>
-      <button className="detail-name" onClick={() => open('Appuntamento', next)}>
-        {next.name}
+      <button className="detail-name" onClick={() => open('Appuntamento', focusVisit)}>
+        {focusVisit.name}
         <Icon name="right" size={18} />
       </button>
-      <p>{next.treatment}</p>
-      <Info visit={next} />
-      {actions(next)}
+      <p>{focusVisit.treatment}</p>
+      <Info visit={focusVisit} />
+      {actions(focusVisit)}
+      {inspect && (
+        <div className="tools">
+          <button onClick={() => open('Scheda paziente', focusVisit)}>Scheda paziente</button>
+          <button onClick={() => open('Appuntamento', focusVisit)}>
+            Gestisci seduta
+            <Icon name="more" size={16} />
+          </button>
+        </div>
+      )}
     </section>
   )
   return (
-    <div className={'oggi ' + variant} style={tokens} data-theme={dark ? 'dark' : 'light'}>
+    <div
+      className={'oggi ' + (clinical ? (wide ? 'b c' : 'a c') : variant)}
+      style={tokens}
+      data-theme={dark ? 'dark' : 'light'}
+    >
       <div className="shell">
         <div className="navigation">
           <Wordmark />
@@ -448,10 +506,10 @@ export function Oggi({ variant, dark }: { variant: 'a' | 'b'; dark: boolean }) {
         </div>
         <div className="page">
           <header>
-            {a && <Twig />}
+            {a && !clinical && <Twig />}
             {heading}
             {audio}
-            {!a && <Week offset={offset} go={go} />}
+            {(!a || week) && <Week offset={offset} go={go} />}
             {workplace}
           </header>
           <div className="workspace">
@@ -460,12 +518,24 @@ export function Oggi({ variant, dark }: { variant: 'a' | 'b'; dark: boolean }) {
               {prep}
             </div>
             {schedule}
-            {!a && <div className="inspector">{nextPanel}</div>}
+            {!a && (
+              <div className="inspector" aria-live={inspect ? 'polite' : undefined}>
+                {nextPanel}
+              </div>
+            )}
             {more}
           </div>
         </div>
       </div>
       <dialog
+        className={
+          clinical &&
+          ['In poltrona', 'Note della seduta', 'Sposta o modifica', 'Nuovo appuntamento'].includes(
+            panel ?? '',
+          )
+            ? 'editor'
+            : undefined
+        }
         aria-labelledby="modal-heading"
         ref={modal}
         onCancel={() => setPanel(undefined)}
@@ -642,7 +712,7 @@ export function Oggi({ variant, dark }: { variant: 'a' | 'b'; dark: boolean }) {
               <button onClick={() => open('Scadenze di lavoro')}>Scadenze di lavoro</button>
               <button onClick={() => open('Esporta giornata')}>Esporta per la tua AI</button>
               <a target="_top" href="?oggi=compare">
-                Confronta i due concept
+                Confronta i concept
               </a>
               <a target="_top" href="?section=type">
                 Torna al laboratorio

@@ -12,7 +12,7 @@ export async function makeBoards(browser, root, devices) {
       const file = device + '-' + theme + '.png'
       const hasAlba = existsSync(root + '/alba/' + file)
       const images = {}
-      for (const key of hasAlba ? ['alba', 'a', 'b'] : ['a', 'b']) {
+      for (const key of hasAlba ? ['alba', 'a', 'b', 'c'] : ['a', 'b', 'c']) {
         const png = await readFile(root + '/' + key + '/' + file)
         images[key] =
           '<section><header>' +
@@ -27,8 +27,8 @@ export async function makeBoards(browser, root, devices) {
       }
       const colors =
         theme === 'light' ? 'background:#e5e8e4;color:#1c2928' : 'background:#0b1111;color:#edf1ea'
-      for (const includeAlba of hasAlba ? [false, true] : [false]) {
-        const keys = includeAlba ? ['alba', 'a', 'b'] : ['a', 'b']
+      for (const group of hasAlba ? ['ab', 'alba', 'abc'] : ['ab', 'abc']) {
+        const keys = group === 'abc' ? ['a', 'b', 'c'] : group === 'alba' ? ['alba', 'a', 'b'] : ['a', 'b']
         await page.setViewportSize({ width: keys.length * (width + 24) + 24, height: height + 88 })
         await page.setContent(
           '<style>body{display:flex;gap:24px;margin:0 24px;font:600 18px system-ui;' +
@@ -45,7 +45,7 @@ export async function makeBoards(browser, root, devices) {
           [width, height],
         )
         assert.ok(correct, file)
-        await page.screenshot({ path: root + '/confronto/' + (includeAlba ? 'alba-' : '') + file })
+        await page.screenshot({ path: root + '/confronto/' + (group === 'ab' ? '' : group + '-') + file })
       }
     }
   await page.close()
