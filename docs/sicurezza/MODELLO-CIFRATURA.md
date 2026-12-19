@@ -1,7 +1,7 @@
-# Modello di cifratura misto (proposta, da approvare)
+# Modello di cifratura misto (approvato)
 
-Stato: **PROPOSTA**. Mario non l'ha ancora approvata: nessuna modifica al codice
-dell'app finché non c'è il suo sì. Spiegazione semplice e confronto delle
+Stato: **APPROVATO da Mario il 2026-12-19** (opzione B, misto). Si può costruire;
+ogni PR passa dalla revisione del thread Sicurezza. Spiegazione semplice e confronto delle
 alternative: documento "Sicurezza della versione pubblica"
 (https://claude.ai/artifact/Wd4GKVk6quSqShSzrQwzDE).
 
