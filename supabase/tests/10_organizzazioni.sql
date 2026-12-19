@@ -49,6 +49,7 @@ select pg_temp.check((select count(*) = 1 from public.organizations), 'aal1: ved
 select pg_temp.check((select count(*) = 1 from public.subscriptions), 'aal1: vede il proprio abbonamento');
 select pg_temp.check((select count(*) = 1 from public.my_account()), 'my_account restituisce una riga');
 select pg_temp.check((select access = 'completo' and not is_admin from public.my_account()), 'my_account: accesso e non admin');
+select public.test_expect_denied('select public.org_access(' || quote_literal(:'bea_org') || ')', 'org_access non chiamabile dai telefoni');
 reset role;
 
 -- Nessuno può cambiarsi il piano da solo

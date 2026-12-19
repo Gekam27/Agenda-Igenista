@@ -57,6 +57,9 @@ che dare il piano sbagliato).
 - Pannello admin: `admin_overview()` (clienti, piani, stati, quanti record, ultima
   sincronizzazione), solo amministratori con secondo fattore, mai contenuti.
 
+`org_access()` la usano solo server e database (0012); l'app legge il proprio
+accesso da `my_account()`.
+
 Prove: `npm run db:test` (serve un PostgreSQL locale; in CI parte da solo). Le prove
 controllano anche che un utente non possa cambiarsi piano, entrare in altre
 organizzazioni o vedere dati altrui.
@@ -98,8 +101,13 @@ Prima l'ambiente di prova, poi la produzione.
    `…_COMPLETO_ANNO`, `…_FONDATRICI_ANNO`, `APP_ORIGINS` (indirizzi dell'app separati da
    virgola), `FONDATRICI_APERTE`. Pubblicare le funzioni `abbonamento-checkout`,
    `abbonamento-portale` (Verify JWT acceso) e `stripe-webhook` (Verify JWT spento).
-6. Sul progetto di prova: aprire le iscrizioni (Allow new users to sign up) e la
-   conferma email. In produzione solo dopo documenti legali e test di sicurezza.
+6. Sul progetto di prova: aprire le iscrizioni (Allow new users to sign up) **solo
+   insieme a** conferma email obbligatoria, CAPTCHA (Authentication › Attack Protection ›
+   Cloudflare Turnstile) e limiti di richieste (Rate Limits). Senza, chiunque può creare
+   account e prove in massa. In produzione solo dopo documenti legali e test di sicurezza.
+7. Amministratori (`platform_admins`): solo account con passkey o chiave fisica e
+   secondo fattore. Ogni uso del pannello andrà nel registro accessi (`access_log`, in
+   arrivo con il modello di cifratura misto).
 
 Sul progetto di prova si usano le chiavi **test** di Stripe (carta 4242 4242 4242 4242).
 
@@ -112,6 +120,9 @@ Sul progetto di prova si usano le chiavi **test** di Stripe (carta 4242 4242 424
 - Email transazionali (benvenuto, prova in scadenza, pagamento non riuscito) con un
   fornitore UE.
 - Invio delle fatture alle clienti tramite il fornitore SdI (con il thread fiscale).
+- Ruolo `commercialista`: con il modello misto (docs/sicurezza/MODELLO-CIFRATURA.md)
+  non riceve mai la chiave clinica né accesso a `records`; ricordarlo quando le regole
+  dei record passeranno da proprietario a organizzazione.
 - Da decidere con il thread sicurezza: lettura di organizzazione/abbonamento già con
   aal1 (scelta attuale, per mostrare l'avviso prima del codice), recupero account,
   chiavi condivise per gli studi.
