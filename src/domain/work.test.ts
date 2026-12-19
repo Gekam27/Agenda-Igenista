@@ -118,7 +118,7 @@ describe('archivio lavoro (cifrato)', () => {
     expect((await store.docs.get(doc.id))?.title).toBe('Polizza RC 2027')
     expect(new Uint8Array(await (await store.docs.file(doc.id))!.arrayBuffer())).toEqual(new Uint8Array([37, 80, 68, 70]))
     const raw = JSON.stringify(await Promise.all(['payments', 'ecm', 'deadlines', 'docs'].map((t) => store.db.table(t).toArray())))
-    expect(raw).not.toMatch(/FT 12\/2026|Parodontologia|Polizza|polizza\.pdf|420/)
+    expect(raw).not.toMatch(/FT 12\/2026|Parodontologia|Polizza|polizza\.pdf|"amount"|"credits"|"title"/)
 
     // Il cloud non ha ancora la migrazione 0009: il resto si sincronizza lo stesso.
     const cloud = new FakeCloud()
