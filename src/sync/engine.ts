@@ -14,7 +14,7 @@
  * Flusso di una sincronizzazione: cassaforte → invio della coda (outbox) →
  * download di tutto ciò che è cambiato dopo l'ultimo "rev" visto.
  */
-import type { AgendaStore, OutboxEntry, SyncMetaRow } from '../data/dexieStore'
+import type { AgendaStore, Lineage, OutboxEntry, StoredConflict, SyncMetaRow } from '../data/dexieStore'
 import { BLOB_TABLES, SYNC_TABLES } from '../data/dexieStore'
 import { aad, decryptBytes, decryptJson, encryptJson, fromB64Url, importRawKey } from '../data/crypto/crypto'
 import { newId, nextStamp } from '../data/util'
@@ -426,7 +426,9 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
           // I file nel cloud NON si tolgono qui: se il server rifiuta la lapide perché
           // un altro telefono ha modificato la foto dopo, la foto resta viva e i suoi
           // file servono. Si tolgono quando la lapide torna dal server (vedi pull).
-          out.push({ tbl: e.tbl, id: e.id, updatedAt: e.at, deleted: true, payload: '' })
+          // La lapide porta (cifrata) la sua discendenza: serve a riconoscere i conflitti.
+          const payload = e.ver ? await encryptJson(run.key, { ver: e.ver, anc: e.anc ?? [] }, aad(`sync:${e.tbl}`, e.id)) : ''
+          out.push({ tbl: e.tbl, id: e.id, updatedAt: e.at, deleted: true, payload })
           continue
         }
         const { image, thumb, ...rest } = row
@@ -450,7 +452,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
   }
 
   // ---------------- Download ----------------
-  type LocalRow = { updatedAt?: string; payload?: string; image?: Uint8Array; thumb?: Uint8Array } & Record<string, unknown>
+  type LocalRow = { updatedAt?: string; payload?: string; image?: Uint8Array; thumb?: Uint8Array; ver?: string; anc?: string[] } & Record<string, unknown>
 
   /**
    * Il record del cloud vince sullo stato locale? Stessa regola del server:
@@ -514,23 +516,128 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
    * questo la decisione si rifà DENTRO la transazione finale, rileggendo riga e
    * coda: una modifica locale più recente non viene mai sovrascritta né tolta dalla coda.
    */
+  /** `loser` è stata scritta senza vedere `winner`? (versione non tra le sue antenate) */
+  function parallel(loser: Lineage | undefined, winner: Lineage | undefined): boolean {
+    return !!loser?.ver && !!winner?.ver && loser.ver !== winner.ver && !(winner.anc ?? []).includes(loser.ver)
+  }
+
+  /** Id del conflitto uguale su ogni dispositivo che lo rileva: niente doppioni. */
+  async function conflictId(tbl: string, id: string, lostVer: string, kind: string): Promise<string> {
+    const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`conflict:${tbl}:${id}:${lostVer}:${kind}`)))
+    h[6] = (h[6] & 0x0f) | 0x50
+    h[8] = (h[8] & 0x3f) | 0x80
+    const x = [...h.slice(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join('')
+    return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20, 32)}`
+  }
+
+  interface ConflictDraft {
+    kind: StoredConflict['kind']
+    lostAt: string
+    lostVer: string
+    winnerVer: string
+    winnerAt: string
+    lostRow?: LocalRow
+  }
+
+  async function buildConflict(tbl: string, recordId: string, c: ConflictDraft) {
+    const id = await conflictId(tbl, recordId, c.lostVer, c.kind)
+    // Ore uguali su ogni dispositivo: una risoluzione (nextStamp) vince sempre su una nuova rilevazione.
+    const at = t(c.lostAt) > t(c.winnerAt) ? c.lostAt : c.winnerAt
+    const rec: StoredConflict = {
+      id,
+      createdAt: at,
+      updatedAt: at,
+      tbl,
+      recordId,
+      kind: c.kind,
+      status: 'open',
+      lostAt: c.lostAt,
+      lostVer: c.lostVer,
+      winnerVer: c.winnerVer,
+      ...(c.lostRow ? { lostRow: withoutBlobs(c.lostRow) } : {}),
+    }
+    return store.encodeRow('conflicts', JSON.parse(JSON.stringify(rec)) as StoredConflict & Record<string, unknown>)
+  }
+
+  /** Conserva il conflitto (se non c'è già) e lo mette in coda per gli altri dispositivi. Dentro una transazione con conflicts e outbox. */
+  async function putConflict(row: Awaited<ReturnType<typeof buildConflict>>) {
+    if (await db.conflicts.get(row.id)) return
+    await db.conflicts.put(row)
+    await db.outbox.put({ tbl: 'conflicts', id: row.id, at: row.updatedAt })
+    touched = true
+  }
+
+  const same = (a: LocalRow | undefined, b: LocalRow | undefined) => a?.updatedAt === b?.updatedAt && a?.ver === b?.ver && a?.payload === b?.payload
+  const samePending = (a: OutboxEntry | undefined, b: OutboxEntry | undefined) => a?.at === b?.at && a?.ver === b?.ver
+
+  /**
+   * Applica un record del cloud. Decifrare e scaricare i file è asincrono e fuori
+   * transazione: nel frattempo l'utente (o un'altra scheda) può scrivere. Per
+   * questo la decisione si rifà DENTRO la transazione finale, rileggendo riga e
+   * coda: se sono cambiate, si ricomincia da capo con lo stato nuovo.
+   *
+   * Conflitti (P1): se la versione che perde (locale o remota) è stata scritta senza
+   * vedere quella che vince, si conserva in `conflicts`, cifrata, per l'utente.
+   */
   async function apply(remote: SyncRemote, link: string, r: RemoteRecord): Promise<boolean> {
+    for (let attempt = 0; ; attempt++) {
+      const res = await applyOnce(remote, link, r)
+      if (res !== 'retry') return res
+      if (attempt >= 4) throw new Error('Dati cambiati durante la sincronizzazione, riprovo.')
+    }
+  }
+
+  async function applyOnce(remote: SyncRemote, link: string, r: RemoteRecord): Promise<boolean | 'retry'> {
     const table = db.table(r.tbl)
     const local0 = (await table.get(r.id)) as LocalRow | undefined
     const pending0 = await db.outbox.get([r.tbl, r.id])
-    if (!remoteWins(r, local0, pending0)) return false
+    const wins = remoteWins(r, local0, pending0)
+    const tracked = r.tbl !== 'conflicts'
+    if (!wins && !tracked) return false
+    // Fuori dai try: se l'app si blocca a metà giro è un errore vero, non un record illeggibile.
+    const key = vault.key()
 
     let row: LocalRow | undefined
-    let reusedFrom: LocalRow | undefined
+    let rLin: Lineage | undefined
     if (!r.deleted) {
-      // Fuori dal try: se l'app si blocca a metà giro è un errore vero, non un record illeggibile.
-      const key = vault.key()
       try {
         row = await decryptJson<LocalRow>(key, r.payload, aad(`sync:${r.tbl}`, r.id))
       } catch {
+        if (!wins) return false // versione vecchia e illeggibile: perde comunque
         throw new DeferError('contenuto illeggibile')
       }
-      if (!row || row.id !== r.id) throw new DeferError('record del cloud non coerente')
+      if (!row || row.id !== r.id) {
+        if (!wins) return false
+        throw new DeferError('record del cloud non coerente')
+      }
+      rLin = { ver: row.ver, anc: row.anc }
+    } else if (r.payload) {
+      rLin = await decryptJson<Lineage>(key, r.payload, aad(`sync:${r.tbl}`, r.id)).catch(() => undefined)
+    }
+    const lLin: Lineage | undefined = local0 ? { ver: local0.ver, anc: local0.anc } : pending0 ? { ver: pending0.ver, anc: pending0.anc } : undefined
+
+    if (!wins) {
+      // Vince la versione locale. Quella remota va conservata se era parallela.
+      if (!parallel(rLin, lLin) || (r.deleted && !local0)) return false
+      const conflict = await buildConflict(r.tbl, r.id, {
+        kind: r.deleted ? 'deleted-elsewhere' : 'edit',
+        lostAt: r.updatedAt,
+        lostVer: rLin!.ver!,
+        winnerVer: lLin!.ver!,
+        winnerAt: local0?.updatedAt ?? pending0!.at,
+        lostRow: r.deleted ? undefined : row,
+      })
+      return db.transaction('rw', table, db.outbox, db.syncMeta, db.conflicts, async () => {
+        const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
+        if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
+        if (!same((await table.get(r.id)) as LocalRow | undefined, local0) || !samePending(await db.outbox.get([r.tbl, r.id]), pending0)) return 'retry' as const
+        await putConflict(conflict)
+        return false
+      })
+    }
+
+    let reusedFrom: LocalRow | undefined
+    if (row) {
       if (local0 && sameJson(withoutBlobs(local0), row)) {
         // Stesso contenuto (di solito l'eco di un nostro invio): niente da fare.
         return false
@@ -543,23 +650,34 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       }
     }
 
-    return db.transaction('rw', table, db.outbox, db.syncMeta, async () => {
+    // Vince la versione remota. Quella locale va conservata se era parallela.
+    let conflict: Awaited<ReturnType<typeof buildConflict>> | undefined
+    if (tracked && parallel(lLin, rLin) && (local0 || !r.deleted)) {
+      conflict = await buildConflict(r.tbl, r.id, {
+        kind: local0 ? 'edit' : 'deleted-here',
+        lostAt: local0?.updatedAt ?? pending0!.at,
+        lostVer: lLin!.ver!,
+        winnerVer: rLin!.ver!,
+        winnerAt: r.updatedAt,
+        lostRow: local0,
+      })
+    }
+
+    return db.transaction('rw', table, db.outbox, db.syncMeta, db.conflicts, async () => {
       const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
       if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
       const local = (await table.get(r.id)) as LocalRow | undefined
       const pending = await db.outbox.get([r.tbl, r.id])
-      if (!remoteWins(r, local, pending)) return false
+      // Confronto per valore: ogni lettura da IndexedDB è una copia nuova (mai lo stesso oggetto).
+      if (!same(local, local0) || !samePending(pending, pending0)) return 'retry' as const
+      if (reusedFrom && !same(local, reusedFrom)) return 'retry' as const
+      if (conflict) await putConflict(conflict)
       if (r.deleted) {
         if (pending) await db.outbox.delete([r.tbl, r.id])
         if (!local) return false
         await table.delete(r.id)
         touched = true
         return true
-      }
-      // Confronto per valore: ogni lettura da IndexedDB è una copia nuova (mai lo stesso oggetto).
-      if (reusedFrom && (local?.updatedAt !== reusedFrom.updatedAt || local?.payload !== reusedFrom.payload)) {
-        // La riga locale è cambiata (altra scheda) dopo aver scelto i file: si riprova.
-        throw new Error('Dati cambiati durante la sincronizzazione, riprovo.')
       }
       await table.put(row!)
       if (pending) await db.outbox.delete([r.tbl, r.id])

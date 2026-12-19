@@ -425,3 +425,29 @@ export interface WorkDocInput {
   /** Miniatura JPEG per le immagini. */
   thumb?: Blob
 }
+
+/**
+ * Due versioni dello stesso record scritte in parallelo (di solito offline su due
+ * dispositivi): la sincronizzazione ne tiene una, l'altra si conserva qui, cifrata,
+ * finché l'utente non sceglie. Il testo clinico non viene MAI fuso automaticamente.
+ *
+ * - `edit`: una modifica è stata superata da un'altra parallela; `lost` è la versione superata.
+ * - `deleted-here`: questo record era stato cancellato, ma un'altra modifica parallela lo ha
+ *   fatto tornare; scegliere `apply-lost` conferma la cancellazione.
+ * - `deleted-elsewhere`: un altro dispositivo lo ha cancellato in parallelo a una modifica che
+ *   ha vinto; scegliere `apply-lost` conferma la cancellazione.
+ */
+export interface ConflictView {
+  id: string
+  /** Tabella del record (es. 'visits', 'patients'). */
+  tbl: string
+  recordId: string
+  kind: 'edit' | 'deleted-here' | 'deleted-elsewhere'
+  status: 'open' | 'resolved'
+  /** Quando è avvenuta la versione persa (o la cancellazione persa). */
+  lostAt: string
+  /** La versione superata, decifrata (solo per `edit`; per foto/documenti solo i dati, il file resta quello attuale). */
+  lost?: Record<string, unknown>
+  /** Come è stato risolto. */
+  resolution?: 'keep-current' | 'apply-lost'
+}

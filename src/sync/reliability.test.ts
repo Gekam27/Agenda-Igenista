@@ -93,7 +93,10 @@ describe('applicazione dei record scaricati e scritture locali concorrenti', () 
     vi.restoreAllMocks()
 
     expect((await b.store.appointments.get(appt.id))?.notes).toBe('da B, più recente')
-    expect(await b.engine.pendingCount()).toBe(1)
+    expect(await b.store.db.outbox.get(['appointments', appt.id])).toBeTruthy()
+    // La modifica di A, parallela e superata, non è persa: è conservata come conflitto.
+    const [c] = await b.store.conflicts.list()
+    expect(c?.lost?.notes).toBe('da A')
     await b.engine.sync(cloud.remote())
     await a.sync(cloud.remote())
     expect((await store.appointments.get(appt.id))?.notes).toBe('da B, più recente')
