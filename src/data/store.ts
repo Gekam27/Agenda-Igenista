@@ -33,6 +33,17 @@ export type Draft<T extends { id: string }> = Omit<T, 'id' | 'createdAt' | 'upda
  * implementazione cloud (es. Supabase in UE) o cifrata deve solo rispettare
  * questa interfaccia: nessuna schermata va riscritta.
  */
+/** Istantanea locale prima di un ripristino (P4). */
+export interface SnapshotInfo {
+  id: string
+  at: string
+  /** import = backup ripristinato; cloud = riscaricato dal cloud; adopt = collegata un'altra agenda; undo = prima di un annullamento. */
+  reason: 'import' | 'cloud' | 'adopt' | 'undo'
+  rows: number
+  /** Quando si cancellerà da sola. */
+  expiresAt: string
+}
+
 export interface DataStore {
   studios: {
     list(opts?: { includeArchived?: boolean }): Promise<Studio[]>
@@ -165,8 +176,23 @@ export interface DataStore {
     importAll(
       file: BackupFile,
       secret: { passphrase: string } | { recoveryKey: string; newPassphrase: string },
+      opts?: { withoutSnapshot?: boolean },
     ): Promise<void>
-    wipe(): Promise<void>
+    /**
+     * Cancella tutto. Con `snapshot` (operazioni automatiche, es. collegare un'altra agenda)
+     * prima conserva un'istantanea; senza (l'utente chiede di cancellare tutto) cancella
+     * anche le istantanee.
+     */
+    wipe(opts?: { snapshot?: 'adopt' }): Promise<void>
+    /** Istantanee locali fatte prima dei ripristini, dalla più recente (scadute tolte). */
+    snapshots(): Promise<SnapshotInfo[]>
+    /**
+     * Annulla un ripristino: rimette lo stato dell'istantanea (dopo averne fatta una dello
+     * stato attuale, così anche l'annullamento si può annullare). La cassaforte si blocca:
+     * serve la frase segreta di allora. Se il ripristino era già arrivato nel cloud, la
+     * sincronizzazione resta ferma finché si sceglie di nuovo (vedi P4).
+     */
+    undoRestore(id: string): Promise<void>
     isEmpty(): Promise<boolean>
   }
   /** Notifica ogni modifica ai dati; ritorna la funzione per smettere di ascoltare. */

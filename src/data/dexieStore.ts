@@ -185,6 +185,8 @@ export class AgendaDB extends Dexie {
   docs!: Table<PhotoRow, string>
   conflicts!: Table<Row, string>
   graves!: Table<Grave, [string, string]>
+  recovery!: Table<SnapshotHeader, string>
+  recoveryRows!: Table<{ n?: number; snap: string; tbl: string; row: unknown }, number>
 
   constructor(name: string) {
     super(name)
@@ -225,6 +227,34 @@ export class AgendaDB extends Dexie {
       // Solo locale (mai sincronizzata né nei backup): ultima cancellazione nota per record.
       graves: '[tbl+id], at',
     })
+    // v7: istantanee locali prima di un ripristino (P4). Mai sincronizzate né nei backup.
+    this.version(7).stores({
+      recovery: 'id, at',
+      recoveryRows: '++n, snap',
+    })
+  }
+}
+
+/** Intestazione di un'istantanea (le righe sono in recoveryRows, così come erano: già cifrate). */
+export interface SnapshotHeader {
+  id: string
+  at: string
+  reason: SnapshotReason
+  rows: number
+}
+export type SnapshotReason = 'import' | 'cloud' | 'adopt' | 'undo'
+/** Istantanee tenute al massimo (la più recente e quella prima). */
+export const MAX_SNAPSHOTS = 2
+/** Dopo quanti giorni un'istantanea si cancella da sola. */
+export const SNAPSHOT_DAYS = 30
+/** Tabelle che non entrano in un'istantanea (le istantanee stesse). */
+const SNAPSHOT_EXCLUDED = ['recovery', 'recoveryRows']
+
+export class InsufficientSpaceError extends Error {
+  constructor() {
+    super(
+      'Spazio insufficiente per conservare una copia di sicurezza prima del ripristino. Esporta un backup su file e libera spazio, poi riprova. Nessun dato è stato modificato.',
+    )
   }
 }
 
@@ -266,6 +296,13 @@ export interface DexieStoreOptions {
 }
 
 export type AgendaStore = DataStore & {
+  /**
+   * Istantanea dello stato attuale, da chiamare DENTRO una transazione su tutte le tabelle
+   * (db.tables) prima di un'operazione distruttiva: o tutto o niente (P4).
+   */
+  snapshotIn(reason: SnapshotReason): Promise<void>
+  /** Controlla prima che ci sia spazio per un'istantanea (InsufficientSpaceError se no). */
+  checkSnapshotSpace(): Promise<void>
   /** Cifra un record come riga della tabella (usato dalla sincronizzazione per i conflitti). */
   encodeRow(table: string, rec: { id: string } & Record<string, unknown>): Promise<Row>
   db: AgendaDB
@@ -557,6 +594,47 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       await track(tbl, id, nextStamp(prev.updatedAt), await lineIn(tbl, id, prev))
     })
     changed()
+  }
+
+  // ---- Istantanee prima dei ripristini (P4) ----
+  const snapshotTables = () => db.tables.filter((t) => !SNAPSHOT_EXCLUDED.includes(t.name))
+
+  /** Toglie le istantanee scadute e le più vecchie oltre `keep`. Dentro una transazione con recovery*. */
+  async function pruneSnapshotsIn(keep: number) {
+    const limit = new Date(Date.now() - SNAPSHOT_DAYS * 86_400_000).toISOString()
+    const all = await db.recovery.orderBy('at').reverse().toArray()
+    for (const [i, h] of all.entries()) {
+      if (i >= keep || h.at < limit) {
+        await db.recoveryRows.where('snap').equals(h.id).delete()
+        await db.recovery.delete(h.id)
+      }
+    }
+  }
+
+  async function snapshotIn(reason: SnapshotReason) {
+    // Al massimo MAX_SNAPSHOTS compresa questa.
+    await pruneSnapshotsIn(MAX_SNAPSHOTS - 1)
+    const id = newId()
+    let rows = 0
+    for (const t of snapshotTables()) {
+      const all = await t.toArray()
+      rows += all.length
+      await db.recoveryRows.bulkAdd(all.map((row) => ({ snap: id, tbl: t.name, row })))
+    }
+    await db.recovery.put({ id, at: nowIso(), reason, rows })
+  }
+
+  async function checkSnapshotSpace() {
+    const est = await (globalThis as { navigator?: { storage?: { estimate?: () => Promise<{ usage?: number; quota?: number }> } } }).navigator?.storage?.estimate?.().catch(() => undefined)
+    if (!est?.quota || est.usage === undefined) return // non disponibile: decide la transazione (atomica)
+    // L'istantanea occupa al massimo quanto i dati di adesso; margine per il ripristino.
+    if (est.quota - est.usage < est.usage * 1.2) throw new InsufficientSpaceError()
+  }
+
+  /** Errori di spazio pieno durante la transazione: nessun dato è cambiato. */
+  function spaceError(e: unknown): unknown {
+    const name = (e as { name?: string; inner?: { name?: string } })?.inner?.name ?? (e as { name?: string })?.name
+    return name === 'QuotaExceededError' ? new InsufficientSpaceError() : e
   }
 
   const store: AgendaStore = {
@@ -926,7 +1004,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         return file
       },
 
-      async importAll(file, secret) {
+      async importAll(file, secret, o) {
         if (file?.app !== 'agenda-igienista' || file.format !== 'agenda-backup' || file.version !== 1) {
           throw new Error('Il file non è un backup valido di Agenda Igienista.')
         }
@@ -956,13 +1034,16 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
             if (typeof r?.id !== 'string' || typeof r.payload !== 'string') throw new Error('Il backup è danneggiato: nessun dato è stato modificato.')
           }
         }
+        if (!o?.withoutSnapshot) await checkSnapshotSpace()
         await db.transaction('rw', db.tables, async () => {
+          // Prima di sostituire: istantanea dello stato attuale, nella stessa transazione.
+          if (!o?.withoutSnapshot) await snapshotIn('import')
           // Lo stato della sincronizzazione resta: se era attiva, la sync si ferma
           // finché l'utente non sceglie se il backup sostituisce il cloud o no.
           const syncMeta = await db.syncMeta.get('sync')
           // Si tiene la scelta "chiedi la frase all'apertura", non la vecchia chiave.
           const device = (await db.table('vault').get('device')) as DeviceUnlock | undefined
-          await Promise.all(db.tables.filter((t) => t.name !== 'syncMeta').map((t) => t.clear()))
+          await Promise.all(snapshotTables().filter((t) => t.name !== 'syncMeta').map((t) => t.clear()))
           // Nuova generazione del collegamento: un giro di sync in corso non scrive sul ripristino.
           if (syncMeta) await db.syncMeta.put({ ...syncMeta, restorePending: true, linkId: newId() })
           for (const t of ENCRYPTED_TABLES) {
@@ -978,6 +1059,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           const { passkeys: _passkeys, ...vaultRec } = rec
           await db.vault.put(vaultRec)
           if (device?.requireUnlock) await db.table('vault').put({ id: 'device', requireUnlock: true })
+        }).catch((e) => {
+          throw spaceError(e)
         })
         vault.lock()
         if ('passphrase' in secret) await vault.unlock(secret.passphrase)
@@ -985,10 +1068,73 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         changed()
       },
 
-      async wipe() {
-        await db.transaction('rw', db.tables, async () => {
-          await Promise.all(db.tables.map((t) => t.clear()))
-        })
+      async wipe(o) {
+        if (o?.snapshot) await checkSnapshotSpace()
+        await db
+          .transaction('rw', db.tables, async () => {
+            if (o?.snapshot) {
+              await snapshotIn(o.snapshot)
+              await Promise.all(snapshotTables().map((t) => t.clear()))
+            } else {
+              // "Cancella tutto" chiesto dall'utente: anche le istantanee.
+              await Promise.all(db.tables.map((t) => t.clear()))
+            }
+          })
+          .catch((e) => {
+            throw spaceError(e)
+          })
+        vault.lock()
+        changed()
+      },
+
+      async snapshots() {
+        await db.transaction('rw', db.recovery, db.recoveryRows, () => pruneSnapshotsIn(MAX_SNAPSHOTS))
+        const all = await db.recovery.orderBy('at').reverse().toArray()
+        return all.map((h) => ({ id: h.id, at: h.at, reason: h.reason, rows: h.rows, expiresAt: new Date(Date.parse(h.at) + SNAPSHOT_DAYS * 86_400_000).toISOString() }))
+      },
+
+      async undoRestore(id) {
+        if (!(await db.recovery.get(id))) throw new Error('Copia di sicurezza non trovata (forse scaduta).')
+        await checkSnapshotSpace()
+        await db
+          .transaction('rw', db.tables, async () => {
+            const header = await db.recovery.get(id)
+            if (!header) throw new Error('Copia di sicurezza non trovata (forse scaduta).')
+            const before = (await db.syncMeta.get('sync')) as (SyncMetaRow & { restorePending?: boolean }) | undefined
+            // Anche l'annullamento si può annullare: prima l'istantanea di adesso (tenendo quella da rimettere).
+            const keepIds = new Set([id])
+            const others = (await db.recovery.orderBy('at').reverse().toArray()).filter((h) => !keepIds.has(h.id))
+            for (const h of others) {
+              await db.recoveryRows.where('snap').equals(h.id).delete()
+              await db.recovery.delete(h.id)
+            }
+            const nowId = newId()
+            let rows = 0
+            for (const t of snapshotTables()) {
+              const all = await t.toArray()
+              rows += all.length
+              await db.recoveryRows.bulkAdd(all.map((row) => ({ snap: nowId, tbl: t.name, row })))
+            }
+            await db.recovery.put({ id: nowId, at: nowIso(), reason: 'undo', rows })
+            // Stato dell'istantanea.
+            await Promise.all(snapshotTables().map((t) => t.clear()))
+            const byTable = new Map<string, unknown[]>()
+            await db.recoveryRows.where('snap').equals(id).each((r) => {
+              byTable.set(r.tbl, [...(byTable.get(r.tbl) ?? []), r.row])
+            })
+            for (const [tbl, list] of byTable) if (snapshotTables().some((t) => t.name === tbl)) await db.table(tbl).bulkPut(list)
+            // Mai riattivare il collegamento vecchio così com'era: nuova generazione (un giro in
+            // corso si ferma). Se il ripristino era già stato risolto (forse arrivato nel cloud),
+            // la sincronizzazione resta ferma finché l'utente sceglie di nuovo chi vince.
+            const meta = (await db.syncMeta.get('sync')) as (SyncMetaRow & { restorePending?: boolean }) | undefined
+            if (meta) {
+              const resolved = !before?.restorePending
+              await db.syncMeta.put({ ...meta, id: 'sync', linkId: newId(), ...(resolved ? { restorePending: true } : {}) } as SyncMetaRow)
+            }
+          })
+          .catch((e) => {
+            throw spaceError(e)
+          })
         vault.lock()
         changed()
       },
@@ -1001,6 +1147,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     notifyChanged: changed,
 
     encodeRow: (table, rec) => encode(table, rec),
+    snapshotIn,
+    checkSnapshotSpace,
 
     async enqueueAll() {
       const at = nowIso()
