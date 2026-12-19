@@ -98,6 +98,8 @@ ricavarla).
 
 ### P4. Ripristino sicuro: oggi sostituisce tutto, anche le modifiche non sincronizzate
 
+> **Aggiornamento:** implementato (Dexie v7, istantanea a righe, al massimo 2, 30 giorni, annullamento che non riattiva cursori vecchi). Dettagli e contratto per Codex: [RIPRISTINO-SICURO.md](RIPRISTINO-SICURO.md).
+
 Il ripristino chiede conferma, ma non lascia uno stato recuperabile.
 
 **Proposta: istantanea automatica prima di ogni ripristino**, in una tabella locale `recovery`

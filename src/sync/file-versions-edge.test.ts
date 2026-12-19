@@ -101,11 +101,11 @@ describe('P3 casi limite (revisione indipendente)', () => {
     expect((await sync(c, cloud)).deferred).toBe(0)
   })
 
-  // Limite noto della transizione (c'era già prima di P3): un'app vecchia scrive solo il percorso
-  // vecchio; se un telefono con P3 invia un record che poi perde, sovrascrive quel file prima che
-  // qualcuno lo metta al sicuro. Si chiude spegnendo LEGACY_BLOB_WRITE e alzando min_protocol (P5)
-  // quando tutti i telefoni sono aggiornati. Vedi docs/FILE-IMMUTABILI.md.
-  it.fails('D3 dual-write: a losing push of a P3 client clobbers the legacy path, the only copy of an old-client version', async () => {
+  // Era un limite della transizione (c'era già prima di P3): un'app vecchia scrive solo il percorso
+  // vecchio; un telefono con P3 che invia un record destinato a perdere lo sovrascriveva. Corretto
+  // nella revisione pre-merge: per i documenti il percorso vecchio si scrive solo se il cloud non ha
+  // già una versione più recente. Resta una finestra stretta (vedi docs/FILE-IMMUTABILI.md).
+  it('D3 dual-write: a losing push of a P3 client clobbers the legacy path, the only copy of an old-client version', async () => {
     const { cloud, passphrase, a, b, doc } = await setup()
     advance(1000)
     await save(b, doc.id, 'B rinomina offline') // older stamp, keeps file v1
@@ -114,8 +114,6 @@ describe('P3 casi limite (revisione indipendente)', () => {
     await sync(a, cloud)
     // Old client writes only the legacy path: drop the versioned folder of v3.
     const cur = new Set(filesOf(cloud, doc.id).filter((k) => k.split('/').length === 4))
-    const v1 = (await bytes(undefined)) ?? undefined
-    void v1
     for (const k of cur) if (cloud.blobTimes.get(k) === new Date(now).toISOString()) cloud.blobs.delete(k)
     await sync(b, cloud) // B uploads v1 to versioned + legacy, push rejected (older)
     const c = await device(cloud, passphrase)

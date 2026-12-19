@@ -41,6 +41,9 @@ Lo storage non ha cancellazioni condizionate ("cancella solo se nessuno lo usa")
 6. **Riparazione:** per 14 giorni dopo l'invio, una volta al giorno, chi ha inviato una versione
    controlla che i suoi file siano ancora nel cloud. Se mancano, li ricarica dai byte locali. Copre la
    piccola finestra che resta tra il controllo e la rimozione (test "D1").
+   Se un controllo fallisce (rete, spazio, errore di lettura) si riprova al giorno dopo; se i 14 giorni
+   scadono con l'ultimo tentativo fallito, il file finisce in `SyncMeta.healFailed` e il giro di sync
+   restituisce `filesNotResent`: l'app deve mostrarlo ("N file non reinviati"), mai nasconderlo (test R4).
 
 Garanzia risultante: un file usato da un record non viene tolto, salvo una finestra di millisecondi
 che la riparazione chiude al giro successivo di chi ha il file. In un caso estremo (quel telefono non
@@ -90,3 +93,14 @@ non serve ora.
 ## Per l'interfaccia (Codex)
 
 Nulla di nuovo. I record in attesa di file sono già mostrati come "in attesa" (stato della sync).
+
+## Revisione pre-merge: il caso D3 è corretto
+
+Prima: un telefono con P3 che inviava un documento destinato a perdere (modifica più vecchia di quella
+nel cloud) scriveva comunque il suo file nel percorso vecchio, sovrascrivendo l'unica copia del file
+caricato da un'app senza P3. Ora, finché `LEGACY_BLOB_WRITE` è acceso, per i documenti si legge prima il
+record nel cloud (`getRecord`) e il percorso vecchio si scrive solo se il cloud non ha una versione più
+recente. Le foto non cambiano mai file e non ne hanno bisogno. Costo: una lettura per documento inviato.
+
+Resta una finestra stretta: un'app vecchia che invia proprio tra la lettura e l'invio. Si chiude per
+sempre con `min_protocol = 3` e poi `LEGACY_BLOB_WRITE = false`.

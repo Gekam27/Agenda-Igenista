@@ -83,3 +83,26 @@ Stesso contratto di P1 (`docs/CONFLITTI-CLINICI.md`). Per un conflitto `tbl: 'pa
 qui ci sono dati nuovi", con l'elenco dei dati del paziente (sono quelli nuovi) e due azioni:
 "Conferma la cancellazione" (`apply-lost`, conferma esplicita: cancella tutto ovunque) e "Tieni il
 paziente" (`keep-current`, spiegare che tornano solo i dati nuovi).
+
+## Revisione pre-merge (3 revisori indipendenti)
+
+- **Conflitti nell'elenco dei figli.** La lapide del paziente elenca anche i conflitti cancellati con
+  lui (`conflicts:<id>:`). Chi riceve la lapide con uno di quei conflitti ancora aperto (perché la sua
+  cancellazione arriva dopo, o è stata superata da una risoluzione su un telefono rimasto offline) non
+  lo conta più come dato nuovo: prima il paziente risorgeva senza motivo (test S6 in `review-sync-a.test.ts`).
+- **Niente conflitto finto dopo una resurrezione.** La versione di resurrezione porta `rez` = la
+  versione di cui ricopia i dati. Se perde contro una modifica che discende da quella versione non
+  c'è nulla di perso e nessun conflitto "modifica" (test S5).
+- **Conflitti risolti di un paziente cancellato.** Un conflitto risolto che arriva dopo la
+  cancellazione del suo paziente (e la supera nel cloud) viene cancellato di nuovo, più recente: non
+  resta il `patientId` su ogni telefono (test S6b). Solo i risolti: un conflitto aperto può arrivare
+  prima del paziente risorto, perché i pazienti si inviano per ultimi.
+
+## Rischi residui
+
+- **Ultima modifica di chi cancella (test S14, `it.fails`).** Se un telefono modifica un paziente e lo
+  cancella prima di sincronizzare, e un altro telefono lo fa risorgere per dati nuovi, il paziente
+  torna con i dati che quel telefono conosceva: la modifica mai inviata non c'è. La lapide non porta i
+  dati del paziente di proposito (resterebbero nel cloud dopo la cancellazione, GDPR). Resta il
+  conflitto "cancellato altrove", che chiede di confermare o tenere.
+- Le cancellazioni fatte da app senza P2 non portano l'elenco dei figli: nessuna resurrezione.
