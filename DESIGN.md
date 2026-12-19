@@ -2,6 +2,10 @@
 
 Questa è la direzione visiva condivisa da Codex e Claude Code. Vale per le nuove proposte. L’app in produzione usa ancora Alba. L’approvazione del laboratorio lascia invariati i flussi e le schermate dell’app.
 
+## Fondamento approvato
+
+Il concept C di [Oggi](design/oggi.md) stabilisce l’identità Nordic Clinical. Usare la palette in entrambi i temi, la composizione editoriale con margine orario e superfici sobrie. La densità segue il lavoro e lo spazio disponibile. Su desktop usare navigazione dedicata ed elenco con pannello contestuale. Quando manca spazio, mantenere il contesto con un foglio temporaneo. Adattare i moduli fino alla pagina intera sul telefono. Le esplorazioni restano nel laboratorio fino ad autorizzazione esplicita per la produzione.
+
 ## L’agenda come riferimento
 
 Il margine di un’agenda cartacea organizza il lavoro. Una colonna stretta raccoglie ore, date o riferimenti. Sulla stessa linea inizia il contenuto principale. L’occhio può così percorrere la giornata anche in bianco e nero.
@@ -36,11 +40,11 @@ I nomi indicano il ruolo. Ogni coppia nella stessa cella segue l’ordine testo 
 - Conservare i colori funzionali degli studi, inclusi quelli personalizzati. Accompagnarli sempre con numero o iniziale e rendere identificabile lo studio. Verificare il contrasto sulle superfici effettive.
 - Scrivere lo stato anche quando c’è un segno grafico. Evitare di abbassare l’opacità di tutta una riga completata, perché si attenuerebbero anche le avvertenze.
 
-## Tipografia in valutazione
+## Tipografia
 
-**Nessuna famiglia è definitiva.** Le finaliste per [Oggi](design/oggi.md) sono Source Sans 3 e Geist. Il laboratorio conserva anche IBM Plex Sans e Manrope per il confronto a parità di testi italiani, dimensioni, pesi, larghezze e temi. Verificare il font effettivamente reso dal browser. Controllare anche la leggibilità a dimensione ottica comparabile, con accenti, cognomi lunghi, orari e importi. Usare cifre tabulari dove occorre confrontare valori.
+**Source Sans 3 è la famiglia primaria approvata.** Geist, IBM Plex Sans e Manrope restano campioni storici nel laboratorio. Verificare il font effettivamente reso dal browser. Controllare anche la leggibilità a dimensione ottica comparabile, con accenti, cognomi lunghi, orari e importi. Usare cifre tabulari dove occorre confrontare valori.
 
-Punto di partenza del laboratorio in pixel, corpo/interlinea e peso. La scala potrà cambiare dopo la scelta del carattere.
+Punto di partenza del laboratorio in pixel, corpo/interlinea e peso. Adattare la scala alla densità e verificare il risultato sul dispositivo.
 
 | Ruolo | Corpo/interlinea | Peso |
 | --- | --- | --- |

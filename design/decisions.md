@@ -8,7 +8,8 @@ La [specifica condivisa](../DESIGN.md) raccoglie i valori correnti. Aggiornare q
 | Margine dell’agenda, composizione editoriale e superfici sobrie | Approvato come direzione | Scorrere orari, date e importi senza dover interpretare una scheda per ogni riga. |
 | Spazi di lavoro adattivi | Approvato come direzione | Sul computer servono confronto e pianificazione, sul telefono accesso rapido alla prossima azione. |
 | Laboratorio isolato e revisione visiva | Approvato per le fasi 1–3 | Consentire esperimenti ripetibili con dati inventati e senza interferire con l’app. |
-| Source Sans 3 e Geist | Finaliste dopo la revisione dei 56 scatti | Confrontare nome, orario e note in contesto. I quattro campioni originali restano consultabili. |
-| [Oggi](oggi.md) nel laboratorio | Fase 4 autorizzata per l’esplorazione | Valutare Nordic Editorial e Nordic Precision sullo stesso giorno. La scelta del concept è aperta. |
-| Scala tipografica, dettagli dei componenti, soglie responsive e navigazione | Da validare | Provare stringhe italiane lunghe e azioni reali su telefono, tablet e computer. |
+| [Oggi C](oggi.md) e Source Sans 3 | Fondamento visivo e famiglia primaria approvati | Il confronto A/B/C ha confermato il margine editoriale, le superfici sobrie e la palette chiara e scura. A e B restano consultabili. |
+| Densità adattiva, navigazione desktop dedicata, pannelli contestuali e moduli responsive | Approvati come principi | Preservare il punto di lettura durante la consultazione e adattare la modifica allo spazio disponibile. |
+| [Agenda](agenda.md) | Esplorazione nel laboratorio | Verificare densità, identità, avvertenze e gestione degli appuntamenti. Nessuna approvazione delle schermate o delle baseline. |
+| Scala tipografica, dettagli dei componenti, soglie responsive e dettagli della navigazione | Da validare | Provare stringhe italiane lunghe e azioni reali su telefono, tablet e computer. |
 | Ridisegno di Oggi e delle altre schermate di produzione | Fase successiva da autorizzare | Le prove nel laboratorio non costituiscono approvazione del ridisegno o delle baseline. |

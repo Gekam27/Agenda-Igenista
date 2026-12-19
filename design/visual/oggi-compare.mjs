@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 // Tavole a scala 1:1, create dai PNG già acquisiti. Nessuna risorsa remota.
 export async function makeBoards(browser, root, devices) {
   const page = await browser.newPage()
-  const labels = { alba: 'Alba', a: 'A · Nordic Editorial', b: 'B · Nordic Precision' }
+  const labels = { alba: 'Alba', a: 'A · Nordic Editorial', b: 'B · Nordic Precision', c: 'C · Nordic Clinical' }
   await mkdir(root + '/confronto', { recursive: true })
   for (const [device, width, height] of devices)
     for (const theme of ['light', 'dark']) {
