@@ -37,6 +37,17 @@ export function euro(n: number, decimals: 0 | 2 = 2): string {
   return n.toLocaleString('it-IT', { style: 'currency', currency: 'EUR', minimumFractionDigits: decimals, maximumFractionDigits: decimals })
 }
 
+/** Numero scritto all'italiana ("1.234,50") o all'inglese ("12.50"); undefined se vuoto o non valido. */
+export function parseNum(s: string | number | undefined): number | undefined {
+  if (s === undefined) return undefined
+  if (typeof s === 'number') return Number.isFinite(s) ? s : undefined
+  let t = s.trim().replace(/[€\s]/g, '')
+  if (!t) return undefined
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.')
+  const n = Number(t)
+  return Number.isFinite(n) ? n : undefined
+}
+
 const round2 = (n: number) => Math.round(n * 100) / 100
 
 /** Mese 'YYYY-MM' di una data. */

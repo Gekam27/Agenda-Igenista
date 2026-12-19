@@ -21,6 +21,7 @@ import { speak, speechAvailable } from '../ui/speech'
 import { buildGiornale, nextWorkingDay, type Giornale, type GiornaleItem } from '../domain/giornale'
 import { fullName } from '../domain/patients'
 import { AiNotes } from '../ui/AiNotes'
+import { WorkReminders } from '../ui/WorkReminders'
 import { Avatar } from '../ui/Avatar'
 import { Empty, Sheet, useToast } from '../ui/Feedback'
 import { STATUS_LABEL } from '../ui/format'
@@ -156,6 +157,8 @@ export function Oggi() {
         </div>
       )}
 
+
+      {isToday && <WorkReminders />}
 
       {prepItems.length > 0 && (
         <section className="prep-calm reveal" style={{ ["--i" as string]: 1 }} aria-label="Da preparare">
