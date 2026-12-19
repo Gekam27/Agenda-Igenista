@@ -231,6 +231,22 @@ describe('foto e documenti', () => {
     expect(await bytes(await b.store.docs.file(doc.id))).toEqual(new Uint8Array([2, 2, 2, 2]))
   })
 
+  it('la modifica della didascalia di una foto arriva sull’altro telefono (file locali riusati)', async () => {
+    const { store, passphrase, cloud, a } = await twoDevices()
+    const p = await store.patients.save({ firstName: 'Gaia', lastName: 'Prova', studioIds: [] })
+    const photo = await store.photos.add({ patientId: p.id, kind: 'profilo', date: '2026-12-14', image: img(7, 7), thumb: img(3) })
+    await a.link(cloud.remote())
+    const b = await secondDevice(cloud, passphrase)
+    await b.engine.sync(cloud.remote())
+    await new Promise((r) => setTimeout(r, 5))
+    await store.photos.update({ ...photo, caption: 'arcata superiore' })
+    await a.sync(cloud.remote())
+    const res = await b.engine.sync(cloud.remote())
+    expect(res.deferred).toBe(0)
+    expect((await b.store.photos.get(photo.id))?.caption).toBe('arcata superiore')
+    expect(await bytes(await b.store.photos.image(photo.id))).toEqual(new Uint8Array([7, 7]))
+  })
+
   it('una foto cancellata qui ma modificata dopo su un altro telefono non perde i file nel cloud', async () => {
     const { store, passphrase, cloud, a } = await twoDevices()
     const p = await store.patients.save({ firstName: 'Anna', lastName: 'Prova', studioIds: [] })

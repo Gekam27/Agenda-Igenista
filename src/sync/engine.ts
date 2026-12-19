@@ -497,7 +497,8 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         touched = true
         return true
       }
-      if (reusedFrom && local?.image !== reusedFrom.image) {
+      // Confronto per valore: ogni lettura da IndexedDB è una copia nuova (mai lo stesso oggetto).
+      if (reusedFrom && (local?.updatedAt !== reusedFrom.updatedAt || local?.payload !== reusedFrom.payload)) {
         // La riga locale è cambiata (altra scheda) dopo aver scelto i file: si riprova.
         throw new Error('Dati cambiati durante la sincronizzazione, riprovo.')
       }
