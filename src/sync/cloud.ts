@@ -178,5 +178,11 @@ export async function supabaseRemote(): Promise<SyncRemote> {
       const { error } = await photos().remove(paths)
       fail(error)
     },
+    async listBlobs(prefix) {
+      const { data, error } = await photos().list(prefix, { limit: 1000 })
+      fail(error)
+      // Le cartelle tornano con id null; i file con updated_at.
+      return (Array.isArray(data) ? data : []).map((e) => ({ name: e.name, folder: e.id === null, updatedAt: e.updated_at ?? undefined }))
+    },
   }
 }
