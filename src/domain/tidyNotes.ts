@@ -181,3 +181,29 @@ function spans(s: string): NoteSpan[] {
 export function looksTidy(text: string): boolean {
   return parseNotes(text).some((b) => b.kind === 'heading' || b.kind === 'item')
 }
+
+/**
+ * Note su una sola riga scorrevole, per la voce del giornale e l'export per l'AI:
+ * "Quadro clinico: placca abbondante; tasche 5 mm. Consigli al paziente: scovolino."
+ * Il testo libero (non ordinato) resta com'è.
+ */
+export function notesAsText(text: string): string {
+  if (!looksTidy(text)) return text
+  const out: string[] = []
+  let current: string[] = []
+  let title = ''
+  const flush = () => {
+    if (current.length) out.push(`${title ? `${title}: ` : ''}${current.join('; ')}.`)
+    current = []
+  }
+  for (const b of parseNotes(text)) {
+    if (b.kind === 'heading') {
+      flush()
+      title = b.text
+    } else {
+      current.push(b.parts.map((p) => p.text).join('').replace(/[.;]+$/, ''))
+    }
+  }
+  flush()
+  return out.join(' ')
+}

@@ -18,6 +18,8 @@ import { hasPerioData, perioSummary } from '../domain/perio'
 import { PerioChart, PerioLegend, type ChartMode } from '../ui/perio/PerioChart'
 import { PerioSummary } from '../ui/perio/PerioEditor'
 import type { Visit } from '../data/types'
+import { NotesText } from '../ui/Notes'
+import { looksTidy } from '../domain/tidyNotes'
 
 /** Minuscola dopo i due punti, senza toccare sigle come "RX" o "OPT". */
 function lcFirst(t: string): string {
@@ -170,7 +172,7 @@ export function PatientCard() {
                       )}
                     </div>
                   )}
-                  {v.notes && <p className="quote pre-line">“{v.notes}”</p>}
+                  {v.notes && (looksTidy(v.notes) ? <NotesText text={v.notes} className="quote" /> : <p className="quote pre-line">“{v.notes}”</p>)}
                   {(v.plaqueIndex != null || v.bleedingIndex != null) && (
                     <p className="muted">
                       {v.plaqueIndex != null && `Placca ${v.plaqueIndex}%`}

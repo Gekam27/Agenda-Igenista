@@ -10,6 +10,8 @@ import { Icon } from '../ui/Icon'
 import { PerioEditor } from '../ui/perio/PerioEditor'
 import { hasPerioData, perioSummary } from '../domain/perio'
 import { NativeDateTime } from '../ui/NativeDateTime'
+import { NotesText, TidyNotesButton } from '../ui/Notes'
+import { looksTidy } from '../domain/tidyNotes'
 
 /** Richiamo tra N mesi da una data, come 'YYYY-MM'. */
 function recallIn(date: string, months: number): string {
@@ -99,7 +101,7 @@ export function VisitForm() {
       {last && (
         <div className="dashed stack-sm">
           <p className="small strong">Volta scorsa · {capitalize(formatDate(last.date))}</p>
-          {last.notes && <p className="soft pre-line">{last.notes}</p>}
+          {last.notes && <NotesText text={last.notes} className="soft" />}
           {last.plaqueIndex != null && <p className="muted">Placca {last.plaqueIndex}%{last.bleedingIndex != null ? ` · Sanguinamento ${last.bleedingIndex}%` : ''}</p>}
           {last.perio && hasPerioData(last.perio) && <p className="muted">Sondaggio: {perioSummary(last.perio)}</p>}
           {last.nextTime && <p className="small" style={{ color: 'var(--color-warning-text)' }}>Da fare: {last.nextTime}</p>}
@@ -128,8 +130,9 @@ export function VisitForm() {
         </label>
         <label className="field">
           <span>Note cliniche</span>
-          <textarea className="input" rows={5} value={form.notes ?? ''} onChange={(e) => upd({ notes: e.target.value })} placeholder="Cosa hai visto e fatto, consigli dati al paziente" autoFocus={!form.id} />
+          <textarea className="input" rows={looksTidy(form.notes ?? '') ? 10 : 5} value={form.notes ?? ''} onChange={(e) => upd({ notes: e.target.value })} placeholder="Cosa hai visto e fatto, consigli dati al paziente" autoFocus={!form.id} />
         </label>
+        <TidyNotesButton notes={form.notes ?? ''} onApply={(notes) => upd({ notes })} />
         <div className="grid-2">
           <label className="field">
             <span>Indice di placca (%)</span>

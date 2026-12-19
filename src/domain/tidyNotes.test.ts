@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { classify, looksTidy, parseNotes, plainNotes, tidyNotes } from './tidyNotes'
+import { classify, looksTidy, notesAsText, parseNotes, plainNotes, tidyNotes } from './tidyNotes'
 
 const PASTONE =
   'Placca interprossimale abbondante.\nSanguinamento al sondaggio\nallora ehm la paziente riferisce sensibilità al freddo virgola tasche di cinque millimetri zona 36 e poi ' +
@@ -66,5 +66,14 @@ describe('parseNotes / plainNotes', () => {
   })
   it('toglie i segni per i testi semplici', () => {
     expect(plainNotes('**Quadro**\n- Tasche **5 mm**')).toBe('Quadro\n• Tasche 5 mm')
+  })
+})
+
+describe('notesAsText', () => {
+  it('una riga scorrevole per voce e AI', () => {
+    expect(notesAsText('**Quadro clinico**\n- Tasche **5 mm**\n- Placca\n\n**Consigli al paziente**\n- Scovolino')).toBe(
+      'Quadro clinico: Tasche 5 mm; Placca. Consigli al paziente: Scovolino.',
+    )
+    expect(notesAsText('testo libero')).toBe('testo libero')
   })
 })

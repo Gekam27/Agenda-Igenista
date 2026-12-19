@@ -8,6 +8,7 @@ import { addDays, ageAt, formatDate, formatLong, formatMonth, startOfWeek, today
 import { buildPrepare } from '../../src/domain/giornale'
 import { comparePerio, hasPerioData, perioSummary } from '../../src/domain/perio'
 import { RECALL_LOOKAHEAD_DAYS, addMonths, recallDue, recallMonthsFor, recallState } from '../../src/domain/recalls'
+import { notesAsText } from '../../src/domain/tidyNotes'
 import type { Dataset } from './backup'
 import { Privacy, patientCode } from './privacy'
 
@@ -94,7 +95,7 @@ export class Views {
     const bits = [`${formatDate(v.date)} · ${this.treatment(v.treatmentTypeId)} · ${this.studio(v.studioId)}`]
     const idx = this.indices(v)
     if (idx) bits.push(`  Indici: ${idx}`)
-    if (v.notes?.trim()) bits.push(`  Note: ${this.p.text(v.notes.trim())}`)
+    if (v.notes?.trim()) bits.push(`  Note: ${this.p.text(notesAsText(v.notes.trim()))}`)
     if (v.probing?.trim()) bits.push(`  Note sondaggio: ${this.p.text(v.probing.trim())}`)
     if (v.nextTime?.trim()) bits.push(`  Per la prossima volta: ${this.p.text(v.nextTime.trim())}`)
     if (v.nextRecall) bits.push(`  Prossimo richiamo consigliato: ${formatMonth(v.nextRecall)}`)

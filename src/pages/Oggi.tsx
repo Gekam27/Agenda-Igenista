@@ -29,6 +29,7 @@ import { useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { StudioBadge } from '../ui/studio'
 import { TreatmentChip } from '../ui/TreatmentChip'
+import { notesAsText } from '../domain/tidyNotes'
 
 function headline(g: Giornale): string {
   if (!g.count) return 'Nessun appuntamento.'
@@ -377,7 +378,7 @@ function AppointmentRow({ item, date, isNext, last, onOpen, onDone }: {
           {lastVisit && (
             <div className="stack-sm" style={{ gap: 3 }}>
               <p className="eyebrow" style={{ fontSize: 11 }}>Ultima visita · {fromISODate(lastVisit.date).getDate()} {formatDate(lastVisit.date).split(' ')[1]}{lastVisit.date.slice(0, 4) !== date.slice(0, 4) ? ` ${lastVisit.date.slice(0, 4)}` : ''}</p>
-              {lastVisit.notes && <ClampedQuote text={lastVisit.notes} />}
+              {lastVisit.notes && <ClampedQuote text={notesAsText(lastVisit.notes)} />}
             </div>
           )}
           {done && (
