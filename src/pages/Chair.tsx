@@ -194,7 +194,7 @@ export function Chair() {
   const [askOnline, setAskOnline] = useState(false)
   const [online, setOnline] = useState(onlineDictationAllowed)
 
-  const useKeyboard = () => {
+  const openKeyboard = () => {
     const el = notesRef.current
     if (el) {
       el.focus()
@@ -213,7 +213,7 @@ export function Chair() {
       // Safari su iPhone: la sua dettatura passa dai server Apple, quindi solo col consenso.
       if (dict.onlinePossible && online) return void dict.start()
       if (dict.onlinePossible) return setAskOnline(true)
-      return useKeyboard()
+      return openKeyboard()
     }
     if (!localStorage.getItem(ACK_KEY)) return setAskDictation(true)
     dict.start()
@@ -401,7 +401,7 @@ export function Chair() {
             className="btn btn-block"
             onClick={() => {
               setAskOnline(false)
-              useKeyboard()
+              openKeyboard()
             }}
           >
             Uso il microfono della tastiera
