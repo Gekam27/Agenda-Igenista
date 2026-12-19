@@ -129,3 +129,85 @@ describe('operazioni iniziate prima di un cambio di collegamento', () => {
     expect(dev.store.vault.unlocked).toBe(true)
   })
 })
+
+describe('file sostituiti in contemporanea e invii interrotti', () => {
+  async function withDoc() {
+    const { store, passphrase } = await freshStore()
+    const cloud = new FakeCloud()
+    const a = createSyncEngine(store, { allowTestKdf: true })
+    const doc = await store.docs.save({ title: 'Polizza', category: 'assicurazione', date: '2026-01-01', file: img(1), fileName: 'a.pdf' })
+    await a.link(cloud.remote())
+    const b = await device(cloud, passphrase)
+    await b.engine.sync(cloud.remote())
+    return { store, passphrase, cloud, a, b, doc }
+  }
+
+  // DIFETTO CONFERMATO, NON ANCORA CORRETTO: i file stanno in un percorso unico per record
+  // (<utente>/<id>/image), quindi l'invio del telefono che perde può sovrascrivere il file di
+  // chi vince. Il record resta "in attesa" per sempre sugli altri telefoni (non perso, ma
+  // senza file). Correzione proposta: percorsi per versione del file (docs/CONSOLIDAMENTO-DATI.md, P3).
+  // `it.fails` passa finché il difetto c'è: quando la correzione arriva, diventa `it`.
+  it.fails('due telefoni sostituiscono lo stesso file: chi vince ha anche il file giusto nel cloud', async () => {
+    const { store, passphrase, cloud, a, b, doc } = await withDoc()
+    // A sostituisce prima, B dopo (B vince); ma A sincronizza per ultimo.
+    await store.docs.save({ id: doc.id, title: 'Polizza A', category: 'assicurazione', date: '2026-01-01', file: img(2, 2), fileName: 'a.pdf' })
+    await tick()
+    await b.store.docs.save({ id: doc.id, title: 'Polizza B', category: 'assicurazione', date: '2026-01-01', file: img(3, 3, 3), fileName: 'b.pdf' })
+    await b.engine.sync(cloud.remote())
+    await a.sync(cloud.remote())
+    const c = await device(cloud, passphrase)
+    const res = await c.engine.sync(cloud.remote())
+    expect(res.deferred).toBe(0)
+    expect((await c.store.docs.get(doc.id))?.title).toBe('Polizza B')
+    expect(await bytes(await c.store.docs.file(doc.id))).toEqual(new Uint8Array([3, 3, 3]))
+    await a.sync(cloud.remote())
+    expect(await bytes(await store.docs.file(doc.id))).toEqual(new Uint8Array([3, 3, 3]))
+  })
+
+  it('invio interrotto dopo il primo file: si riprova senza perdite e senza file incoerenti', async () => {
+    const { store, passphrase, cloud, a, doc } = await withDoc()
+    await store.docs.save({ id: doc.id, title: 'Polizza 2027', category: 'assicurazione', date: '2027-01-01', file: img(9, 9), fileName: 'n.pdf' })
+    const r = cloud.remote()
+    let calls = 0
+    const put = r.putBlob
+    r.putBlob = async (p, b) => {
+      if (++calls === 2) throw new Error('fetch failed')
+      return put(p, b)
+    }
+    await expect(a.sync(r)).rejects.toThrow(/fetch/)
+    // Un telefono nuovo, in questo momento: il record nel cloud è ancora il vecchio, il file nuovo è a metà.
+    const c = await device(cloud, passphrase)
+    const res = await c.engine.sync(cloud.remote())
+    expect(res.deferred).toBe(1) // non salva un file che non corrisponde: aspetta
+    await a.sync(cloud.remote())
+    const res2 = await c.engine.sync(cloud.remote())
+    expect(res2.deferred).toBe(0)
+    expect(await bytes(await c.store.docs.file(doc.id))).toEqual(new Uint8Array([9, 9]))
+  })
+})
+
+describe('integrità tra record su più dispositivi', () => {
+  // DIFETTO CONFERMATO, NON ANCORA CORRETTO (serve una decisione: docs/CONSOLIDAMENTO-DATI.md, P2).
+  // A cancella un paziente; B, offline, gli registra una seduta. Dopo la sincronizzazione la
+  // seduta esiste ma il paziente no: i dati clinici nuovi non sono più raggiungibili dall'app.
+  it.fails('una seduta registrata offline su un paziente cancellato altrove resta raggiungibile', async () => {
+    const { store, passphrase } = await freshStore()
+    const cloud = new FakeCloud()
+    const a = createSyncEngine(store, { allowTestKdf: true })
+    const p = await store.patients.save({ firstName: 'Lia', lastName: 'Prova', studioIds: [] })
+    await a.link(cloud.remote())
+    const b = await device(cloud, passphrase)
+    await b.engine.sync(cloud.remote())
+
+    await store.patients.remove(p.id)
+    await b.store.visits.save({ patientId: p.id, date: '2026-12-19', studioId: 's', treatmentTypeId: 't', notes: 'sanguinamento al 16' } as never)
+    await a.sync(cloud.remote())
+    await b.engine.sync(cloud.remote())
+    await a.sync(cloud.remote())
+
+    for (const s of [store, b.store]) {
+      expect(await s.visits.byPatient(p.id)).toHaveLength(1)
+      expect(await s.patients.get(p.id)).toBeTruthy()
+    }
+  })
+})
