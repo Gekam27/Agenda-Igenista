@@ -18,6 +18,35 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+  # Migrazioni del database provate su un PostgreSQL vuoto (con un'imitazione di
+  # Supabase): devono applicarsi in ordine, rieseguirsi senza danni e rispettare
+  # le regole di accesso. Nessun collegamento al Supabase vero.
+  database:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: prova
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: prova
+    steps:
+      - uses: actions/checkout@v4
+      - run: supabase/tests/run.sh
+      # Controllo dei tipi delle funzioni server (Deno), in una copia per non usare
+      # i node_modules dell'app.
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: |
+          cp -r supabase/functions /tmp/funzioni && cd /tmp/funzioni
+          echo '{"nodeModulesDir":"auto"}' > deno.json
+          deno check */index.ts
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 30

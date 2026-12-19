@@ -15,6 +15,21 @@ function supabaseOrigin(mode: string): string {
   }
 }
 
+/**
+ * Ambienti: "production" (l'app vera, .env.production) e "prova" (staging:
+ * secondo progetto Supabase con dati finti, .env.prova). La build di prova non deve
+ * MAI puntare al database vero: se succede, si ferma.
+ */
+function checkEnvironment(mode: string): void {
+  if (mode !== 'prova') return
+  const prova = supabaseOrigin('prova')
+  const prod = supabaseOrigin('production')
+  if (prova && prova === prod) {
+    throw new Error("La build di prova punta al Supabase di produzione: correggi .env.prova")
+  }
+}
+const appName = (mode: string) => (mode === 'prova' ? 'PROVA · Agenda Igienista' : 'Agenda Igienista')
+
 // base relativo: l'app funziona sia alla radice di un dominio sia in una sottocartella
 // (es. GitHub Pages /agenda-igienista/).
 const csp = (supabase: string) => [
@@ -57,7 +72,7 @@ const headers = (policy: string) => `/*
   Cache-Control: public, max-age=31536000, immutable
 `
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ mode }) => (checkEnvironment(mode), {
   base: './',
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   plugins: [
@@ -67,7 +82,9 @@ export default defineConfig(({ mode }) => ({
       name: 'agenda-csp',
       apply: 'build',
       transformIndexHtml: (html: string) =>
-        html.replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${csp(supabaseOrigin(mode))}" />`),
+        html
+          .replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${csp(supabaseOrigin(mode))}" />`)
+          .replace(/<title>[^<]*<\/title>/, (t) => (mode === 'prova' ? t.replace('<title>', '<title>PROVA · ') : t)),
       generateBundle() {
         this.emitFile({ type: 'asset', fileName: '_headers', source: headers(csp(supabaseOrigin(mode))) })
       },
@@ -80,8 +97,8 @@ export default defineConfig(({ mode }) => ({
       injectRegister: false,
       injectManifest: { globPatterns: ['**/*.{js,css,html,svg,png,woff2}'] },
       manifest: {
-        name: 'Agenda Igienista',
-        short_name: 'Agenda',
+        name: appName(mode),
+        short_name: mode === 'prova' ? 'Agenda PROVA' : 'Agenda',
         description: "L'agenda personale dell'igienista dentale che lavora in più studi",
         lang: 'it',
         start_url: './',

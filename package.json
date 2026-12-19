@@ -10,6 +10,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "build:prova": "tsc -b && vite build --mode prova --outDir dist-prova",
+    "db:test": "supabase/tests/run.sh",
     "build:e2e-sync": "VITE_SUPABASE_URL=https://finto.supabase.co VITE_SUPABASE_ANON_KEY=finta vite build --outDir dist-sync",
     "e2e": "playwright test"
   },

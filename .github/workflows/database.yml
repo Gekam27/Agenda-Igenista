@@ -1,0 +1,52 @@
+# Aggiorna il database di un ambiente con le migrazioni numerate (supabase/migra.sh).
+# Si avvia a mano: Actions › "Aggiorna database" › Run workflow › ambiente.
+# Ogni ambiente GitHub (Settings › Environments) ha il suo segreto SUPABASE_DB_URL;
+# "produzione" va protetto con "Required reviewers" = Mario, così niente parte
+# senza la sua approvazione. Prima le prove su PostgreSQL vuoto, poi l'ambiente.
+name: Aggiorna database
+on:
+  workflow_dispatch:
+    inputs:
+      ambiente:
+        description: Ambiente da aggiornare
+        type: choice
+        options: [prova, produzione]
+        default: prova
+      solo_elenco:
+        description: Mostra solo cosa verrebbe applicato
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: database-${{ inputs.ambiente }}
+  cancel-in-progress: false
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: prova
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: prova
+    steps:
+      - uses: actions/checkout@v4
+      - run: supabase/tests/run.sh
+  aggiorna:
+    needs: prove
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.ambiente }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get install -y -qq postgresql-client >/dev/null
+      - name: Migrazioni
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: supabase/migra.sh ${{ inputs.solo_elenco && '--solo-elenco' || '' }}
