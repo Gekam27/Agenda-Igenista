@@ -96,6 +96,12 @@ export function fakeSupabase() {
     }
 
     // --- tabelle (come con RLS: solo le righe del proprietario, e solo con aal2) ---
+    // Protocollo minimo (migrazione 0014): l'app lo legge prima di scrivere.
+    if (path === '/rest/v1/sync_config') {
+      if (!u || aal !== 'aal2') return json(route, 401, { message: 'permission denied' })
+      const row = { min_protocol: 1 }
+      return /vnd\.pgrst\.object/.test(req.headers()['accept'] ?? '') ? json(route, 200, row) : json(route, 200, [row])
+    }
     m = path.match(/^\/rest\/v1\/(vaults|records)$/)
     if (m) {
       if (!u || aal !== 'aal2') return json(route, 401, { message: 'permission denied' })
