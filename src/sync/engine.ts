@@ -208,6 +208,8 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     } else {
       await freshMeta(remote.userId(), email, rv.updatedAt)
     }
+    // Un giro ancora in corso del collegamento precedente finisce (o fallisce) prima.
+    await running?.catch(() => undefined)
     await store.enqueueAll()
     // La cassaforte del cloud è già quella giusta: non va riscritta con la copia locale.
     await db.outbox.delete(['vault', 'vault'])
@@ -260,7 +262,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       await db.transaction('rw', [...SYNC_TABLES.map((tb) => db.table(tb)), db.outbox, db.syncMeta], async () => {
         await Promise.all([...SYNC_TABLES.map((tb) => db.table(tb).clear()), db.outbox.clear()])
         // vaultUpdatedAt vuoto: la cassaforte del cloud (frase segreta attuale) torna qui.
-        await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false, deferred: [], skipped: undefined, linkId: newId() } as SyncMetaRow)
+        await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false, deferred: [], skipped: undefined, orphanBlobs: [], linkId: newId() } as SyncMetaRow)
       })
       store.notifyChanged()
       return sync(remote)
