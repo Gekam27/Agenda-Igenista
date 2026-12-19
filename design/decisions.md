@@ -1,0 +1,13 @@
+# Registro delle decisioni visive
+
+La [specifica condivisa](../DESIGN.md) raccoglie i valori correnti. Aggiornare questo registro quando viene presa una decisione, indicando l’evidenza esaminata, la motivazione e l’ambito di applicazione.
+
+| Ambito | Stato | Motivazione o verifica richiesta |
+| --- | --- | --- |
+| Nordic Clinical, avorio, pietra, petrolio e salvia | Approvato come direzione | Separare azioni, selezioni e avvertenze mantenendo i colori funzionali degli studi. |
+| Margine dell’agenda, composizione editoriale e superfici sobrie | Approvato come direzione | Scorrere orari, date e importi senza dover interpretare una scheda per ogni riga. |
+| Spazi di lavoro adattivi | Approvato come direzione | Sul computer servono confronto e pianificazione, sul telefono accesso rapido alla prossima azione. |
+| Laboratorio isolato e revisione visiva | Approvato per le fasi 1–3 | Consentire esperimenti ripetibili con dati inventati e senza interferire con l’app. |
+| Source Sans 3, IBM Plex Sans, Geist, Manrope | Confronto aperto | Esaminare lo stesso contenuto nei due temi prima della scelta. L’ordine nel laboratorio non indica una preferenza. |
+| Scala tipografica, dettagli dei componenti, soglie responsive e navigazione | Da validare | Provare stringhe italiane lunghe e azioni reali su telefono, tablet e computer. |
+| Ridisegno di Oggi e delle altre schermate di produzione | Fase successiva da autorizzare | Le prove nel laboratorio non costituiscono approvazione del ridisegno o delle baseline. |

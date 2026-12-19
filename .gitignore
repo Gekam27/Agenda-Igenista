@@ -29,3 +29,7 @@ dist-ssr
 /e2e/zz-*
 /dist-sync
 /dist-prova
+
+# Laboratorio locale e risultati di confronto (le baseline approvate restano versionate)
+/dist-playground/
+/design-artifacts/

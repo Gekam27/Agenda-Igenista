@@ -1,0 +1,45 @@
+name: Design visuale
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Modalità di verifica
+        required: true
+        default: preview
+        type: choice
+        options:
+          - preview
+          - compare
+      full:
+        description: Tutti i 14 profili
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      VISUAL_FULL: ${{ inputs.full && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run design:check
+      - if: inputs.mode == 'preview'
+        run: npm run visual:preview
+      - if: inputs.mode == 'compare'
+        run: npm run visual:test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: design-visual
+          path: design-artifacts/
+          retention-days: 7

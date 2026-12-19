@@ -13,7 +13,14 @@
     "build:prova": "tsc -b && vite build --mode prova --outDir dist-prova",
     "db:test": "supabase/tests/run.sh",
     "build:e2e-sync": "VITE_SUPABASE_URL=https://finto.supabase.co VITE_SUPABASE_ANON_KEY=finta vite build --outDir dist-sync",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "design:dev": "vite --config vite.playground.config.ts",
+    "design:check": "tsc --noEmit -p tsconfig.playground.json",
+    "design:build": "npm run design:check && vite build --config vite.playground.config.ts",
+    "design:preview": "vite preview --config vite.playground.config.ts",
+    "visual:preview": "VISUAL_PREVIEW=1 playwright test --config playwright.visual.config.ts",
+    "visual:test": "playwright test --config playwright.visual.config.ts",
+    "visual:report": "playwright show-report design-artifacts/report"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
