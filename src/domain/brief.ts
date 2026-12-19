@@ -1,6 +1,7 @@
 import type { HHmm, ISODate } from '../data/types'
 import { addDays, ageAt, formatDate, formatLong, fromISODate, monthName, numberWord, toMinutes, weekdayOf } from './dates'
 import type { Giornale, GiornaleItem } from './giornale'
+import { notesAsText } from './tidyNotes'
 
 /**
  * Il giornale parlato, in stile "assistente personale": ti saluta per nome,
@@ -85,7 +86,7 @@ function visitDetails(it: GiornaleItem, date: ISODate, maxNoteWords: number): st
   const v = it.lastVisit
   if (v) {
     const bits: string[] = []
-    if (v.notes?.trim()) bits.push(`avevi scritto: ${trimWords(clean(v.notes), maxNoteWords)}`)
+    if (v.notes?.trim()) bits.push(`avevi scritto: ${trimWords(clean(notesAsText(v.notes)), maxNoteWords)}`)
     const idx: string[] = []
     if (v.plaqueIndex != null) idx.push(`placca al ${v.plaqueIndex} per cento`)
     if (v.bleedingIndex != null) idx.push(`sanguinamento al ${v.bleedingIndex} per cento`)

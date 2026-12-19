@@ -1,6 +1,7 @@
 import type { Patient, Photo, ShareField, Studio, TreatmentType, Visit } from '../data/types'
 import { ageAt, formatDate, formatMonth } from '../domain/dates'
 import { fullName } from '../domain/patients'
+import { plainNotes } from '../domain/tidyNotes'
 import { PdfDoc, type RGB } from './pdf'
 
 export const FIELD_LABEL: Record<ShareField, string> = {
@@ -100,7 +101,7 @@ export function buildPatientPdf(input: PatientPdfInput): Uint8Array<ArrayBuffer>
       const s = v.studioId ? input.studios.get(v.studioId)?.name : undefined
       doc.ensure(48)
       doc.paragraph([formatDate(v.date), t, s].filter(Boolean).join(' · '), { size: 10.5, bold: true, gap: 2 })
-      if (has('visite') && v.notes) doc.paragraph(v.notes, { size: 10, indent: 10, gap: 2 })
+      if (has('visite') && v.notes) doc.paragraph(plainNotes(v.notes), { size: 10, indent: 10, gap: 2 })
       if (has('indici') && (v.plaqueIndex != null || v.bleedingIndex != null)) {
         const idx = [
           v.plaqueIndex != null && `Placca ${v.plaqueIndex}%`,

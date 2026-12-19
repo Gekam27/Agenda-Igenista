@@ -1909,3 +1909,40 @@ body {
     animation: none;
   }
 }
+
+/* Note riordinate ("Sistema le note"): titoli piccoli, elenchi puntati, grassetto. */
+.notes-view {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.45;
+}
+.notes-view .notes-heading {
+  font-size: var(--text-sm);
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--color-text-soft);
+  margin-top: 8px;
+}
+.notes-view .notes-heading:first-child {
+  margin-top: 0;
+}
+.notes-view ul {
+  margin: 0;
+  padding-left: 1.2em;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.notes-view strong {
+  font-weight: 650;
+  color: var(--color-text);
+}
+.tidy-row {
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.chair-notes-view {
+  font-size: 19px;
+}

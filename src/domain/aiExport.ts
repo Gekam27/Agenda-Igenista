@@ -15,6 +15,7 @@ import { initials } from './patients'
 import { perioSummary } from './perio'
 import { recallDue } from './recalls'
 import { summarize } from './recap'
+import { notesAsText } from './tidyNotes'
 
 export type AiScope = 'giorno' | 'settimana' | 'paziente'
 
@@ -145,7 +146,7 @@ export function visitText(v: Visit, an: Anonymizer, lk: Lookup): string {
     .filter(Boolean)
     .join(' · ')
   const bits: string[] = []
-  const notes = an.scrub(v.notes)
+  const notes = an.scrub(notesAsText(v.notes ?? ''))
   if (notes) bits.push(sentence(notes))
   const idx: string[] = []
   if (v.plaqueIndex != null) idx.push(`placca ${v.plaqueIndex}%`)

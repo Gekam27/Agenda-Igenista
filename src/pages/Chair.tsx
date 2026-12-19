@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { store } from '../data'
 import { DEFAULT_CHAIR_TEMPLATES, type Visit } from '../data/types'
@@ -11,6 +12,8 @@ import { Icon } from '../ui/Icon'
 import { PerioEditor } from '../ui/perio/PerioEditor'
 import { onlineDictationAllowed, setOnlineDictation, useDictation } from '../ui/useDictation'
 import { holdForChair } from '../platform/activity'
+import { NotesText, TidyNotesButton } from '../ui/Notes'
+import { looksTidy } from '../domain/tidyNotes'
 
 const ACK_KEY = 'dettatura-locale-avviso-letto'
 
@@ -194,7 +197,12 @@ export function Chair() {
   const [askOnline, setAskOnline] = useState(false)
   const [online, setOnline] = useState(onlineDictationAllowed)
 
+  // Note già riordinate: si mostrano in ordine (titoli, elenchi, grassetto); "Modifica" riapre il testo.
+  const [editNotes, setEditNotes] = useState(false)
+
   const openKeyboard = () => {
+    // Il campo di testo deve esistere subito, dentro il tocco, perché iOS apra la tastiera.
+    flushSync(() => setEditNotes(true))
     const el = notesRef.current
     if (el) {
       el.focus()
@@ -251,7 +259,7 @@ export function Chair() {
       {last && (
         <section className="chair-box">
           <p className="chair-label">Volta scorsa · {formatDate(last.date)}</p>
-          {last.notes && <p className="pre-line">{last.notes}</p>}
+          {last.notes && <NotesText text={last.notes} />}
           {last.nextTime && <p className="chair-todo">Da fare oggi: {last.nextTime}</p>}
           {hasPerioData(last.perio) && <p className="chair-soft">Sondaggio: {perioSummary(last.perio)}</p>}
         </section>
@@ -299,14 +307,31 @@ export function Chair() {
           {dict.listening && dict.interim && <p className="chair-interim">{dict.interim}</p>}
           {dict.error && <p className="error-text chair-soft">{dict.error}</p>}
 
-          <textarea
-            ref={notesRef}
-            className="input chair-notes"
-            rows={6}
-            value={form.notes ?? ''}
-            onChange={(e) => upd({ notes: e.target.value })}
-            placeholder="Note della seduta"
-            aria-label="Note della seduta"
+          {looksTidy(form.notes ?? '') && !editNotes ? (
+            <div className="card stack-sm">
+              <NotesText text={form.notes ?? ''} className="chair-notes-view" />
+              <button type="button" className="btn btn-ghost" style={{ alignSelf: 'flex-start' }} onClick={() => setEditNotes(true)}>
+                <Icon name="nota" size={20} /> Modifica il testo
+              </button>
+            </div>
+          ) : (
+            <textarea
+              ref={notesRef}
+              className="input chair-notes"
+              rows={6}
+              value={form.notes ?? ''}
+              onChange={(e) => upd({ notes: e.target.value })}
+              placeholder="Note della seduta"
+              aria-label="Note della seduta"
+            />
+          )}
+          <TidyNotesButton
+            big
+            notes={form.notes ?? ''}
+            onApply={(notes) => {
+              upd({ notes })
+              setEditNotes(false)
+            }}
           />
 
           <div className="row-between">
