@@ -307,6 +307,8 @@ export type AgendaStore = DataStore & {
   snapshotIn(reason: SnapshotReason, linkAfter?: string): Promise<void>
   /** Controlla prima che ci sia spazio per un'istantanea (InsufficientSpaceError se no). */
   checkSnapshotSpace(): Promise<void>
+  /** Toglie un paziente cancellato (e i suoi dati e conflitti) dalle istantanee; dentro una transazione con recovery e recoveryRows. */
+  purgePatientFromSnapshots(patientId: string): Promise<void>
   /** Cifra un record come riga della tabella (usato dalla sincronizzazione per i conflitti). */
   encodeRow(table: string, rec: { id: string } & Record<string, unknown>): Promise<Row>
   db: AgendaDB
@@ -615,6 +617,34 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     await db.recovery.delete(id)
   }
 
+  /**
+   * Toglie un paziente cancellato da tutte le istantanee: lui, i suoi dati e i conflitti che lo
+   * riguardano (anche quelli senza patientId, cercati per tbl+recordId). Va chiamata dentro una
+   * transazione che comprende recovery e recoveryRows: sia quando si cancella qui, sia quando la
+   * cancellazione arriva da un altro telefono (GDPR: un annullamento non lo riporta indietro).
+   */
+  async function purgePatientFromSnapshots(id: string) {
+    for (const h of await db.recovery.toArray()) {
+      const known = new Set<string>([`patients:${id}`])
+      await db.recoveryRows.where('[snap+tbl]').equals([h.id, 'patients']).filter((r) => (r.row as Row).id === id).delete()
+      for (const t of PATIENT_CHILD_TABLES) {
+        const rows = db.recoveryRows.where('[snap+tbl]').equals([h.id, t]).filter((r) => (r.row as Row).patientId === id)
+        for (const r of await rows.toArray()) known.add(`${t}:${(r.row as Row).id}`)
+        await rows.delete()
+      }
+      await db.recoveryRows
+        .where('[snap+tbl]')
+        .equals([h.id, 'conflicts'])
+        .filter((r) => {
+          const c = r.row as Row & { tbl?: string; recordId?: string }
+          return c.patientId === id || known.has(`${c.tbl}:${c.recordId}`)
+        })
+        .delete()
+      const left = await db.recoveryRows.where('snap').equals(h.id).count()
+      await db.recovery.update(h.id, { rows: left })
+    }
+  }
+
   /** Toglie le istantanee scadute e le più vecchie oltre `keep` (per ordine di creazione). */
   async function pruneSnapshotsIn(keep: number) {
     const all = await db.recovery.orderBy('seq').reverse().toArray()
@@ -731,12 +761,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         await db.transaction('rw', [db.patients, ...tables.map((t) => db[t]), db.outbox, db.conflicts, db.recovery, db.recoveryRows], async () => {
           // Cancellare un paziente lo toglie anche dalle istantanee locali (P4): un annullamento
           // di ripristino non lo riporta indietro (GDPR, cancellazione confermata).
-          for (const h of await db.recovery.toArray()) {
-            await db.recoveryRows.where('[snap+tbl]').equals([h.id, 'patients']).filter((r) => (r.row as Row).id === id).delete()
-            for (const t of [...tables, 'conflicts']) {
-              await db.recoveryRows.where('[snap+tbl]').equals([h.id, t]).filter((r) => (r.row as Row).patientId === id).delete()
-            }
-          }
+          await purgePatientFromSnapshots(id)
           const gone: [string, string][] = [['patients', id]]
           const children: string[] = []
           for (const t of tables) {
@@ -1151,9 +1176,12 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
             if (!header) throw new Error('Copia di sicurezza non trovata (forse scaduta).')
             type Meta = SyncMetaRow & { restorePending?: boolean; linkId?: string; userId?: string }
             const before = (await db.syncMeta.get('sync')) as Meta | undefined
-            // Anche l'annullamento si può annullare: prima l'istantanea di adesso. Le altre
-            // istantanee restano (per un po' possono essere 3; poi vale MAX_SNAPSHOTS).
-            await writeSnapshot('undo')
+            // Anche l'annullamento si può annullare: prima l'istantanea di adesso.
+            const undoId = await writeSnapshot('undo')
+            // Annullamenti ripetuti non accumulano copie: restano al massimo MAX_SNAPSHOTS + 1
+            // (sempre quella che si annulla e quella appena fatta).
+            const others = (await db.recovery.orderBy('seq').reverse().toArray()).filter((h) => h.id !== id && h.id !== undoId)
+            for (const [i, h] of others.entries()) if (i >= MAX_SNAPSHOTS - 1 || expired(h)) await dropSnapshot(h.id)
             await Promise.all(snapshotTables().map((t) => t.clear()))
             for (const t of snapshotTables()) {
               const rows = await db.recoveryRows.where('[snap+tbl]').equals([id, t.name]).toArray()
@@ -1193,6 +1221,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
 
     encodeRow: (table, rec) => encode(table, rec),
     snapshotIn,
+    purgePatientFromSnapshots,
     checkSnapshotSpace,
 
     async enqueueAll() {

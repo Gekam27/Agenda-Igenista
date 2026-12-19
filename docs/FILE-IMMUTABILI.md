@@ -41,6 +41,9 @@ Lo storage non ha cancellazioni condizionate ("cancella solo se nessuno lo usa")
 6. **Riparazione:** per 14 giorni dopo l'invio, una volta al giorno, chi ha inviato una versione
    controlla che i suoi file siano ancora nel cloud. Se mancano, li ricarica dai byte locali. Copre la
    piccola finestra che resta tra il controllo e la rimozione (test "D1").
+   Se un controllo fallisce (rete, spazio, errore di lettura) si riprova al giorno dopo; se i 14 giorni
+   scadono con l'ultimo tentativo fallito, il file finisce in `SyncMeta.healFailed` e il giro di sync
+   restituisce `filesNotResent`: l'app deve mostrarlo ("N file non reinviati"), mai nasconderlo (test R4).
 
 Garanzia risultante: un file usato da un record non viene tolto, salvo una finestra di millisecondi
 che la riparazione chiude al giro successivo di chi ha il file. In un caso estremo (quel telefono non

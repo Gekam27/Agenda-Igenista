@@ -56,14 +56,19 @@ Test: "ripristino già arrivato agli altri… e poi annullato".
 
 ## Conservazione
 
-- Al massimo 2 istantanee (la più recente e quella prima). Dopo un annullamento possono essere 3 per
-  un po': nessuna istantanea viene tolta per far posto a quella dell'annullamento.
+- Al massimo 2 istantanee (la più recente e quella prima). Durante un annullamento possono essere 3
+  (quella annullata, quella appena fatta e la più recente delle altre): annullamenti ripetuti non
+  accumulano copie (test R2 in `final-review.test.ts`).
 - Ognuna si cancella da sola dopo 30 giorni, alla prima lettura dell'elenco o al ripristino successivo.
   L'ordine segue la creazione, non l'orologio: un'ora futura (orologio sbagliato) conta come adesso.
 - "Cancella tutto" fatto dall'utente cancella anche le istantanee. Le operazioni automatiche non le
   cancellano mai.
 - **GDPR:** cancellare un paziente lo toglie anche dalle istantanee (paziente, suoi dati, suoi
-  conflitti). Un annullamento non lo riporta indietro.
+  conflitti, anche quelli senza patientId cercati per tabella+record). Vale sia sul telefono dove lo
+  si cancella sia sugli altri, quando la cancellazione arriva con la sync (e il paziente non risorge
+  per dati nuovi, P2). Un annullamento non lo riporta indietro (test R1). Non valgono come
+  cancellazione confermata le lapidi di un ripristino "vince il backup" (si devono poter annullare)
+  né quelle delle versioni vecchie dell'app, che non portano l'elenco dei figli.
 
 ## Rischi residui
 

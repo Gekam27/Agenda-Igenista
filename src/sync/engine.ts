@@ -117,7 +117,13 @@ export interface SyncMeta {
    * Versioni di file inviate da qui: per un po' si controlla che siano ancora nel cloud
    * e, se mancano, si ricaricano dai byte locali (vedi healBlobs).
    */
-  blobCheck?: { tbl: string; id: string; v: string; until: string; checkedAt: string }[]
+  blobCheck?: { tbl: string; id: string; v: string; until: string; checkedAt: string; failed?: number }[]
+  /**
+   * File che questo telefono doveva rimettere nel cloud (healBlobs) e che non è riuscito a
+   * verificare né a reinviare prima della scadenza: da mostrare ("file non reinviati"), mai
+   * da nascondere. Si svuota quando una verifica dello stesso file riesce (dopo un nuovo invio).
+   */
+  healFailed?: { tbl: string; id: string }[]
   /**
    * Cambia a ogni collegamento, ripartenza dal cloud o ripristino: un giro partito
    * prima non può più scrivere stato, cursore o record sul database "nuovo".
@@ -194,6 +200,8 @@ export interface SyncResult {
   pulled: number
   /** Record scaricati ma ancora in attesa (vedi SyncMeta.deferred). */
   deferred: number
+  /** File che non si è riusciti a reinviare nel cloud (vedi SyncMeta.healFailed); 0 se nessuno. */
+  filesNotResent?: number
 }
 
 const PUSH_BATCH = 100
@@ -364,7 +372,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         await store.snapshotIn('cloud', linkAfter)
         await Promise.all([...SYNC_TABLES.map((tb) => db.table(tb).clear()), db.outbox.clear(), db.graves.clear()])
         // vaultUpdatedAt vuoto: la cassaforte del cloud (frase segreta attuale) torna qui.
-        await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false, deferred: [], skipped: undefined, orphanBlobs: [], blobPrune: [], blobCheck: [], linkId: linkAfter } as SyncMetaRow)
+        await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false, deferred: [], skipped: undefined, orphanBlobs: [], blobPrune: [], blobCheck: [], healFailed: [], linkId: linkAfter } as SyncMetaRow)
       })
       store.notifyChanged()
       await running?.catch(() => undefined)
@@ -378,6 +386,8 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     }
     // Ciò che è vivo nel cloud adesso.
     const alive = new Map<string, RemoteRecord>()
+    /** Cancellati nel cloud (ultima versione = lapide). */
+    const gone = new Set<string>()
     const seen: RemoteRecord[] = []
     let cursor = 0
     for (;;) {
@@ -385,8 +395,13 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       for (const r of recs) {
         seen.push({ ...r, payload: '' })
         const key = `${r.tbl}:${r.id}`
-        if (r.deleted) alive.delete(key)
-        else alive.set(key, r)
+        if (r.deleted) {
+          alive.delete(key)
+          gone.add(key)
+        } else {
+          alive.set(key, r)
+          gone.delete(key)
+        }
         cursor = Math.max(cursor, r.rev)
       }
       if (recs.length < PULL_BATCH) break
@@ -404,8 +419,15 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
           // I conflitti non si sostituiscono: si uniscono (risolto vince su aperto, vedi
           // applyConflictRow). Quelli del cloud si riapplicano tutti qui sotto; si inviano
           // solo quelli che il cloud non ha, con la loro ora (non quella del ripristino).
+          // Un conflitto che il cloud ha cancellato (es. paziente cancellato altrove) ma che il
+          // backup riporta: come ogni altro dato del backup vince con l'ora del ripristino,
+          // altrimenti il server terrebbe la sua lapide più recente e questo telefono resterebbe
+          // l'unico ad averlo, senza che nessuno lo sappia.
           const rows = (await db.conflicts.toArray()) as LocalRow[]
-          await db.outbox.bulkPut(rows.filter((r) => !alive.has(`${tb}:${r.id}`)).map((r) => ({ tbl: tb, id: r.id as string, at: r.updatedAt! })))
+          const send = rows.filter((r) => !alive.has(`${tb}:${r.id}`))
+          const revive = send.filter((r) => gone.has(`${tb}:${r.id}`)).map((r) => r.id as string)
+          if (revive.length) await db.conflicts.where('id').anyOf(revive).modify({ updatedAt: now })
+          await db.outbox.bulkPut(send.map((r) => ({ tbl: tb, id: r.id as string, at: revive.includes(r.id as string) ? now : r.updatedAt! })))
           continue
         }
         // verAt insieme a updatedAt: la discendenza delle righe del backup resta valida.
@@ -843,9 +865,12 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     }
     checkLater.clear()
     const uid = remote.userId()
+    const failed = new Map(((await getMeta())?.healFailed ?? []).map((f) => [`${f.tbl}:${f.id}`, f]))
     let n = 0
     for (const [k, c] of list) {
       if (t(c.until) < now) {
+        // Scaduto: se l'ultimo tentativo era fallito, l'utente deve saperlo.
+        if (c.failed) failed.set(k, { tbl: c.tbl, id: c.id })
         list.delete(k)
         continue
       }
@@ -864,12 +889,15 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         const files = new Set((await remote.listBlobs(`${uid}/${c.id}/${c.v}`)).map((f) => f.name))
         if (!files.has('image')) await remote.putBlob(versionPath(uid, c.id, c.v, 'image'), row.image as Uint8Array<ArrayBuffer>)
         if (!files.has('thumb')) await remote.putBlob(versionPath(uid, c.id, c.v, 'thumb'), row.thumb as Uint8Array<ArrayBuffer>)
-        list.set(k, { ...c, checkedAt: nowIso })
+        list.set(k, { ...c, checkedAt: nowIso, failed: 0 })
+        failed.delete(k)
       } catch (e) {
         if (e instanceof SyncAbortedError) throw e
+        // Non si nasconde: si riprova al prossimo controllo e, se scade così, va in healFailed.
+        list.set(k, { ...c, checkedAt: nowIso, failed: (c.failed ?? 0) + 1 })
       }
     }
-    await patchMeta(link, { blobCheck: [...list.values()] })
+    await patchMeta(link, { blobCheck: [...list.values()], healFailed: [...failed.values()] })
   }
 
   const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -1095,7 +1123,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     const key = vault.key()
 
     let row: LocalRow | undefined
-    let rLin: Lineage | undefined
+    let rLin: (Lineage & { children?: string[] }) | undefined
     if (!r.deleted) {
       try {
         row = await decryptJson<LocalRow>(key, r.payload, aad(`sync:${r.tbl}`, r.id))
@@ -1182,7 +1210,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       })
     }
 
-    return db.transaction('rw', table, db.outbox, db.syncMeta, db.conflicts, db.graves, async () => {
+    return db.transaction('rw', [table, db.outbox, db.syncMeta, db.conflicts, db.graves, db.recovery, db.recoveryRows], async () => {
       const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
       if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
       const local = (await table.get(r.id)) as LocalRow | undefined
@@ -1196,6 +1224,11 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       else await db.graves.delete([r.tbl, r.id])
       if (r.deleted) {
         if (pending) await db.outbox.delete([r.tbl, r.id])
+        // Paziente cancellato dall'utente altrove (e non risorto qui): sparisce anche dalle istantanee
+        // locali, così un annullamento di ripristino non lo riporta su tutti i telefoni (GDPR).
+        // Solo le cancellazioni fatte con "Elimina paziente" portano l'elenco dei figli (P2): le
+        // lapidi di un ripristino "vince il backup" no, e quelle si devono poter annullare.
+        if (r.tbl === 'patients' && Array.isArray(rLin?.children)) await store.purgePatientFromSnapshots(r.id)
         if (!local) return false
         await table.delete(r.id)
         touched = true
@@ -1387,7 +1420,8 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
           if (conflictsQueued) pushed += await push(remote, run)
           await pruneGraves()
           await patchMeta(linkOf(meta), { lastSyncAt: new Date().toISOString() })
-          return { pushed, pulled: changed, deferred }
+          const filesNotResent = (await getMeta())?.healFailed?.length ?? 0
+          return { pushed, pulled: changed, deferred, ...(filesNotResent ? { filesNotResent } : {}) }
         } finally {
           // Anche un giro interrotto può aver già applicato qualcosa.
           if (touched) store.notifyChanged()
