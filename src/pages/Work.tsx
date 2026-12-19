@@ -556,6 +556,19 @@ export function DeadlinesPage() {
         action={<button className="btn btn-primary" onClick={() => setEdit({ due: now, repeat: 'annuale', category: 'altro' })}><Icon name="plus" size={18} /> Nuova</button>}
       />
       <p className="soft">Albo, assicurazione, PEC e tutto quello che si rinnova. Quelle vicine compaiono anche in Oggi, 30 giorni prima.</p>
+      {missingPresets.length > 0 && (
+        <section className="box">
+          <p className="eyebrow">Aggiungi con un tocco</p>
+          <div className="row wrap" style={{ gap: 8 }}>
+            {missingPresets.map((p) => (
+              <button key={p.title} className="chip" style={{ cursor: 'pointer' }} onClick={() => addPreset(p)}>
+                <Icon name="plus" size={14} /> {p.title}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
       {open.length === 0 && <Empty><p>Nessuna scadenza in programma.</p></Empty>}
       <div className="stack" style={{ gap: 8 }}>
         {open.map((d) => {
@@ -578,18 +591,6 @@ export function DeadlinesPage() {
         })}
       </div>
 
-      {missingPresets.length > 0 && (
-        <section className="box">
-          <p className="eyebrow">Aggiungi con un tocco</p>
-          <div className="row wrap" style={{ gap: 8 }}>
-            {missingPresets.map((p) => (
-              <button key={p.title} className="chip" style={{ cursor: 'pointer' }} onClick={() => addPreset(p)}>
-                <Icon name="plus" size={14} /> {p.title}
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
 
       {closed.length > 0 && (
         <section className="stack-sm">
