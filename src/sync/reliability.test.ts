@@ -93,7 +93,12 @@ describe('applicazione dei record scaricati e scritture locali concorrenti', () 
     vi.restoreAllMocks()
 
     expect((await b.store.appointments.get(appt.id))?.notes).toBe('da B, più recente')
-    expect(await b.store.db.outbox.get(['appointments', appt.id])).toBeTruthy()
+    // Non tolta dalla coda senza essere inviata: o è ancora in coda, o il cloud ha proprio questa versione
+    // (con un conflitto rilevato, il giro invia subito anche le modifiche nate nel frattempo).
+    const localAt = (await b.store.db.appointments.get(appt.id))!.updatedAt
+    const queued = await b.store.db.outbox.get(['appointments', appt.id])
+    const inCloud = [...cloud.records.values()].find((r) => r.tbl === 'appointments' && r.id === appt.id)
+    expect(queued ? queued.at === localAt : inCloud?.updatedAt === localAt).toBe(true)
     // La modifica di A, parallela e superata, non è persa: è conservata come conflitto.
     const [c] = await b.store.conflicts.list()
     expect(c?.lost?.notes).toBe('da A')

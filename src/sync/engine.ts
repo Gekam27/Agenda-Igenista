@@ -145,6 +145,8 @@ export interface SyncResult {
 }
 
 const PUSH_BATCH = 100
+/** Per quanti giorni si ricorda una cancellazione già inviata (vedi pruneGraves). */
+export const GRAVE_DAYS = 365
 const PULL_BATCH = 500
 const CHECK_VALUE = 'agenda-igienista'
 const CHECK_AAD = aad('vault', 'check')
@@ -169,6 +171,8 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
   let running: Promise<SyncResult> | null = null
   /** Qualcosa è stato applicato in questo giro (anche se poi il giro si è interrotto). */
   let touched = false
+  /** Un conflitto è stato messo in coda durante questo giro. */
+  let conflictsQueued = false
 
   async function getMeta(): Promise<SyncMeta | undefined> {
     return (await db.syncMeta.get('sync')) as SyncMeta | undefined
@@ -381,10 +385,16 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
   }
 
   // ---------------- Invio ----------------
-  async function removeIfUnchanged(e: OutboxEntry) {
-    await db.transaction('rw', db.outbox, async () => {
+  async function removeIfUnchanged(e: OutboxEntry, run?: Run) {
+    await db.transaction('rw', db.outbox, db.graves, db.syncMeta, async () => {
       const cur = await db.outbox.get([e.tbl, e.id])
-      if (cur && cur.at === e.at) await db.outbox.delete([e.tbl, e.id])
+      if (!cur || cur.at !== e.at) return
+      await db.outbox.delete([e.tbl, e.id])
+      // Una lapide inviata lascia la coda ma la sua discendenza resta qui (vedi Grave).
+      const meta = run && e.ver ? ((await db.syncMeta.get('sync')) as SyncMeta | undefined) : undefined
+      if (run && e.ver && meta && linkOf(meta) === run.link) {
+        await db.graves.put({ tbl: e.tbl, id: e.id, at: e.at, ver: e.ver, anc: e.anc ?? [] })
+      }
     })
   }
 
@@ -445,10 +455,20 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         })
       }
       await remote.push(out)
-      for (const e of batch) await removeIfUnchanged(e)
+      for (const e of batch) await removeIfUnchanged(e, run)
       n += out.length
     }
     return n
+  }
+
+  /**
+   * Le lapidi ricordate durano GRAVE_DAYS: una modifica fatta su un telefono rimasto
+   * spento più a lungo farà tornare il record senza conflitto "cancellato qui"
+   * (nessun dato clinico perso: si perde solo la cancellazione).
+   */
+  async function pruneGraves() {
+    const limit = Date.now() - GRAVE_DAYS * 86_400_000
+    await db.graves.filter((g) => t(g.at) < limit).delete()
   }
 
   // ---------------- Download ----------------
@@ -565,6 +585,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     await db.conflicts.put(row)
     await db.outbox.put({ tbl: 'conflicts', id: row.id, at: row.updatedAt })
     touched = true
+    conflictsQueued = true
   }
 
   const same = (a: LocalRow | undefined, b: LocalRow | undefined) => a?.updatedAt === b?.updatedAt && a?.ver === b?.ver && a?.payload === b?.payload
@@ -614,7 +635,12 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     } else if (r.payload) {
       rLin = await decryptJson<Lineage>(key, r.payload, aad(`sync:${r.tbl}`, r.id)).catch(() => undefined)
     }
-    const lLin: Lineage | undefined = local0 ? { ver: local0.ver, anc: local0.anc } : pending0 ? { ver: pending0.ver, anc: pending0.anc } : undefined
+    const grave0 = local0 || pending0 ? undefined : await db.graves.get([r.tbl, r.id])
+    const lLin: Lineage | undefined = local0
+      ? { ver: local0.ver, anc: local0.anc }
+      : pending0
+        ? { ver: pending0.ver, anc: pending0.anc }
+        : grave0
 
     if (!wins) {
       // Vince la versione locale. Quella remota va conservata se era parallela.
@@ -655,7 +681,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     if (tracked && parallel(lLin, rLin) && (local0 || !r.deleted)) {
       conflict = await buildConflict(r.tbl, r.id, {
         kind: local0 ? 'edit' : 'deleted-here',
-        lostAt: local0?.updatedAt ?? pending0!.at,
+        lostAt: local0?.updatedAt ?? pending0?.at ?? grave0!.at,
         lostVer: lLin!.ver!,
         winnerVer: rLin!.ver!,
         winnerAt: r.updatedAt,
@@ -663,7 +689,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       })
     }
 
-    return db.transaction('rw', table, db.outbox, db.syncMeta, db.conflicts, async () => {
+    return db.transaction('rw', table, db.outbox, db.syncMeta, db.conflicts, db.graves, async () => {
       const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
       if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
       const local = (await table.get(r.id)) as LocalRow | undefined
@@ -672,6 +698,11 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       if (!same(local, local0) || !samePending(pending, pending0)) return 'retry' as const
       if (reusedFrom && !same(local, reusedFrom)) return 'retry' as const
       if (conflict) await putConflict(conflict)
+      // Lo stato locale ora è quello del cloud: si ricorda la sua cancellazione, o nessuna.
+      if (tracked) {
+        if (r.deleted && rLin?.ver) await db.graves.put({ tbl: r.tbl, id: r.id, at: r.updatedAt, ver: rLin.ver, anc: rLin.anc ?? [] })
+        else await db.graves.delete([r.tbl, r.id])
+      }
       if (r.deleted) {
         if (pending) await db.outbox.delete([r.tbl, r.id])
         if (!local) return false
@@ -792,13 +823,18 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         if (meta.userId !== remote.userId()) throw new Error('Account diverso da quello collegato.')
         if (meta.restorePending) throw new RestorePendingError()
         touched = false
+        conflictsQueued = false
         try {
           const run: Run = { link: linkOf(meta), key: vault.key() }
           await syncVault(remote, meta, run)
-          const pushed = await push(remote, run)
+          let pushed = await push(remote, run)
           const fresh = await getMeta()
           if (!fresh || linkOf(fresh) !== linkOf(meta)) throw new SyncAbortedError()
           const { changed, deferred } = await pull(remote, fresh)
+          // Conflitti rilevati durante la ricezione: inviati subito, così gli altri
+          // dispositivi li vedono al loro prossimo giro (non a quello dopo).
+          if (conflictsQueued) pushed += await push(remote, run)
+          await pruneGraves()
           await patchMeta(linkOf(meta), { lastSyncAt: new Date().toISOString() })
           return { pushed, pulled: changed, deferred }
         } finally {

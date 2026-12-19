@@ -101,6 +101,19 @@ interface PhotoRow extends Row {
 type SettingsRow = Settings
 
 /** Modifica locale ancora da inviare al cloud (una per record: l'ultima vince). */
+/**
+ * Lapide già inviata (o ricevuta): discendenza dell'ultima cancellazione nota di un record.
+ * Serve a riconoscere una modifica fatta altrove senza aver visto la cancellazione
+ * anche dopo che la lapide ha lasciato la coda. Locale, senza dati clinici.
+ */
+export interface Grave {
+  tbl: string
+  id: string
+  at: string
+  ver: string
+  anc: string[]
+}
+
 export interface OutboxEntry {
   tbl: string
   id: string
@@ -136,6 +149,7 @@ export class AgendaDB extends Dexie {
   deadlines!: Table<Row, string>
   docs!: Table<PhotoRow, string>
   conflicts!: Table<Row, string>
+  graves!: Table<Grave, [string, string]>
 
   constructor(name: string) {
     super(name)
@@ -173,6 +187,8 @@ export class AgendaDB extends Dexie {
     // v6: versioni parallele conservate dalla sincronizzazione (conflitti da rivedere).
     this.version(6).stores({
       conflicts: 'id, [tbl+recordId]',
+      // Solo locale (mai sincronizzata né nei backup): ultima cancellazione nota per record.
+      graves: '[tbl+id]',
     })
   }
 }
