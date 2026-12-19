@@ -175,6 +175,26 @@ describe('orologi diversi tra dispositivi', () => {
 })
 
 describe('stato della sincronizzazione e cambi di account', () => {
+  it('se l’app si blocca a metà giro i record non vengono scambiati per illeggibili', async () => {
+    const { store, passphrase, cloud, a } = await twoDevices()
+    for (let i = 0; i < 3; i++) await store.appointments.save({ ...APPT, notes: `n${i}` })
+    await a.link(cloud.remote())
+    const b = await secondDevice(cloud, passphrase)
+    const remote = cloud.remote()
+    const pull = remote.pull
+    remote.pull = async (after, limit) => {
+      const recs = await pull(after, limit)
+      b.store.vault.lock()
+      return recs
+    }
+    await expect(b.engine.sync(remote)).rejects.toThrow()
+    expect((await b.engine.getMeta())?.deferred ?? []).toHaveLength(0)
+    expect((await b.engine.getMeta())?.cursor).toBe(0)
+    await b.store.vault.unlock(passphrase)
+    await b.engine.sync(cloud.remote())
+    expect(await b.store.appointments.range('2026-12-15', '2026-12-15')).toHaveLength(3)
+  })
+
   it('scollegare durante una sincronizzazione non lascia uno stato a metà (cursore di un altro account)', async () => {
     const { store, cloud, a } = await twoDevices()
     await store.appointments.save({ ...APPT })

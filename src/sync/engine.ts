@@ -420,6 +420,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
    * sarebbero un file corrotto. I file scaricati si verificano prima di salvarli.
    */
   async function blobsFor(remote: SyncRemote, tbl: string, row: LocalRow, local: LocalRow | undefined) {
+    vault.key() // bloccata a metà giro: errore vero, non "record illeggibile"
     let fileKey: string
     try {
       fileKey = await innerFileKey(tbl, row)
@@ -463,8 +464,10 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     let row: LocalRow | undefined
     let reusedFrom: LocalRow | undefined
     if (!r.deleted) {
+      // Fuori dal try: se l'app si blocca a metà giro è un errore vero, non un record illeggibile.
+      const key = vault.key()
       try {
-        row = await decryptJson<LocalRow>(vault.key(), r.payload, aad(`sync:${r.tbl}`, r.id))
+        row = await decryptJson<LocalRow>(key, r.payload, aad(`sync:${r.tbl}`, r.id))
       } catch {
         throw new DeferError('contenuto illeggibile')
       }
