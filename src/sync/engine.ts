@@ -16,7 +16,8 @@
  */
 import type { AgendaStore, OutboxEntry, SyncMetaRow } from '../data/dexieStore'
 import { BLOB_TABLES, SYNC_TABLES } from '../data/dexieStore'
-import { aad, decryptJson, encryptJson } from '../data/crypto/crypto'
+import { aad, decryptBytes, decryptJson, encryptJson, fromB64Url, importRawKey } from '../data/crypto/crypto'
+import { nextStamp } from '../data/util'
 import { validateKdf, type VaultRecord } from '../data/crypto/vault'
 
 export interface RemoteRecord {
@@ -67,6 +68,24 @@ export interface SyncMeta {
    * le loro modifiche restano in coda sul telefono, il resto si sincronizza.
    */
   waitingTables?: string[]
+  /**
+   * Record scaricati che per ora non si possono applicare (file non ancora nel
+   * cloud, contenuto illeggibile): restano qui, cifrati come arrivano, e si
+   * riprovano a ogni sincronizzazione. Mai scartati in silenzio.
+   */
+  deferred?: DeferredRecord[]
+  /**
+   * Record di tabelle che questa versione dell'app non conosce ancora (scritti
+   * da una versione più nuova). Quando l'app si aggiorna e la tabella diventa
+   * nota, si riscarica da `fromRev` (applicare due volte non cambia niente).
+   */
+  skipped?: { tables: string[]; fromRev: number }
+  /** File di foto/documenti cancellati da togliere dal cloud (riprovati se la rete cade). */
+  orphanBlobs?: string[]
+}
+
+export interface DeferredRecord extends RemoteRecord {
+  reason: string
 }
 
 /** Il database del cloud non conosce ancora questa tabella (migrazione SQL da eseguire). */
@@ -87,11 +106,24 @@ export class NoCloudDataError extends Error {
   }
 }
 
+/** La sincronizzazione è stata scollegata (o collegata a un altro account) mentre girava. */
+export class SyncAbortedError extends Error {
+  constructor() {
+    super('La sincronizzazione è stata scollegata o cambiata mentre era in corso.')
+    this.name = 'SyncAbortedError'
+  }
+}
+
+/** Questo record per ora non si può applicare: si tiene da parte e si riprova. */
+class DeferError extends Error {}
+
 export type LinkResult = 'uploaded' | 'joined' | 'other-vault'
 
 export interface SyncResult {
   pushed: number
   pulled: number
+  /** Record scaricati ma ancora in attesa (vedi SyncMeta.deferred). */
+  deferred: number
 }
 
 const PUSH_BATCH = 100
@@ -117,13 +149,27 @@ export interface SyncEngineOptions {
 export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {}) {
   const { db, vault } = store
   let running: Promise<SyncResult> | null = null
+  /** Qualcosa è stato applicato in questo giro (anche se poi il giro si è interrotto). */
+  let touched = false
 
   async function getMeta(): Promise<SyncMeta | undefined> {
     return (await db.syncMeta.get('sync')) as SyncMeta | undefined
   }
-  async function setMeta(patch: Partial<SyncMeta>) {
-    const cur = await getMeta()
-    await db.syncMeta.put({ ...(cur ?? {}), ...patch, id: 'sync' } as SyncMetaRow)
+  /** Stato nuovo per un collegamento: niente cursore, attese o file di un collegamento precedente. */
+  async function freshMeta(userId: string, email: string | undefined, vaultUpdatedAt: string) {
+    await db.syncMeta.put({ id: 'sync', userId, email, cursor: 0, vaultUpdatedAt } as SyncMetaRow)
+  }
+  /**
+   * Aggiorna lo stato solo se la sincronizzazione è ancora collegata allo stesso
+   * account: un giro partito prima di "Scollega" (o di un collegamento a un altro
+   * account) non deve ricreare lo stato né scrivere il suo cursore sul nuovo account.
+   */
+  async function patchMeta(uid: string, patch: Partial<SyncMeta>) {
+    await db.transaction('rw', db.syncMeta, async () => {
+      const cur = (await db.syncMeta.get('sync')) as SyncMeta | undefined
+      if (!cur || cur.userId !== uid) throw new SyncAbortedError()
+      await db.syncMeta.put({ ...cur, ...patch, id: 'sync' } as SyncMetaRow)
+    })
   }
 
   async function dekCheck(): Promise<string> {
@@ -150,9 +196,9 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     if (!rv) {
       const updatedAt = new Date().toISOString()
       await remote.putVault({ record: shareable(await vault.record()), dekCheck: await dekCheck(), updatedAt })
-      await setMeta({ userId: remote.userId(), email, cursor: 0, vaultUpdatedAt: updatedAt })
+      await freshMeta(remote.userId(), email, updatedAt)
     } else {
-      await setMeta({ userId: remote.userId(), email, cursor: 0, vaultUpdatedAt: rv.updatedAt })
+      await freshMeta(remote.userId(), email, rv.updatedAt)
     }
     await store.enqueueAll()
     // La cassaforte del cloud è già quella giusta: non va riscritta con la copia locale.
@@ -206,7 +252,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       await db.transaction('rw', [...SYNC_TABLES.map((tb) => db.table(tb)), db.outbox, db.syncMeta], async () => {
         await Promise.all([...SYNC_TABLES.map((tb) => db.table(tb).clear()), db.outbox.clear()])
         // vaultUpdatedAt vuoto: la cassaforte del cloud (frase segreta attuale) torna qui.
-        await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false } as SyncMetaRow)
+        await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false, deferred: [], skipped: undefined } as SyncMetaRow)
       })
       store.notifyChanged()
       return sync(remote)
@@ -219,10 +265,12 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     }
     // Ciò che è vivo nel cloud adesso.
     const alive = new Map<string, RemoteRecord>()
+    const seen: RemoteRecord[] = []
     let cursor = 0
     for (;;) {
       const recs = await remote.pull(cursor, PULL_BATCH)
       for (const r of recs) {
+        seen.push({ ...r, payload: '' })
         const key = `${r.tbl}:${r.id}`
         if (r.deleted) alive.delete(key)
         else alive.set(key, r)
@@ -230,7 +278,11 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       }
       if (recs.length < PULL_BATCH) break
     }
-    const now = new Date().toISOString()
+    // "Adesso", ma comunque dopo ogni versione già nel cloud: anche se un altro
+    // telefono ha l'orologio avanti, il backup deve vincere.
+    let latest = new Date().toISOString()
+    for (const r of seen) latest = nextStamp(r.updatedAt, latest)
+    const now = latest
     await db.transaction('rw', [...SYNC_TABLES.map((tb) => db.table(tb)), db.outbox, db.syncMeta], async () => {
       for (const tb of SYNC_TABLES) {
         await db.table(tb).toCollection().modify({ updatedAt: now })
@@ -241,7 +293,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       // Lapidi per ciò che il backup non contiene.
       await db.outbox.bulkPut([...alive.values()].map((r) => ({ tbl: r.tbl, id: r.id, at: now })))
       await db.outbox.put({ tbl: 'vault', id: 'vault', at: now })
-      await db.syncMeta.put({ ...meta, cursor, restorePending: false } as SyncMetaRow)
+      await db.syncMeta.put({ ...meta, cursor, restorePending: false, deferred: [], skipped: undefined } as SyncMetaRow)
     })
     store.notifyChanged()
     return sync(remote)
@@ -267,11 +319,11 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       const next = shareable(rv.record)
       await db.vault.put(local?.passkeys ? { ...next, passkeys: local.passkeys } : next)
       await db.outbox.delete(['vault', 'vault'])
-      await setMeta({ vaultUpdatedAt: rv.updatedAt })
+      await patchMeta(meta.userId, { vaultUpdatedAt: rv.updatedAt })
     } else if (pending) {
       await remote.putVault({ record: shareable(await vault.record()), dekCheck: await dekCheck(), updatedAt: pending.at })
       await removeIfUnchanged(pending)
-      await setMeta({ vaultUpdatedAt: pending.at })
+      await patchMeta(meta.userId, { vaultUpdatedAt: pending.at })
     }
   }
 
@@ -300,7 +352,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       }
     }
     const before = (await getMeta())?.waitingTables ?? []
-    if (waiting.join() !== before.join()) await setMeta({ waitingTables: waiting })
+    if (waiting.join() !== before.join()) await patchMeta(uid, { waitingTables: waiting })
     return n
   }
 
@@ -312,7 +364,9 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       for (const e of batch) {
         const row = (await db.table(e.tbl).get(e.id)) as Record<string, unknown> | undefined
         if (!row) {
-          if (BLOB_TABLES.includes(e.tbl)) await remote.removeBlobs([blobPath(uid, e.id, 'image'), blobPath(uid, e.id, 'thumb')])
+          // I file nel cloud NON si tolgono qui: se il server rifiuta la lapide perché
+          // un altro telefono ha modificato la foto dopo, la foto resta viva e i suoi
+          // file servono. Si tolgono quando la lapide torna dal server (vedi pull).
           out.push({ tbl: e.tbl, id: e.id, updatedAt: e.at, deleted: true, payload: '' })
           continue
         }
@@ -337,76 +391,225 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
   }
 
   // ---------------- Download ----------------
-  async function apply(remote: SyncRemote, r: RemoteRecord): Promise<boolean> {
-    if (!SYNC_TABLES.includes(r.tbl)) return false
-    const table = db.table(r.tbl)
-    const local = (await table.get(r.id)) as { updatedAt?: string } | undefined
-    const pending = await db.outbox.get([r.tbl, r.id])
+  type LocalRow = { updatedAt?: string; payload?: string; image?: Uint8Array; thumb?: Uint8Array } & Record<string, unknown>
+
+  /**
+   * Il record del cloud vince sullo stato locale? Stessa regola del server:
+   * vince l'ora più recente; a parità vince l'ultimo arrivato al server, quindi
+   * a parità ci si allinea al cloud, tranne quando c'è una modifica locale in
+   * coda (verrà inviata e, a parità, il server terrà quella).
+   */
+  function remoteWins(r: RemoteRecord, local: LocalRow | undefined, pending: OutboxEntry | undefined): boolean {
     const rt = t(r.updatedAt)
-    if (local && t(local.updatedAt) >= rt) return false
     if (pending && t(pending.at) >= rt) return false
-
-    if (r.deleted) {
-      if (!local) {
-        if (pending) await db.outbox.delete([r.tbl, r.id])
-        return false
-      }
-      await db.transaction('rw', table, db.outbox, async () => {
-        await table.delete(r.id)
-        await db.outbox.delete([r.tbl, r.id])
-      })
-      return true
-    }
-
-    const row = await decryptJson<Record<string, unknown>>(vault.key(), r.payload, aad(`sync:${r.tbl}`, r.id))
-    if (row.id !== r.id) throw new Error('Record del cloud non coerente.')
-    if (BLOB_TABLES.includes(r.tbl)) {
-      const lp = local as { image?: Uint8Array; thumb?: Uint8Array } | undefined
-      const uid = remote.userId()
-      const image = lp?.image ?? (await remote.getBlob(blobPath(uid, r.id, 'image')))
-      const thumb = lp?.thumb ?? (await remote.getBlob(blobPath(uid, r.id, 'thumb')))
-      if (!image || !thumb) throw new Error('File non ancora disponibile nel cloud, riprovo più tardi.')
-      row.image = image
-      row.thumb = thumb
-    }
-    await db.transaction('rw', table, db.outbox, async () => {
-      await table.put(row)
-      await db.outbox.delete([r.tbl, r.id])
-    })
+    if (local && t(local.updatedAt) > rt) return false
     return true
   }
 
-  async function pull(remote: SyncRemote, meta: SyncMeta): Promise<number> {
+  /** La chiave del file (foto/documento) scritta nel payload interno di una riga. */
+  async function innerFileKey(tbl: string, row: LocalRow): Promise<string> {
+    const secret = await decryptJson<{ fileKey?: unknown }>(vault.key(), row.payload as string, aad(tbl, row.id as string))
+    if (typeof secret.fileKey !== 'string') throw new Error('chiave del file mancante')
+    return secret.fileKey
+  }
+
+  /**
+   * I file cifrati di una foto/documento per la versione `row` arrivata dal cloud.
+   * Si riusano quelli locali solo se sono dello stesso file (stessa chiave): un
+   * documento può avere il file sostituito, e i byte vecchi con la chiave nuova
+   * sarebbero un file corrotto. I file scaricati si verificano prima di salvarli.
+   */
+  async function blobsFor(remote: SyncRemote, tbl: string, row: LocalRow, local: LocalRow | undefined) {
+    let fileKey: string
+    try {
+      fileKey = await innerFileKey(tbl, row)
+    } catch {
+      throw new DeferError('contenuto illeggibile')
+    }
+    if (local?.image && local.thumb && local.payload) {
+      const localKey = await innerFileKey(tbl, local).catch(() => '')
+      if (localKey === fileKey) return { image: local.image, thumb: local.thumb, reused: true }
+    }
+    const uid = remote.userId()
+    const id = row.id as string
+    const image = await remote.getBlob(blobPath(uid, id, 'image'))
+    const thumb = await remote.getBlob(blobPath(uid, id, 'thumb'))
+    if (!image || !thumb) throw new DeferError('file non ancora disponibile nel cloud')
+    try {
+      const key = await importRawKey(fromB64Url(fileKey))
+      await decryptBytes(key, image, aad(tbl, id, 'image'))
+      await decryptBytes(key, thumb, aad(tbl, id, 'thumb'))
+    } catch {
+      // Di solito: il file nel cloud è già quello di una versione più nuova, non ancora arrivata.
+      throw new DeferError('file nel cloud non corrispondente')
+    }
+    return { image, thumb, reused: false }
+  }
+
+  const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
+  /**
+   * Applica un record del cloud. Decifrare e scaricare i file è asincrono e fuori
+   * transazione: nel frattempo l'utente (o un'altra scheda) può scrivere. Per
+   * questo la decisione si rifà DENTRO la transazione finale, rileggendo riga e
+   * coda: una modifica locale più recente non viene mai sovrascritta né tolta dalla coda.
+   */
+  async function apply(remote: SyncRemote, uid: string, r: RemoteRecord): Promise<boolean> {
+    const table = db.table(r.tbl)
+    const local0 = (await table.get(r.id)) as LocalRow | undefined
+    const pending0 = await db.outbox.get([r.tbl, r.id])
+    if (!remoteWins(r, local0, pending0)) return false
+
+    let row: LocalRow | undefined
+    let reusedFrom: LocalRow | undefined
+    if (!r.deleted) {
+      try {
+        row = await decryptJson<LocalRow>(vault.key(), r.payload, aad(`sync:${r.tbl}`, r.id))
+      } catch {
+        throw new DeferError('contenuto illeggibile')
+      }
+      if (!row || row.id !== r.id) throw new DeferError('record del cloud non coerente')
+      if (local0 && sameJson(withoutBlobs(local0), row)) {
+        // Stesso contenuto (di solito l'eco di un nostro invio): niente da fare.
+        return false
+      }
+      if (BLOB_TABLES.includes(r.tbl)) {
+        const b = await blobsFor(remote, r.tbl, row, local0)
+        row.image = b.image
+        row.thumb = b.thumb
+        if (b.reused) reusedFrom = local0
+      }
+    }
+
+    return db.transaction('rw', table, db.outbox, db.syncMeta, async () => {
+      const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
+      if (!meta || meta.userId !== uid) throw new SyncAbortedError()
+      const local = (await table.get(r.id)) as LocalRow | undefined
+      const pending = await db.outbox.get([r.tbl, r.id])
+      if (!remoteWins(r, local, pending)) return false
+      if (r.deleted) {
+        if (pending) await db.outbox.delete([r.tbl, r.id])
+        if (!local) return false
+        await table.delete(r.id)
+        touched = true
+        return true
+      }
+      if (reusedFrom && local?.image !== reusedFrom.image) {
+        // La riga locale è cambiata (altra scheda) dopo aver scelto i file: si riprova.
+        throw new Error('Dati cambiati durante la sincronizzazione, riprovo.')
+      }
+      await table.put(row!)
+      if (pending) await db.outbox.delete([r.tbl, r.id])
+      touched = true
+      return true
+    })
+  }
+
+  function withoutBlobs(row: LocalRow): LocalRow {
+    const { image: _i, thumb: _t, ...rest } = row
+    return rest
+  }
+
+  /** Prova ad applicare un record; se per ora non si può, lo mette da parte. */
+  async function tryApply(remote: SyncRemote, uid: string, r: RemoteRecord, deferred: Map<string, DeferredRecord>): Promise<boolean> {
+    const key = `${r.tbl}:${r.id}`
+    const held = deferred.get(key)
+    if (held && held.rev > r.rev) return false
+    try {
+      const changed = await apply(remote, uid, r)
+      deferred.delete(key)
+      return changed
+    } catch (e) {
+      if (!(e instanceof DeferError)) throw e
+      const { tbl, id, updatedAt, deleted, payload, rev } = r
+      deferred.set(key, { tbl, id, updatedAt, deleted, payload, rev, reason: e.message })
+      return false
+    }
+  }
+
+  async function removeOrphanBlobs(remote: SyncRemote, uid: string, paths: string[]) {
+    if (!paths.length) return
+    try {
+      await remote.removeBlobs(paths)
+      await patchMeta(uid, { orphanBlobs: [] })
+    } catch (e) {
+      if (e instanceof SyncAbortedError) throw e
+      // Restano file cifrati in più nel cloud: si riprova al prossimo giro.
+      await patchMeta(uid, { orphanBlobs: paths })
+    }
+  }
+
+  async function pull(remote: SyncRemote, meta: SyncMeta): Promise<{ changed: number; deferred: number }> {
+    const uid = meta.userId
     let cursor = meta.cursor ?? 0
+    let skipped = meta.skipped
+    // L'app si è aggiornata e ora conosce tabelle saltate prima: si riscarica da lì.
+    if (skipped && skipped.tables.some((tb) => SYNC_TABLES.includes(tb))) {
+      cursor = Math.min(cursor, skipped.fromRev - 1)
+      skipped = undefined
+      await patchMeta(uid, { cursor, skipped })
+    }
+    const deferred = new Map<string, DeferredRecord>((meta.deferred ?? []).map((d) => [`${d.tbl}:${d.id}`, d]))
     let changed = 0
+    // Prima i record rimasti in attesa dal giro precedente.
+    for (const d of [...deferred.values()]) {
+      if (await tryApply(remote, uid, d, deferred)) changed++
+    }
+    const orphans = new Set(meta.orphanBlobs ?? [])
     for (;;) {
       const recs = await remote.pull(cursor, PULL_BATCH)
       for (const r of recs) {
-        if (await apply(remote, r)) changed++
         cursor = Math.max(cursor, r.rev)
+        if (!SYNC_TABLES.includes(r.tbl)) {
+          const tables = new Set(skipped?.tables ?? [])
+          tables.add(r.tbl)
+          skipped = { tables: [...tables], fromRev: Math.min(skipped?.fromRev ?? r.rev, r.rev) }
+          continue
+        }
+        if (await tryApply(remote, uid, r, deferred)) changed++
+        if (r.deleted && BLOB_TABLES.includes(r.tbl)) {
+          // Il server ha tenuto la cancellazione: i file cifrati non servono più.
+          orphans.add(blobPath(uid, r.id, 'image'))
+          orphans.add(blobPath(uid, r.id, 'thumb'))
+        }
       }
-      await setMeta({ cursor })
+      await patchMeta(uid, { cursor, skipped, deferred: [...deferred.values()], orphanBlobs: [...orphans] })
       if (recs.length < PULL_BATCH) break
     }
-    return changed
+    await removeOrphanBlobs(remote, uid, [...orphans])
+    return { changed, deferred: deferred.size }
+  }
+
+  /** Un solo giro alla volta anche tra più schede dello stesso telefono (dove il browser lo permette). */
+  function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    type Locks = { request(name: string, cb: () => Promise<T>): Promise<T> }
+    const nav = (globalThis as { navigator?: { locks?: Locks } }).navigator
+    return nav?.locks?.request ? nav.locks.request(`${db.name}-sync`, fn) : fn()
   }
 
   /** Una sincronizzazione completa. Chiamate sovrapposte condividono la stessa. */
   function sync(remote: SyncRemote): Promise<SyncResult> {
     if (!running) {
-      running = (async () => {
+      running = exclusive(async () => {
         vault.key()
         const meta = await getMeta()
         if (!meta) throw new Error('Sincronizzazione non attiva.')
         if (meta.userId !== remote.userId()) throw new Error('Account diverso da quello collegato.')
         if (meta.restorePending) throw new RestorePendingError()
-        await syncVault(remote, meta)
-        const pushed = await push(remote)
-        const pulled = await pull(remote, (await getMeta())!)
-        await setMeta({ lastSyncAt: new Date().toISOString() })
-        if (pulled) store.notifyChanged()
-        return { pushed, pulled }
-      })().finally(() => {
+        touched = false
+        try {
+          await syncVault(remote, meta)
+          const pushed = await push(remote)
+          const fresh = await getMeta()
+          if (!fresh || fresh.userId !== meta.userId) throw new SyncAbortedError()
+          const { changed, deferred } = await pull(remote, fresh)
+          await patchMeta(meta.userId, { lastSyncAt: new Date().toISOString() })
+          return { pushed, pulled: changed, deferred }
+        } finally {
+          // Anche un giro interrotto può aver già applicato qualcosa.
+          if (touched) store.notifyChanged()
+        }
+      }).finally(() => {
         running = null
       })
     }

@@ -22,6 +22,22 @@ export function nowIso(): string {
   return new Date().toISOString()
 }
 
+/**
+ * Ora per una nuova versione di un record: adesso, ma sempre almeno 1 ms dopo
+ * la versione che si sta modificando o cancellando (`prev`).
+ *
+ * Senza questo, su un telefono con l'orologio indietro una modifica fatta DOPO
+ * aver visto la versione di un telefono con l'orologio avanti risulterebbe "più
+ * vecchia": il server la rifiuterebbe in silenzio (vince il più recente) e i
+ * telefoni resterebbero diversi per sempre. Così una modifica vince sempre sulla
+ * versione da cui parte.
+ */
+export function nextStamp(prev?: string, now = nowIso()): string {
+  const p = prev ? Date.parse(prev) : NaN
+  if (!Number.isFinite(p) || Date.parse(now) > p) return now
+  return new Date(p + 1).toISOString()
+}
+
 export async function blobToDataUrl(blob: Blob): Promise<string> {
   const buf = new Uint8Array(await blob.arrayBuffer())
   let bin = ''
