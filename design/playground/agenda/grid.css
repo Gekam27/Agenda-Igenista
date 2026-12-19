@@ -1,0 +1,219 @@
+/* Le tinte identificano gli studi. L'inchiostro del contorno indica la selezione. */
+[data-studio='3'] {
+  --stripe: #745590;
+  --tone: #684083;
+  --fill: #eee8f3;
+}
+[data-studio='4'] {
+  --stripe: #924835;
+  --tone: #853922;
+  --fill: #f4e8e1;
+}
+[data-studio='5'] {
+  --stripe: #526075;
+  --tone: #42536a;
+  --fill: #e9ecf2;
+}
+[data-theme='dark'] [data-studio='3'] {
+  --stripe: #ceb2ed;
+  --tone: #dfc7fa;
+  --fill: #372c40;
+}
+[data-theme='dark'] [data-studio='4'] {
+  --stripe: #efae98;
+  --tone: #ffccb8;
+  --fill: #412f2a;
+}
+[data-theme='dark'] [data-studio='5'] {
+  --stripe: #bbcbdf;
+  --tone: #cbd9ea;
+  --fill: #303740;
+}
+.agenda .event {
+  padding: 4px 7px;
+  line-height: 1.12;
+  background: color-mix(in srgb, var(--fill) 65%, var(--surface));
+  border-radius: 3px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 3px;
+}
+.agenda .event strong {
+  font-size: 16px;
+  font-weight: 555;
+  letter-spacing: -0.012em;
+  margin: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.agenda .event small,
+.agenda .event > span {
+  font-size: 13px;
+  font-weight: 495;
+  line-height: 16px;
+  flex-shrink: 0;
+}
+.agenda .event > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+}
+.agenda .event .mark {
+  display: inline-grid;
+  width: 16px;
+  height: 16px;
+  font-size: 12px;
+  line-height: 1;
+  color: white;
+}
+.agenda[data-theme='dark'] .event .mark {
+  color: #132525;
+}
+.agenda .event.compact strong {
+  -webkit-line-clamp: 1;
+}
+.agenda .event.conflict {
+  background: var(--cautionBg);
+}
+.agenda .event[aria-pressed='true'],
+.agenda .entry[aria-pressed='true'] {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.agenda .event[aria-pressed='true'] {
+  padding-right: 10px;
+}
+.agenda .event[aria-pressed='true']:after {
+  position: absolute;
+  right: 0;
+  top: calc(50% - 6px);
+  content: '';
+  border-block: 6px solid transparent;
+  border-right: 7px solid var(--ink);
+}
+.agenda .entry[aria-pressed='true'] {
+  background: var(--surface);
+  box-shadow: none;
+  border-radius: 4px;
+}
+.agenda .event:focus-visible,
+.agenda .entry:focus-visible {
+  outline: 3px dashed var(--ink);
+  outline-offset: 0;
+  z-index: 3;
+}
+.agenda .gridhead button > b {
+  font-weight: 560;
+  font-size: 22px;
+}
+.agenda .gridhead small {
+  font-weight: 440;
+}
+.agenda .gridhead button {
+  padding-block: 7px;
+}
+.agenda .gridhead button[aria-current='date'] {
+  background: var(--paper);
+  box-shadow: inset 0 -3px var(--petrol);
+}
+.agenda .gridhead button[aria-current='date'] b {
+  font-weight: 675;
+}
+.agenda .slot:hover {
+  background: var(--sunken);
+}
+.agenda .entry .collision {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--caution);
+  font-size: 15px;
+  margin-top: 4px;
+}
+.agenda .detail h2,
+.agenda .entry > span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.agenda .entry > span:first-child {
+  min-width: 48px;
+}
+.agenda .strip button,
+.agenda .modes button {
+  min-height: 44px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .agenda .event,
+  .agenda .entry,
+  .agenda .modes button,
+  .agenda .strip button {
+    transition: background-color 0.12s;
+  }
+}
+.agenda .event:not(.multi) > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.agenda .ruler > b {
+  transform: translateY(-50%);
+}
+.agenda .ruler:has(b) span {
+  top: -16px;
+}
+.agenda .event[aria-pressed='true'] {
+  outline-offset: 0;
+}
+.agenda .event[aria-pressed='true']:focus-visible {
+  outline-style: dashed;
+}
+.agenda .primary:focus-visible:not(.detail .primary),
+.agenda .strip [aria-pressed='true']:focus-visible {
+  outline-color: var(--onPetrol);
+}
+.agenda .modes button:focus-visible {
+  outline: 2px solid var(--ink);
+}
+.agenda .entry .mark {
+  color: #fff;
+}
+.agenda[data-theme='dark'] .entry .mark {
+  color: #132525;
+}
+.agenda .strip button {
+  min-width: 44px;
+}
+@media (max-width: 340px) {
+  .agenda .strip {
+    margin-inline: -6px;
+  }
+}
+.agenda .event.roomy strong {
+  -webkit-line-clamp: 3;
+}
+.agenda .event.multi > span.whole {
+  white-space: normal;
+  line-height: 18px;
+  padding: 3px 0;
+}
+.agenda .event.multi > span.whole .mark {
+  margin-right: 4px;
+}
+.agenda .gridhead button[aria-pressed='true']:not([aria-current='date']) {
+  box-shadow: inset 0 -2px var(--ink);
+}
+.agenda .event.multi:not(.conflict) {
+  background: var(--sunken);
+  color: var(--ink);
+  border-color: var(--quiet);
+}
+.agenda .peek .between button {
+  min-width: 44px;
+}
+.agenda .entry .risk {
+  color: var(--critical);
+}

@@ -3,6 +3,7 @@ import { palette } from '../specimens'
 import { Icon, Wordmark } from '../oggi/Icon'
 import {
   bookings,
+  dense,
   clock,
   fixed,
   minutes,
@@ -16,6 +17,10 @@ import {
 } from './model'
 import { Editor } from './Editor'
 import './agenda.css'
+import './grid.css'
+import './visual.css'
+import { MobileNav } from './MobileNav'
+import './mobile.css'
 
 const params = new URLSearchParams(location.search)
 const fmt = (d: string, options: Intl.DateTimeFormatOptions) =>
@@ -112,9 +117,16 @@ export function Agenda() {
   const [filter, setFilter] = useState(studio(params.get('studio') || '') ? params.get('studio')! : '')
   const [week, view] = useState(params.get('view') !== 'giorno')
   const [items, setItems] = useState(bookings)
-  const [selected, select] = useState('2-2')
+  const [selected, select] = useState(dense ? 'stress-4' : '2-2')
   const [draft, edit] = useState<Booking>()
   const [expanded, expand] = useState(false)
+  const pendingFocus = useRef('')
+  useEffect(() => {
+    if (!week && pendingFocus.current) {
+      document.getElementById('visit-' + pendingFocus.current)?.focus()
+      pendingFocus.current = ''
+    }
+  }, [week])
   const [peek, show] = useState(false)
   const wide = width >= 1280,
     grid = week && width >= 1000
@@ -133,6 +145,13 @@ export function Agenda() {
   const first = Math.min(8, ...sessions.map((b) => Math.floor(minutes(b.time) / 60)))
   const last = Math.max(18, ...sessions.map((b) => Math.ceil(end(b) / 60)))
   const hours = Array.from({ length: last - first }, (_, i) => first + i)
+  // Scala uniforme su tutta la settimana. Riservare almeno 48 px a un quarto d’ora.
+  const hourHeight = sessions.some((b) => b.durationMin < 30)
+    ? 204
+    : sessions.some((b) => b.durationMin < 45)
+      ? 108
+      : 74
+  const minDuration = (47 * 60) / hourHeight
   const colors = Object.fromEntries(
     Object.entries(palette).map(([k, v]) => ['--' + k, v[dark ? 1 : 0]]),
   ) as CSSProperties
@@ -303,13 +322,11 @@ export function Agenda() {
         <b>{Number(d.slice(-2))}</b>
         {grid ? (
           <small>
-            {places.map((id) => (
-              <Mark key={id} id={id} />
-            ))}{' '}
-            {places.length === 1 ? studio(s) : places.length ? 'Studi' : 'Libero'}
+            {places.length <= 2 && places.map((id) => <Mark key={id} id={id} />)}{' '}
+            {places.length === 1 ? studio(s) : places.length ? places.length + ' studi' : 'Libero'}
           </small>
         ) : (
-          <i data-studio={s}>{group.length || '–'}</i>
+          <i data-studio={places.length > 1 ? undefined : s}>{group.length || '–'}</i>
         )}
       </button>
     )
@@ -349,6 +366,13 @@ export function Agenda() {
         })}
     </section>
   )
+  const clashes = rows.filter(
+    (b) =>
+      b.status !== 'annullato' &&
+      rows.some(
+        (x) => x !== b && x.status !== 'annullato' && minutes(b.time) < end(x) && minutes(x.time) < end(b),
+      ),
+  )
   const daily = (
     <section className="daily">
       <div className="daytitle">
@@ -369,6 +393,7 @@ export function Agenda() {
       {rows.map((b) => (
         <button
           className="entry"
+          id={'visit-' + b.id}
           data-state={b.status}
           key={b.id}
           aria-pressed={side && current === b}
@@ -385,6 +410,12 @@ export function Agenda() {
               <Mark id={b.studioId} />
               {studio(b.studioId)} · {statuses[b.status]}
             </small>
+            {clashes.includes(b) && (
+              <span className="collision">
+                <Icon name="clock" size={15} />
+                Sovrapposizione
+              </span>
+            )}
             {person(b).warning && (
               <span className="risk">
                 <Icon name="alert" size={16} />
@@ -398,7 +429,10 @@ export function Agenda() {
     </section>
   )
   const timeline = (
-    <section className="grid" style={{ '--cols': columns.length } as CSSProperties}>
+    <section
+      className="grid"
+      style={{ '--cols': columns.length, '--hour': hourHeight + 'px' } as CSSProperties}
+    >
       <div className="gridhead">
         <span>Ora</span>
         {columns.map(dayKey)}
@@ -417,7 +451,7 @@ export function Agenda() {
             const prev = clusters.at(-1)
             if (
               prev &&
-              minutes(b.time) < Math.max(...prev.map((x) => Math.max(end(x), minutes(x.time) + 40)))
+              minutes(b.time) < Math.max(...prev.map((x) => Math.max(end(x), minutes(x.time) + minDuration)))
             )
               prev.push(b)
             else clusters.push([b])
@@ -447,10 +481,19 @@ export function Agenda() {
                   (x, i) => i > 0 && minutes(x.time) < Math.max(...group.slice(0, i).map(end)),
                 )
                 const duration = Math.max(...group.map(end)) - from
+                const compact = (duration * hourHeight) / 60 < 69
+                const roomy = (duration * hourHeight) / 60 >= 100
+                const mixed = new Set(list(d).map((x) => x.studioId)).size > 1
                 return (
                   <button
                     key={b.id}
-                    className={'event ' + (multi ? 'multi' : '')}
+                    className={
+                      'event ' +
+                      (multi ? 'multi ' : '') +
+                      (compact ? 'compact ' : '') +
+                      (conflict ? 'conflict ' : '') +
+                      (roomy ? 'roomy' : '')
+                    }
                     data-studio={b.studioId}
                     aria-label={group
                       .map(
@@ -470,12 +513,13 @@ export function Agenda() {
                     aria-pressed={side && group.includes(current!)}
                     style={{
                       top: 'calc(var(--hour)*' + (from / 60 - first) + ')',
-                      height: 'calc(var(--hour)*' + Math.max(duration, 40) / 60 + ' - 3px)',
+                      height: 'calc(var(--hour)*' + Math.max(duration, minDuration) / 60 + ' - 3px)',
                     }}
                     onClick={() => {
                       if (multi) {
                         go(d)
                         view(false)
+                        pendingFocus.current = b.id
                       } else pick(b)
                     }}
                     title={group
@@ -483,7 +527,7 @@ export function Agenda() {
                       .join('\n')}
                   >
                     <small>
-                      {new Set(list(d).map((x) => x.studioId)).size > 1 && <Mark id={b.studioId} />}
+                      {mixed && !multi && <Mark id={b.studioId} />}
                       {b.time}{' '}
                       {multi
                         ? ''
@@ -499,11 +543,25 @@ export function Agenda() {
                         <strong>
                           {group.length} {conflict ? 'sovrapposti' : 'sedute'}
                         </strong>
-                        {group.slice(0, 2).map((x) => (
-                          <span key={x.id}>
-                            {x.time} {identity(x)}
-                          </span>
-                        ))}
+                        {group
+                          .slice(
+                            0,
+                            Math.min(
+                              4,
+                              Math.max(
+                                0,
+                                Math.floor(
+                                  ((duration * hourHeight) / 60 - 56) /
+                                    ((duration * hourHeight) / 60 > 200 ? 42 : 21),
+                                ),
+                              ),
+                            ),
+                          )
+                          .map((x) => (
+                            <span className={(duration * hourHeight) / 60 > 200 ? 'whole' : ''} key={x.id}>
+                              {mixed && <Mark id={x.studioId} />} {x.time} {identity(x)}
+                            </span>
+                          ))}
                       </>
                     ) : (
                       <>
@@ -627,7 +685,7 @@ export function Agenda() {
           )}
         </div>
         {grid && !side && overview}
-        {width < 760 && <footer className="quick">{add}</footer>}
+        {width < 760 && <MobileNav create={() => create()} items={items} dark={dark} />}
       </div>
       {!side && peek && inspector && <Sheet close={() => show(false)}>{inspector}</Sheet>}
       {draft && (

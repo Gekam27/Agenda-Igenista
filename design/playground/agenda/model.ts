@@ -84,3 +84,50 @@ slots.forEach((times, i) =>
     })
   }),
 )
+
+// Scenario di carico separato dalla giornata del confronto prima/dopo.
+export const dense = new URLSearchParams(location.search).get('scenario') === 'dense'
+if (dense) {
+  studios.push({ id: '3', name: 'Navigli' }, { id: '4', name: 'Isola' }, { id: '5', name: 'Porta Romana' })
+  people[5].name = 'Bianca Maria Alessandra De Santis Bernardi'
+  const times = [
+    '08:00',
+    '08:15',
+    '08:30',
+    '08:45',
+    '09:00',
+    '09:30',
+    '10:00',
+    '10:15',
+    '10:30',
+    '11:30',
+    '12:00',
+    '12:15',
+    '13:30',
+    '14:00',
+    '14:15',
+    '15:00',
+    '15:30',
+    '16:00',
+    '16:30',
+    '17:00',
+  ]
+  const durations = [15, 15, 15, 15, 30, 30, 60, 45, 45, 30, 15, 15, 30, 60, 30, 30, 30, 30, 30, 60]
+  const ids = [0, 1, 7, 3, 5, 8, 4, 6, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 25]
+  const start = bookings.findIndex((b) => b.date === today)
+  bookings.splice(
+    start,
+    bookings.filter((b) => b.date === today).length,
+    ...times.map((time, i) => ({
+      id: 'stress-' + i,
+      date: today,
+      time,
+      durationMin: durations[i],
+      patientId: String(ids[i]),
+      studioId: String(1 + Math.floor(i / 4)),
+      treatmentTypeId: durations[i] === 15 ? '4' : String(i % 3),
+      status: i < 4 ? 'fatto' : 'previsto',
+    })),
+  )
+  treatments.push({ id: '4', name: 'Controllo breve', durationMin: 15 })
+}

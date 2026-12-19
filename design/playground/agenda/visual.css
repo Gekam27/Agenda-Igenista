@@ -1,0 +1,216 @@
+/* Sopra il telefono la data orienta la lettura, Agenda identifica la sezione. */
+@media (min-width: 760px) {
+  .agenda .desk header h1 {
+    font-size: 19px;
+    font-weight: 560;
+    color: var(--petrol);
+    letter-spacing: -0.012em;
+  }
+  .agenda .bar {
+    gap: 16px;
+    margin: 12px 0 16px;
+  }
+  .agenda .bar h2 {
+    font-size: clamp(28px, 2.45vw, 36px);
+    font-weight: 570;
+    line-height: 1.15;
+  }
+  .agenda .move {
+    gap: 0;
+  }
+  .agenda .move button,
+  .agenda .detail .between button {
+    min-width: 44px;
+    border-radius: 6px;
+  }
+  .agenda .desk header :is(button, select),
+  .agenda .overview button,
+  .agenda .strip button {
+    font-weight: 500;
+  }
+  .agenda .desk header .primary,
+  .agenda .modes [aria-pressed='true'] {
+    font-weight: 575;
+  }
+  .agenda .desk header .primary,
+  .agenda .modes {
+    min-width: 216px;
+  }
+  .agenda .modes button {
+    flex: 1;
+    min-height: 36px;
+    padding-inline: 14px;
+  }
+  .agenda .modes [aria-pressed='true'] {
+    box-shadow: none;
+    outline: 1px solid var(--line);
+  }
+  .agenda header:has(+ .body) .modes {
+    margin-bottom: 0;
+  }
+  .agenda .desk header .primary,
+  .agenda .detail .primary {
+    min-height: 48px;
+    border-radius: 6px;
+  }
+  .agenda .rail {
+    padding-top: 24px;
+  }
+  .agenda .rail .wordmark {
+    padding-inline: 0;
+    font-size: 18px;
+    font-weight: 610;
+    letter-spacing: -0.025em;
+    gap: 8px;
+  }
+  .agenda .rail .wordmark svg {
+    width: 32px;
+  }
+  .agenda .rail nav {
+    margin: 24px 0 20px;
+    padding-bottom: 20px;
+  }
+  .agenda .rail h3 {
+    color: var(--quiet);
+    font-size: 15px;
+    font-weight: 520;
+    letter-spacing: normal;
+    margin-bottom: 4px;
+  }
+  .agenda .rail :is(a, button, nav b) {
+    font-weight: 450;
+    border-radius: 6px;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .agenda .rail nav b,
+  .agenda .rail button[aria-pressed='true'] {
+    font-weight: 580;
+  }
+  .agenda .rail footer {
+    display: flex;
+    flex-direction: column;
+  }
+  .agenda .context {
+    margin-top: 16px;
+    padding-bottom: 12px;
+  }
+  .agenda .detail .between {
+    margin: 4px -12px 8px 0;
+  }
+  .agenda .detail .between strong,
+  .agenda .detail .when strong {
+    font-weight: 500;
+  }
+  .agenda .detail h2 {
+    font-size: 28px;
+    line-height: 1.12;
+    font-weight: 600;
+    text-wrap: balance;
+  }
+  .agenda .detail .when {
+    margin-block: 16px;
+    padding-block: 16px;
+  }
+  .agenda .when h3 {
+    font-weight: 560;
+    margin-block: 4px;
+    letter-spacing: -0.012em;
+  }
+  .agenda .place {
+    margin-bottom: 8px;
+  }
+  .agenda .detail > strong {
+    font-weight: 560;
+  }
+  .agenda .detail .notes {
+    line-height: 1.5;
+    margin-top: 8px;
+  }
+  /* La creazione resta l’unica azione piena nella vista. */
+  .agenda .detail .primary {
+    margin-top: 20px;
+    background: transparent;
+    border: 1px solid var(--petrol);
+    color: var(--petrol);
+    font-weight: 560;
+  }
+  .agenda .context .overview {
+    margin-top: 16px;
+  }
+  .agenda .daily {
+    container-type: inline-size;
+  }
+  .agenda .daytitle h2 {
+    font-size: 23px;
+    font-weight: 570;
+  }
+  .agenda .entry {
+    padding: 12px;
+  }
+  .agenda .entry b {
+    font-size: 18px;
+    font-weight: 540;
+  }
+  .agenda .entry strong {
+    font-size: 19px;
+    font-weight: 580;
+  }
+  .agenda .entry > span:nth-child(2) {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .agenda .entry .risk {
+    margin-top: 8px;
+  }
+  .agenda .strip b {
+    font-weight: 580;
+  }
+  .agenda .strip button {
+    padding: 4px 0;
+  }
+}
+
+/* Nelle liste larghe la colonna di studio e stato resta allineata. */
+@container (min-width: 600px) {
+  .agenda .entry > span:nth-child(2) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 216px;
+    column-gap: 16px;
+    row-gap: 2px;
+  }
+  .agenda .entry > span:nth-child(2) > small {
+    grid-area: 1 / 2 / span 2;
+    margin: 0;
+  }
+  .agenda .entry .risk {
+    grid-column: 1 / -1;
+  }
+}
+@media (min-width: 760px) and (max-width: 1279px) {
+  .agenda .bar {
+    margin: 12px 0 4px;
+  }
+  .agenda .modes button {
+    min-height: 44px;
+  }
+  .agenda .filter {
+    margin: 0 0 4px;
+  }
+}
+@media (min-width: 760px) and (hover: hover) {
+  .agenda .detail .primary:hover,
+  .agenda .detail .between button:hover,
+  .agenda .overview button:hover,
+  .agenda .modes [aria-pressed='false']:hover {
+    background: var(--sage);
+  }
+}
+
+@media (min-width: 1280px) and (max-width: 1399px) {
+  .agenda .rail :is(a, button, nav b) {
+    padding-inline: 6px;
+    gap: 6px;
+  }
+}

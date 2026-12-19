@@ -15,6 +15,7 @@ const printDate = (iso: string) => iso.split('-').reverse().join('/')
 
 export function Editor({ initial, items, close, save, remove }: Props) {
   const ref = useRef<HTMLDialogElement>(null)
+  const restoreDelete = useRef(false)
   const [draft, setDraft] = useState(initial)
   const [query, setQuery] = useState('')
   const [confirming, setConfirming] = useState(false)
@@ -45,10 +46,17 @@ export function Editor({ initial, items, close, save, remove }: Props) {
   useEffect(() => {
     const dialog = ref.current!
     dialog.showModal()
+    if (!initial.id) dialog.querySelector('input')?.focus()
     return () => dialog.close()
-  }, [])
+  }, [initial.id])
   useEffect(() => {
-    if (confirming) ref.current?.querySelector<HTMLButtonElement>('[data-back]')?.focus()
+    if (confirming) {
+      restoreDelete.current = true
+      ref.current?.querySelector<HTMLButtonElement>('[data-back]')?.focus()
+    } else if (restoreDelete.current) {
+      restoreDelete.current = false
+      ref.current?.querySelector<HTMLButtonElement>('.ed-danger')?.focus()
+    }
   }, [confirming])
   const dismiss = () => (confirming ? setConfirming(false) : close())
   return (
@@ -100,7 +108,6 @@ export function Editor({ initial, items, close, save, remove }: Props) {
         >
           <div className="ed-body">
             <div className="ed-person">
-              <strong>Paziente</strong>
               {patient ? (
                 <>
                   <div className="ed-identity">
@@ -120,7 +127,7 @@ export function Editor({ initial, items, close, save, remove }: Props) {
                     </button>
                   </div>
                   {patient.warning && (
-                    <div className="ed-alert">
+                    <div className="ed-alert" role="status">
                       <Icon name="alert" size={18} />
                       {patient.warning}
                     </div>
@@ -128,8 +135,17 @@ export function Editor({ initial, items, close, save, remove }: Props) {
                 </>
               ) : (
                 <>
+                  <label htmlFor="ed-search">Paziente</label>
                   <input
+                    id="ed-search"
+                    aria-invalid={missing}
                     aria-label="Cerca paziente"
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowDown' && matches.length) {
+                        e.preventDefault()
+                        ref.current?.querySelector<HTMLButtonElement>('.ed-match')?.focus()
+                      }
+                    }}
                     type="search"
                     autoComplete="off"
                     placeholder="Cerca per nome, cognome o anno"
@@ -145,14 +161,24 @@ export function Editor({ initial, items, close, save, remove }: Props) {
                     </div>
                   )}
                   {search && !matches.length && <small role="status">Nessun paziente trovato.</small>}
-                  {matches.map((p) => (
+                  {matches.map((p, index) => (
                     <button
                       className="ed-match"
                       type="button"
                       key={p.id}
+                      onKeyDown={(e) => {
+                        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+                        e.preventDefault()
+                        const next = index + (e.key === 'ArrowUp' ? -1 : 1)
+                        if (next < 0) ref.current?.querySelector('input')?.focus()
+                        else ref.current?.querySelectorAll<HTMLButtonElement>('.ed-match')[next]?.focus()
+                      }}
                       onClick={() => {
                         setMissing(false)
                         update({ patientId: p.id })
+                        requestAnimationFrame(() =>
+                          ref.current?.querySelector<HTMLInputElement>('input[type="date"]')?.focus(),
+                        )
                       }}
                     >
                       {p.name}
@@ -200,25 +226,24 @@ export function Editor({ initial, items, close, save, remove }: Props) {
                 ))}
               </select>
             </label>
-            <div className="ed-pair">
-              <label>
-                Tipo di seduta
-                <select
-                  required
-                  value={draft.treatmentTypeId}
-                  onChange={(e) => {
-                    const treatment = treatments.find((t) => t.id === e.target.value)
-                    if (treatment)
-                      update({ treatmentTypeId: treatment.id, durationMin: treatment.durationMin })
-                  }}
-                >
-                  {treatments.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+            <label>
+              Tipo di seduta
+              <select
+                required
+                value={draft.treatmentTypeId}
+                onChange={(e) => {
+                  const treatment = treatments.find((t) => t.id === e.target.value)
+                  if (treatment) update({ treatmentTypeId: treatment.id, durationMin: treatment.durationMin })
+                }}
+              >
+                {treatments.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="ed-pair ed-duration">
               <label>
                 Durata (min)
                 <input
@@ -232,35 +257,42 @@ export function Editor({ initial, items, close, save, remove }: Props) {
                   onChange={(e) => update({ durationMin: Number(e.target.value) })}
                 />
               </label>
+              {editing ? (
+                <label>
+                  Stato
+                  <select value={draft.status} onChange={(e) => update({ status: e.target.value })}>
+                    {Object.entries(statuses).map(([id, name]) => (
+                      <option key={id} value={id}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              <small aria-live="polite">
+                Fine prevista
+                <time>{draft.time && draft.durationMin > 0 ? clock(end % 1440) : '—'}</time>
+              </small>
             </div>
-            {draft.time && draft.durationMin > 0 && (
+            {draft.time && draft.durationMin > 0 && !!overlaps.length && (
               <div className="ed-finish">
-                <small aria-live="polite">
-                  <Icon name="clock" size={16} />
-                  Fine prevista alle {clock(end)}
-                </small>
-                {!!overlaps.length && (
-                  <div className="ed-alert" role="alert">
-                    <Icon name="alert" size={18} />
-                    <span>
-                      Sovrapposizione con{' '}
-                      {overlaps.map((o) => o.time + ' (' + o.durationMin + ' min)').join(', ')}
-                    </span>
-                  </div>
-                )}
+                <div className="ed-alert" role="alert">
+                  <Icon name="alert" size={18} />
+                  <span>
+                    Sovrapposizione con{' '}
+                    {overlaps
+                      .map(
+                        (o) =>
+                          o.time +
+                          '–' +
+                          clock((minutes(o.time) + o.durationMin) % 1440) +
+                          ' · ' +
+                          studios.find((s) => s.id === o.studioId)?.name,
+                      )
+                      .join(', ')}
+                  </span>
+                </div>
               </div>
-            )}
-            {editing && (
-              <label>
-                Stato
-                <select value={draft.status} onChange={(e) => update({ status: e.target.value })}>
-                  {Object.entries(statuses).map(([id, name]) => (
-                    <option key={id} value={id}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </label>
             )}
             <label>
               Note per l’appuntamento

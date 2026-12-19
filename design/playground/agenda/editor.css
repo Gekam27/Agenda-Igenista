@@ -39,12 +39,12 @@
   font-size: 26px;
   letter-spacing: -0.03em;
   line-height: 1.15;
-  font-weight: 625;
+  font-weight: 570;
 }
 .agenda .agenda-editor button {
   color: var(--petrol);
   font:
-    600 16px/1.25 'Source Sans 3',
+    560 16px/1.25 'Source Sans 3',
     sans-serif;
   min-height: 44px;
   min-width: 44px;
@@ -87,7 +87,8 @@
   gap: 6px;
   min-width: 0;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 510;
+  color: var(--quiet);
 }
 .agenda .agenda-editor :is(input, textarea, select) {
   box-sizing: border-box;
@@ -115,13 +116,12 @@
   outline-offset: 2px;
 }
 .agenda-editor .ed-identity {
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--line);
+  color: var(--ink);
 }
 .agenda-editor .ed-identity b,
 .agenda-editor .ed-confirm strong {
-  font-size: 21px;
-  font-weight: 615;
+  font-size: 23px;
+  font-weight: 585;
   letter-spacing: -0.02em;
   overflow-wrap: anywhere;
 }
@@ -136,12 +136,13 @@
   align-items: start;
   text-align: left;
   border-bottom: 1px solid var(--line);
-  padding: 8px 0;
+  padding: 8px;
+  gap: 2px;
+  overflow-wrap: anywhere;
 }
 .agenda-editor .ed-finish {
   margin-top: -8px;
 }
-.agenda-editor .ed-finish small,
 .agenda-editor .ed-alert {
   display: flex;
   align-items: center;
@@ -183,8 +184,7 @@
 }
 @media (hover: hover) {
   .agenda .agenda-editor button:hover {
-    text-decoration: underline;
-    text-underline-offset: 3px;
+    background-color: var(--sage);
   }
 }
 @media (max-width: 580px) {
@@ -199,7 +199,7 @@
     font-size: 24px;
   }
   .agenda-editor .ed-body {
-    gap: 14px;
+    gap: 12px;
     padding-block: 16px;
   }
 }
@@ -214,4 +214,100 @@
 .agenda-editor .ed-finish .ed-alert {
   color: var(--caution);
   background: var(--cautionBg);
+}
+.agenda-editor .ed-person {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 14px;
+}
+.agenda .agenda-editor .ed-identity button {
+  flex: none;
+  padding-inline: 8px;
+}
+.agenda-editor .ed-duration {
+  grid-template-columns: minmax(94px, 1fr) minmax(0, 1.7fr) 88px;
+}
+.agenda-editor .ed-duration small {
+  color: var(--quiet);
+  font-weight: 510;
+}
+.agenda-editor .ed-duration time {
+  display: block;
+  line-height: 46px;
+  margin-top: 6px;
+  font-size: 20px;
+  font-weight: 560;
+  color: var(--petrol);
+}
+.agenda .agenda-editor select {
+  cursor: pointer;
+  appearance: none;
+  padding-right: 34px;
+}
+.agenda-editor label:has(select) {
+  position: relative;
+}
+.agenda-editor label:has(select)::after {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  right: 16px;
+  bottom: 21px;
+  width: 7px;
+  height: 7px;
+  transform: rotate(45deg);
+  border: solid var(--petrol);
+  border-width: 0 1.5px 1.5px 0;
+}
+.agenda .agenda-editor :is(input, textarea, select):focus {
+  outline: 2px solid var(--petrol);
+  outline-offset: 1px;
+  border-color: var(--petrol);
+}
+.agenda .agenda-editor button:active {
+  opacity: 0.82;
+}
+@media (hover: hover) {
+  .agenda .agenda-editor :is(input, select, textarea):hover {
+    border-color: var(--petrol);
+  }
+  .agenda .agenda-editor button.ed-danger:hover {
+    background: var(--criticalBg);
+  }
+  .agenda .agenda-editor .ed-actions button[type='submit']:hover {
+    background: color-mix(in srgb, var(--petrol) 88%, var(--ink));
+  }
+}
+@media (max-width: 455px) {
+  .agenda-editor .ed-duration {
+    grid-template-columns: 1fr minmax(150px, 1.6fr);
+    row-gap: 6px;
+  }
+  .agenda-editor .ed-duration small:last-child:nth-child(3) {
+    grid-column: 1/-1;
+    display: flex;
+    gap: 6px;
+    align-items: baseline;
+  }
+  .agenda-editor .ed-duration time {
+    font-size: 17px;
+  }
+  .agenda-editor .ed-duration small:nth-child(3) time {
+    margin: 0;
+    line-height: 1.2;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .agenda .agenda-editor :is(input, button, textarea, select) {
+    transition:
+      background-color 110ms ease-out,
+      border-color 110ms ease-out;
+  }
+}
+@media (forced-colors: active) {
+  .agenda .agenda-editor select {
+    appearance: auto;
+  }
+  .agenda-editor label:has(select)::after {
+    display: none;
+  }
 }

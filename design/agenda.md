@@ -43,3 +43,21 @@ In Alba a 390 px i trattamenti comprimono i nomi fino a nasconderli. Il prototip
 Con il server attivo esegui `node design/visual/agenda.mjs`, oppure usa `LAB_URL=http://127.0.0.1:5185 node design/visual/agenda.mjs` con la build servita da `npm run design:preview`. Gli scatti in `design-artifacts/agenda` sono anteprime. Le quattro immagini di Alba e le tavole comparative sono incluse nel pacchetto della revisione. Chrome su macOS, quattro viewport, due temi. Il test copre dettaglio, modifica e conferma interrotta, salvataggio dello stato, creazione, navigazione, filtro, scorciatoia e larghezza. Le immagini sono state ispezionate dopo le correzioni.
 
 Nessun servizio, dato reale o salvataggio permanente. Non vengono simulati registrazione di un paziente, configurazione iniziale, associazioni persistenti, errori del backend, archivi storici, tutte le destinazioni dell’app o il collegamento alla visita. Il calendario usa il giorno ISO e orari dimostrativi. Restano da validare passaggi di mezzanotte, giornate con molti studi e sedute brevissime, omonimi dello stesso anno, lettore di schermo e tastiere virtuali su dispositivo. Nessun trascinamento, algoritmo di disponibilità o regola di prenotazione aggiuntiva.
+
+## Rifinitura di Agenda · revisione in attesa
+
+[Scenario ordinario](http://127.0.0.1:5184/?agenda) · [Scenario di carico](http://127.0.0.1:5184/?agenda&scenario=dense)
+
+Il riferimento per il prima è il laboratorio al commit `91250bf`. Le tavole confrontano la stessa data, lo stesso tema e gli stessi dati. Le note seguenti aggiornano la descrizione iniziale.
+
+| Intervento | Motivo e verifica |
+| --- | --- |
+| Data più evidente su desktop, pesi alleggeriti e colonna allineata per studio e stato nelle liste ampie | Il periodo orienta la pianificazione. I nomi restano leggibili senza attribuire la stessa enfasi a ogni metadato. Solo la creazione mantiene il pulsante pieno nella vista desktop. |
+| Contorno d’inchiostro e tacca sul bordo della seduta selezionata, focus tratteggiato | La selezione lascia intatti tinta e bordo dello studio. La data corrente ha una sottolineatura. Il numero o l’iniziale identifica lo studio anche senza colore. |
+| Agenda mobile con cinque destinazioni e azione di aggiunta da 48 px | La barra passa da 77 a 64 px sul profilo 390 × 844. Il primo appuntamento sale da 376 a 337 px. Le altre destinazioni sono anteprime locali per mantenere lo stato della prova. |
+| Prestazione su una riga dedicata, orario finale aggiornato e conflitto con intervalli e studi | Evitare di tagliare il nome della prestazione e chiarire il conflitto prima del salvataggio. I selettori restano nativi. Frecce ed Invio nella ricerca, Esc per tornare dalla conferma di eliminazione. Le transizioni brevi di colore rispettano il movimento ridotto. |
+| Scala oraria uniforme adattata alla durata minima | Sei sedute da 15 minuti restano selezionabili singolarmente. La settimana occupa più altezza. Due conflitti distinti, da tre e due appuntamenti, aprono la giornata sul primo elemento coinvolto. Le avvertenze rimangono separate dagli avvisi di orario. |
+
+Il caso di carico è sintetico e volutamente estremo. Ogni studio ha quattro appuntamenti. Il nome lungo e gli omonimi servono per verificare l’identità. Una cella corta può abbreviare il nome, che resta completo nell’etichetta accessibile, nel giorno e nel dettaglio.
+
+Con il laboratorio avviato eseguire `node design/visual/agenda.mjs` e `node design/visual/agenda-dense.mjs`. Quest’ultimo verifica dieci combinazioni nei due temi, compreso 320 × 720, la famiglia effettivamente resa, i bersagli di navigazione, la riduzione del movimento, il passaggio da gruppo a giorno, gli stati da tastiera, la ricerca di omonimi e i cinque filtri. Le prove sono in Chrome su macOS con viewport simulati. Controllo puntuale sui colori calcolati per celle, nomi, indicatori, avvisi, barra e alcune etichette dei moduli. Minimo osservato 5,38 a 1 in chiaro e 7,45 a 1 in scuro. Restano da verificare lettori di schermo, dispositivi reali, zoom del testo e colori personalizzati diversi dai cinque esempi. Nessuna baseline aggiornata.
