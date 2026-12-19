@@ -9,7 +9,7 @@ import { Sheet, useToast } from '../ui/Feedback'
 import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { PerioEditor } from '../ui/perio/PerioEditor'
-import { useDictation } from '../ui/useDictation'
+import { onlineDictationAllowed, setOnlineDictation, useDictation } from '../ui/useDictation'
 import { holdForChair } from '../platform/activity'
 
 const ACK_KEY = 'dettatura-locale-avviso-letto'
@@ -191,6 +191,18 @@ export function Chair() {
 
   const notesRef = useRef<HTMLTextAreaElement>(null)
   const [keyboardTip, setKeyboardTip] = useState(false)
+  const [askOnline, setAskOnline] = useState(false)
+  const [online, setOnline] = useState(onlineDictationAllowed)
+
+  const useKeyboard = () => {
+    const el = notesRef.current
+    if (el) {
+      el.focus()
+      const end = el.value.length
+      el.setSelectionRange(end, end)
+    }
+    setKeyboardTip(true)
+  }
 
   const startDictation = () => {
     if (dict.listening) return dict.stop()
@@ -198,14 +210,10 @@ export function Chair() {
     // si apre subito la tastiera sulle note, il cui microfono (dettatura di iOS) lavora sul telefono.
     // Il focus deve avvenire qui, dentro il tocco, altrimenti iOS non mostra la tastiera.
     if (!dict.supported) {
-      const el = notesRef.current
-      if (el) {
-        el.focus()
-        const end = el.value.length
-        el.setSelectionRange(end, end)
-      }
-      setKeyboardTip(true)
-      return
+      // Safari su iPhone: la sua dettatura passa dai server Apple, quindi solo col consenso.
+      if (dict.onlinePossible && online) return void dict.start()
+      if (dict.onlinePossible) return setAskOnline(true)
+      return useKeyboard()
     }
     if (!localStorage.getItem(ACK_KEY)) return setAskDictation(true)
     dict.start()
@@ -267,7 +275,23 @@ export function Chair() {
             </svg>
             {dict.preparing ? 'Scarico l’italiano sul telefono…' : dict.listening ? 'Sto ascoltando… tocca per fermare' : 'Detta le note'}
           </button>
-          {keyboardTip && !dict.supported && (
+          {online && !dict.supported && (
+            <p className="soft chair-soft">
+              Dettatura di Safari: l’audio passa dai server Apple.{' '}
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => {
+                  dict.stop()
+                  setOnlineDictation(false)
+                  setOnline(false)
+                }}
+              >
+                Spegni
+              </button>
+            </p>
+          )}
+          {keyboardTip && !dict.supported && !online && (
             <p className="soft chair-soft" role="status">
               Tocca il microfono in basso sulla tastiera e parla: la dettatura di iPhone lavora sul telefono. Di’ “punto”, “virgola”, “a capo”.
             </p>
@@ -349,6 +373,38 @@ export function Chair() {
             }}
           >
             Ho capito, inizia a dettare
+          </button>
+        </Sheet>
+      )}
+
+      {askOnline && (
+        <Sheet title="Dettare con Safari?" onClose={() => setAskOnline(false)}>
+          <p>Su iPhone Safari non sa trascrivere la voce solo sul telefono. Se accendi la sua dettatura, l’audio delle note viene inviato ai server di Apple per diventare testo.</p>
+          <p className="soft">
+            Sono dati sanitari dei tuoi pazienti: non dire mai nome, cognome o altri dati che li identificano. L’alternativa che resta sul telefono è il microfono della tastiera. Puoi spegnere la dettatura di Safari quando vuoi, dalla poltrona.
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary btn-block"
+            onClick={() => {
+              setOnlineDictation(true)
+              setOnline(true)
+              setAskOnline(false)
+              localStorage.setItem(ACK_KEY, '1')
+              void dict.start()
+            }}
+          >
+            Accetto, detta con Safari
+          </button>
+          <button
+            type="button"
+            className="btn btn-block"
+            onClick={() => {
+              setAskOnline(false)
+              useKeyboard()
+            }}
+          >
+            Uso il microfono della tastiera
           </button>
         </Sheet>
       )}
