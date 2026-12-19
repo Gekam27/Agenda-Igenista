@@ -96,6 +96,8 @@ export interface StoredConflict {
    * in <uid>/conflicts/<id>/). Solo finché il conflitto è aperto.
    */
   file?: boolean
+  /** Paziente a cui appartiene il dato (per cancellarlo con lui anche se il dato non c'è più). */
+  patientId?: string
   resolution?: ConflictView['resolution']
 }
 
@@ -145,7 +147,17 @@ export interface OutboxEntry {
   anc?: string[]
   /** Versione della riga che un invio ha già letto (può essere arrivata al cloud): vedi lineIn. */
   sent?: string
+  /**
+   * Solo per la lapide di un paziente: i dati suoi che questo telefono conosceva e ha
+   * cancellato con lui, come "tabella:id:versione" (viaggia cifrato con la lapide, vedi P2).
+   */
+  children?: string[]
 }
+
+/** Le tabelle dei dati di un paziente (con indice [patientId+date]): si cancellano con lui. */
+/** Quante versioni precedenti di ogni dato del paziente porta la sua lapide (vedi P2). */
+const CHILD_ANC = 16
+export const PATIENT_CHILD_TABLES = ['appointments', 'visits', 'photos', 'consents', 'shares', 'aiNotes'] as const
 
 /** Stato della sincronizzazione su questo telefono (id fisso 'sync'). */
 export interface SyncMetaRow {
@@ -231,7 +243,7 @@ const PLAIN: Record<string, readonly string[]> = {
   ecm: ['date'],
   deadlines: ['due'],
   docs: ['date'],
-  conflicts: ['tbl', 'recordId', 'status', 'file'],
+  conflicts: ['tbl', 'recordId', 'status', 'file', 'patientId'],
 }
 /** Tabelle con file cifrati a parte (campi image e thumb, ognuno con la sua chiave per file). */
 export const BLOB_TABLES = ['photos', 'docs']
@@ -314,7 +326,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   })
 
   // ---- Coda per il cloud: da chiamare dentro la transazione della scrittura ----
-  function track(tbl: string, id: string, at = nowIso(), lin?: Lineage) {
+  function track(tbl: string, id: string, at = nowIso(), lin?: Lineage & { children?: string[] }) {
     return db.outbox.put({ tbl, id, at, ...(lin ?? {}) })
   }
   /**
@@ -603,26 +615,37 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         vault.key()
         const range = (t: Table<Row, string> | Table<PhotoRow, string>) =>
           t.where('[patientId+date]').between([id, MIN], [id, MAX], true, true)
-        const tables = ['appointments', 'visits', 'photos', 'consents', 'shares', 'aiNotes'] as const
+        const tables = PATIENT_CHILD_TABLES
         await db.transaction('rw', [db.patients, ...tables.map((t) => db[t]), db.outbox, db.conflicts], async () => {
           const gone: [string, string][] = [['patients', id]]
+          const children: string[] = []
           for (const t of tables) {
             // Ogni cancellazione va in coda, così sparisce anche dagli altri telefoni.
             for (const row of (await range(db[t]).toArray()) as Row[]) {
               await track(t, row.id, nextStamp(row.updatedAt), await lineIn(t, row.id, row))
               gone.push([t, row.id])
+              // Versione attuale e le precedenti più recenti: un telefono rimasto indietro
+              // su questo dato lo conosce comunque (non è un dato nuovo).
+              const tl = trustedLineage(row)
+              children.push(`${t}:${row.id}:${[tl.ver ?? '', ...(row.anc ?? []).slice(0, CHILD_ANC)].join('|')}`)
             }
             await range(db[t]).delete()
           }
           // Anche le versioni perse (conflitti) del paziente e dei suoi dati: cancellare
           // un paziente cancella tutto ciò che lo riguarda, su ogni dispositivo e nel cloud.
-          for (const c of (await db.conflicts.where('[tbl+recordId]').anyOf(gone).toArray()) as Row[]) {
+          const own = (await db.conflicts.where('[tbl+recordId]').anyOf(gone).toArray()) as Row[]
+          // Anche le versioni perse di dati suoi che qui non ci sono più.
+          const lost = (await db.conflicts.filter((c) => c.patientId === id).toArray()) as Row[]
+          for (const c of new Map([...own, ...lost].map((x) => [x.id, x])).values()) {
             await db.conflicts.delete(c.id)
             await track('conflicts', c.id, nextStamp(c.updatedAt))
           }
           const prev = await db.patients.get(id)
           await db.patients.delete(id)
-          await track('patients', id, nextStamp(prev?.updatedAt), prev ? await lineIn('patients', id, prev) : undefined)
+          // La lapide dice quali dati si conoscevano: chi riceve la cancellazione e ha dati
+          // nuovi del paziente (scritti senza vederla) non li perde (vedi engine, P2).
+          const lin = prev ? await lineIn('patients', id, prev) : lineage()
+          await track('patients', id, nextStamp(prev?.updatedAt), { ...lin, children } as Lineage)
         })
         changed()
       },
@@ -852,6 +875,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
             await removeAny(c.tbl, c.recordId)
           }
         }
+        // Cancellazione di un paziente confermata: il conflitto è già stato cancellato con lui.
+        if (!(await db.conflicts.get(id))) return
         // Risolto: la versione scartata (e il suo file) non si conserva più.
         const { id: _i, createdAt: _c, updatedAt: _u, lostRow: _l, ...rest } = c
         await saveIn<StoredConflict>('conflicts', { ...rest, id: c.id, status: 'resolved', resolution: choice })
