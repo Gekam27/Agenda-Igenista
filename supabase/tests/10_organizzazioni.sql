@@ -91,3 +91,14 @@ reset role;
 select public.test_login('22222222-2222-2222-2222-222222222222');
 select pg_temp.check((select count(*) = 0 from public.records), 'record di altri invisibili come prima');
 reset role;
+
+-- Fatture alle clienti (0011): le scrive il server, le legge solo la titolare
+insert into public.customer_invoices (org_id, stripe_invoice_id, totale_cents, imponibile_cents, iva_cents, descrizione, pagata_il)
+values (:'anna_org', 'in_1', 2490, 2041, 449, 'Abbonamento Completo, gennaio 2027', now());
+select public.test_login('11111111-1111-1111-1111-111111111111');
+select pg_temp.check((select count(*) = 1 from public.customer_invoices), 'titolare vede le sue fatture');
+select public.test_expect_denied('update public.customer_invoices set totale_cents = 0', 'fatture non modificabili dal telefono');
+reset role;
+select public.test_login('22222222-2222-2222-2222-222222222222');
+select pg_temp.check((select count(*) = 0 from public.customer_invoices), 'fatture altrui invisibili');
+reset role;

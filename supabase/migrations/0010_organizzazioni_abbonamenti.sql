@@ -286,6 +286,7 @@ revoke all on function public.create_personal_org(uuid, text, text) from public,
 revoke all on function public.on_auth_user_created() from public, anon, authenticated;
 revoke all on function public.records_set_org() from public, anon, authenticated;
 revoke all on function public.personal_org(uuid) from public, anon;
+grant execute on function public.personal_org(uuid) to service_role;
 grant execute on function public.is_org_member(uuid, text[]), public.is_platform_admin(),
   public.org_access(uuid) to authenticated;
 
