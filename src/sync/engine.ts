@@ -14,8 +14,9 @@
  * Flusso di una sincronizzazione: cassaforte → invio della coda (outbox) →
  * download di tutto ciò che è cambiato dopo l'ultimo "rev" visto.
  */
+import Dexie from 'dexie'
 import type { AgendaStore, Lineage, OutboxEntry, StoredConflict, SyncMetaRow } from '../data/dexieStore'
-import { BLOB_TABLES, SYNC_TABLES, lineage, trustedLineage } from '../data/dexieStore'
+import { BLOB_TABLES, PATIENT_CHILD_TABLES, SYNC_TABLES, lineage, trustedLineage } from '../data/dexieStore'
 import { aad, decryptBytes, decryptJson, encryptJson, fromB64Url, importRawKey } from '../data/crypto/crypto'
 import { newId, nextStamp } from '../data/util'
 import { validateKdf, type VaultRecord } from '../data/crypto/vault'
@@ -487,7 +488,8 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
           // La lapide porta (cifrata) la sua discendenza: serve a riconoscere i conflitti.
           // Conflitto cancellato (paziente cancellato): via anche il file della versione persa.
           if (e.tbl === 'conflicts') resolvedFiles.push(conflictBlobPath(uid, e.id, 'image'), conflictBlobPath(uid, e.id, 'thumb'))
-          const payload = e.ver ? await encryptJson(run.key, { ver: e.ver, anc: e.anc ?? [] }, aad(`sync:${e.tbl}`, e.id)) : ''
+          const lin = { ver: e.ver, anc: e.anc ?? [], ...(e.children ? { children: e.children } : {}) }
+          const payload = e.ver ? await encryptJson(run.key, lin, aad(`sync:${e.tbl}`, e.id)) : ''
           out.push({ tbl: e.tbl, id: e.id, updatedAt: e.at, deleted: true, payload })
           continue
         }
@@ -825,7 +827,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       }
       rLin = trustedLineage(row)
     } else if (r.payload) {
-      rLin = await decryptJson<Lineage>(key, r.payload, aad(`sync:${r.tbl}`, r.id)).catch(() => undefined)
+      rLin = await decryptJson<Lineage & { children?: string[] }>(key, r.payload, aad(`sync:${r.tbl}`, r.id)).catch(() => undefined)
     }
     const grave0 = local0 || pending0 ? undefined : await db.graves.get([r.tbl, r.id])
     const lLin: Lineage | undefined = local0
@@ -833,6 +835,11 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       : pending0
         ? { ver: pending0.ver, anc: pending0.anc }
         : grave0
+
+    if (wins && r.deleted && r.tbl === 'patients' && local0) {
+      const res = await resurrectIfNewData(link, r, local0, pending0, rLin)
+      if (res !== 'no') return res
+    }
 
     if (!wins) {
       // Vince la versione locale. Quella remota va conservata se era parallela.
@@ -902,6 +909,58 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       }
       await table.put(row!)
       if (pending) await db.outbox.delete([r.tbl, r.id])
+      touched = true
+      return true
+    })
+  }
+
+  /**
+   * P2. Arriva la cancellazione di un paziente, ma su questo telefono ci sono dati suoi
+   * che chi l'ha cancellato non conosceva (nuovi, o modificati dopo): il paziente NON si
+   * cancella. Torna con una versione che discende dalla cancellazione (niente cicli) e un
+   * conflitto "cancellato altrove" chiede all'utente di confermare la cancellazione.
+   * La versione è deterministica: più telefoni che fanno la stessa cosa producono la
+   * stessa versione, senza conflitti doppi. Lapidi senza elenco (app vecchie, ripristino
+   * da backup): nessuna resurrezione, si cancella come prima.
+   */
+  async function resurrectIfNewData(
+    link: string,
+    r: RemoteRecord,
+    local0: LocalRow,
+    pending0: OutboxEntry | undefined,
+    rLin: (Lineage & { children?: string[] }) | undefined,
+  ): Promise<boolean | 'retry' | 'no'> {
+    if (!rLin?.ver || !Array.isArray(rLin.children)) return 'no'
+    const known = new Map<string, string>()
+    for (const c of rLin.children) {
+      const [tbl, id, ver] = c.split(':')
+      known.set(`${tbl}:${id}`, ver ?? '')
+    }
+    const unseen: string[] = []
+    for (const tbl of PATIENT_CHILD_TABLES) {
+      const rows = (await db.table(tbl).where('[patientId+date]').between([r.id, Dexie.minKey], [r.id, Dexie.maxKey], true, true).toArray()) as LocalRow[]
+      for (const row of rows) {
+        const k = `${tbl}:${row.id}`
+        if (!known.has(k) || known.get(k) !== (trustedLineage(row).ver ?? '')) unseen.push(k)
+      }
+    }
+    if (!unseen.length) return 'no'
+    const base = trustedLineage(local0)
+    const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`resurrect:${r.id}:${rLin.ver}:${base.ver ?? local0.updatedAt}`)))
+    const ver = btoa(String.fromCharCode(...h.slice(0, 9))).replace(/\+/g, '-').replace(/\//g, '_')
+    const anc = [...new Set([rLin.ver, ...(base.ver ? [base.ver] : []), ...(base.anc ?? []), ...(rLin.anc ?? [])])].slice(0, 128)
+    // Subito dopo la cancellazione, uguale su ogni telefono (niente "adesso").
+    const at = new Date(t(r.updatedAt) + 1).toISOString()
+    const conflict = await buildConflict('patients', r.id, { kind: 'deleted-elsewhere', lostAt: r.updatedAt, lostVer: rLin.ver, winnerVer: ver })
+    return db.transaction('rw', [db.patients, db.outbox, db.syncMeta, db.conflicts, db.graves, ...PATIENT_CHILD_TABLES.map((x) => db.table(x))], async () => {
+      const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
+      if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
+      if (!same((await db.patients.get(r.id)) as LocalRow | undefined, local0) || !samePending(await db.outbox.get(['patients', r.id]), pending0)) return 'retry' as const
+      await db.patients.put({ ...local0, updatedAt: at, ver, anc, verAt: at } as never)
+      // `sent`: questa versione può esistere anche altrove (stessa su ogni telefono).
+      await db.outbox.put({ tbl: 'patients', id: r.id, at, sent: ver })
+      await db.graves.delete(['patients', r.id])
+      await putConflict(conflict)
       touched = true
       return true
     })
