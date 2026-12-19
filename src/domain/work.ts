@@ -188,6 +188,8 @@ export function balances(
     for (const studioId of ids) {
       const earned = e.find((x) => x.studioId === studioId)?.earned ?? 0
       const received = round2(payments.filter((p) => p.month === month && p.studioId === studioId).reduce((t, p) => t + p.amount, 0))
+      const from = studios.find((s) => s.id === studioId)?.pay?.trackFrom
+      if (from && month < from) continue
       if (!earned && !received) continue
       out.push({ month, studioId, earned, received, due: round2(earned - received) })
     }

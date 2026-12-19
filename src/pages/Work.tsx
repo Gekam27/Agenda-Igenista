@@ -66,6 +66,7 @@ export function Work() {
   const now = today()
   const month = params.get('mese') ?? monthOf(now)
   const [payment, setPayment] = useState<Partial<Payment>>()
+  const [showAllDue, setShowAllDue] = useState(false)
 
   const { data } = useQuery(async () => {
     const months = Array.from({ length: 12 }, (_, i) => addMonthsYM(monthOf(now), -11 + i))
@@ -163,7 +164,7 @@ export function Work() {
       <section className="box" aria-label="Da incassare">
         <p className="eyebrow">Da incassare{totalDue > 0 ? ` · ${euro(totalDue, 0)}` : ''}</p>
         {data.due.length === 0 && <p className="muted">Nulla in sospeso negli ultimi 12 mesi.</p>}
-        {data.due.map((b) => {
+        {(showAllDue ? data.due : data.due.slice(0, 5)).map((b) => {
           const s = data.byId.get(b.studioId)
           const by = expectedPaymentDate(b.month, s?.pay)
           const late = by && daysUntil(by, now) < 0
@@ -187,6 +188,9 @@ export function Work() {
             </button>
           )
         })}
+        {data.due.length > 5 && !showAllDue && (
+          <button className="btn btn-ghost small" onClick={() => setShowAllDue(true)}>Mostra tutti ({data.due.length})</button>
+        )}
       </section>
 
       {data.recent.length > 0 && (
@@ -349,7 +353,7 @@ export function EcmPage() {
       <section className="box">
         <div className="row-between">
           <p className="eyebrow">Triennio {p.from}–{p.to}</p>
-          <button className="btn btn-ghost small" onClick={() => setCfg(true)}>Modifica obiettivo</button>
+          <button className="btn btn-ghost small" onClick={() => setCfg(true)}>Modifica</button>
         </div>
         <p className="row wrap" style={{ alignItems: 'baseline', gap: 10 }}>
           <span className="big-number num">{numText(p.total)}</span>

@@ -341,6 +341,8 @@ export interface StudioPay {
   payNoShow?: boolean
   /** Entro quanti giorni dalla fine del mese di solito paga. */
   paymentDays?: number
+  /** Da quale mese ('YYYY-MM') tieni il conto di cosa ti deve: i mesi prima non risultano "da incassare". */
+  trackFrom?: string
   notes?: string
 }
 

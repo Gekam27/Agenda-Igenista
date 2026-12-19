@@ -152,3 +152,11 @@ describe('archivio lavoro (cifrato)', () => {
     expect(new Uint8Array(await (await store.docs.file(doc.id))!.arrayBuffer())).toEqual(new Uint8Array([37, 80, 68, 70]))
   })
 })
+
+describe('da incassare', () => {
+  it('ignora i mesi prima di quando tieni il conto', () => {
+    const studios = [studio('s', { model: 'seduta', amount: 50, trackFrom: '2026-12' })]
+    const b = balances(studios, [appt('s', '2026-11-03'), appt('s', '2026-12-01')], [], ['2026-11', '2026-12'])
+    expect(b.map((x) => x.month)).toEqual(['2026-12'])
+  })
+})

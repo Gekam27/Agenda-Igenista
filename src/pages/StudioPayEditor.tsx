@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { store } from '../data'
 import type { StudioPay } from '../data/types'
 import { PAY_MODELS } from '../data/types'
-import { PAY_MODEL_LABEL, PAY_MODEL_UNIT, parseNum } from '../domain/work'
+import { today } from '../domain/dates'
+import { PAY_MODEL_LABEL, PAY_MODEL_UNIT, addMonthsYM, monthOf, parseNum } from '../domain/work'
 import { useQuery } from '../ui/hooks'
 
 const txt = (n: number | undefined) => (n === undefined ? '' : String(n).replace('.', ','))
@@ -34,6 +35,8 @@ export function StudioPayEditor({ value, onChange }: { value?: StudioPay; onChan
       amount: parseNum(next?.amount ?? amount) ?? 0,
       byTreatment: Object.keys(byTreatment).length ? byTreatment : undefined,
       paymentDays: parseNum(next?.days ?? days),
+      // Di serie si contano gli incassi dal mese scorso: lo storico più vecchio non risulta "da incassare".
+      trackFrom: value?.trackFrom ?? addMonthsYM(monthOf(today()), -1),
       ...patch,
     })
   }
@@ -105,6 +108,10 @@ export function StudioPayEditor({ value, onChange }: { value?: StudioPay; onChan
               onChange={(e) => { setDays(e.target.value); emit({}, { days: e.target.value }) }}
               placeholder="Es. 30"
             />
+          </label>
+          <label className="field">
+            <span>Tieni il conto di cosa ti deve dal mese di</span>
+            <input className="input" type="month" value={value?.trackFrom ?? ''} onChange={(e) => e.target.value && emit({ trackFrom: e.target.value })} />
           </label>
         </>
       )}
