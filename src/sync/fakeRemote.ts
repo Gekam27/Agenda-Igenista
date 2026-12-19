@@ -7,6 +7,8 @@ export class FakeCloud {
   blobs = new Map<string, Uint8Array<ArrayBuffer>>()
   /** Ora dell'ultimo caricamento di ogni file (come updated_at di Supabase Storage). */
   blobTimes = new Map<string, string>()
+  /** Orologio del server (di default quello del test): per simulare telefoni con l'ora sbagliata. */
+  now: () => number = () => Date.now()
   private rev = 0
   /** Se impostato, il cloud rifiuta le altre tabelle come il vincolo records_tbl_check. */
   allowedTables?: string[]
@@ -36,9 +38,13 @@ export class FakeCloud {
           .map((r) => ({ ...r })),
       putBlob: async (p, b) => {
         this.blobs.set(p, new Uint8Array(b))
-        this.blobTimes.set(p, new Date().toISOString())
+        this.blobTimes.set(p, new Date(this.now()).toISOString())
       },
       getBlob: async (p) => this.blobs.get(p),
+      getRecord: async (tbl, id) => {
+        const r = this.records.get(`${tbl}:${id}`)
+        return r ? { ...r } : undefined
+      },
       removeBlobs: async (ps) =>
         ps.forEach((p) => {
           this.blobs.delete(p)

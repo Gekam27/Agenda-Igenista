@@ -147,6 +147,11 @@ export async function supabaseRemote(): Promise<SyncRemote> {
       )
       fail(error)
     },
+    async getRecord(tbl, id) {
+      const { data, error } = await sb.from('records').select('tbl, id, updated_at, deleted, payload, rev').eq('tbl', tbl).eq('id', id).maybeSingle()
+      fail(error)
+      return data ? { tbl: data.tbl, id: data.id, updatedAt: data.updated_at, deleted: data.deleted, payload: data.payload, rev: Number(data.rev) } : undefined
+    },
     async pull(after, limit) {
       const { data, error } = await sb
         .from('records')
