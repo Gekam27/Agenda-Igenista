@@ -729,7 +729,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           // Si tiene la scelta "chiedi la frase all'apertura", non la vecchia chiave.
           const device = (await db.table('vault').get('device')) as DeviceUnlock | undefined
           await Promise.all(db.tables.filter((t) => t.name !== 'syncMeta').map((t) => t.clear()))
-          if (syncMeta) await db.syncMeta.put({ ...syncMeta, restorePending: true })
+          // Nuova generazione del collegamento: un giro di sync in corso non scrive sul ripristino.
+          if (syncMeta) await db.syncMeta.put({ ...syncMeta, restorePending: true, linkId: newId() })
           for (const t of ENCRYPTED_TABLES) {
             const rows = tables[t] ?? []
             await db.table(t).bulkPut(
