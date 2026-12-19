@@ -70,11 +70,17 @@ interface Row {
 export interface Lineage {
   ver?: string
   anc?: string[]
+  /**
+   * Solo per la versione con cui un paziente "risorge" (P2): la versione di cui ricopia i dati.
+   * Chi ha già quella versione tra le antenate non ha perso nulla (niente conflitto finto).
+   */
+  rez?: string
 }
 
 /** La discendenza di una riga, senza il `ver` se non è affidabile (riga riscritta da un'app vecchia). */
 export function trustedLineage(row: { ver?: string; anc?: string[]; verAt?: string; updatedAt?: unknown }): Lineage {
-  return row.ver && row.verAt === row.updatedAt ? { ver: row.ver, anc: row.anc } : { anc: row.anc }
+  const rez = (row as { rez?: string }).rez
+  return row.ver && row.verAt === row.updatedAt ? { ver: row.ver, anc: row.anc, ...(rez ? { rez } : {}) } : { anc: row.anc }
 }
 /** Come si salva un conflitto (tutto cifrato tranne tbl, recordId, status). */
 export interface StoredConflict {
@@ -109,7 +115,7 @@ export interface StoredConflict {
 const ANC_MAX = 128
 const newVer = () => toB64Url(randomBytes(9))
 /** Una nuova versione che discende da `prev`. */
-export function lineage(prev?: Lineage, extra: string[] = []): Required<Lineage> {
+export function lineage(prev?: Lineage, extra: string[] = []): { ver: string; anc: string[] } {
   const anc = [...(prev?.ver ? [prev.ver] : []), ...extra, ...(prev?.anc ?? [])]
   return { ver: newVer(), anc: [...new Set(anc)].slice(0, ANC_MAX) }
 }
@@ -254,6 +260,16 @@ export const SNAPSHOT_DAYS = 30
 /** Tabelle che non entrano in un'istantanea (le istantanee stesse). */
 const SNAPSHOT_EXCLUDED = ['recovery', 'recoveryRows']
 
+/** Errori di spazio pieno durante una transazione (nessun dato è cambiato): InsufficientSpaceError. */
+export function spaceError(e: unknown): unknown {
+  const all = [e, (e as { inner?: unknown })?.inner, ...((e as { failures?: unknown[] })?.failures ?? [])]
+  const quota = all.some((x) => {
+    const o = x as { name?: string; message?: string } | undefined
+    return o?.name === 'QuotaExceededError' || /quota/i.test(o?.message ?? '')
+  })
+  return quota ? new InsufficientSpaceError() : e
+}
+
 export class InsufficientSpaceError extends Error {
   constructor() {
     super(
@@ -378,7 +394,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
    * telefono (in coda e mai letta da un invio), nessun altro può averla vista: non
    * entra tra le antenate. Così cento salvataggi automatici non riempiono la lista.
    */
-  async function lineIn(tbl: string, id: string, prev?: Lineage, extra: string[] = []): Promise<Required<Lineage>> {
+  async function lineIn(tbl: string, id: string, prev?: Lineage, extra: string[] = []): Promise<{ ver: string; anc: string[] }> {
     if (!prev?.ver) return lineage(prev, extra)
     const p = await db.outbox.get([tbl, id])
     return lineage(p && p.sent !== prev.ver ? { anc: prev.anc } : prev, extra)
@@ -682,16 +698,6 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     if (est.quota - est.usage < data * 1.2) throw new InsufficientSpaceError()
   }
 
-  /** Errori di spazio pieno durante la transazione: nessun dato è cambiato. */
-  function spaceError(e: unknown): unknown {
-    const all = [e, (e as { inner?: unknown })?.inner, ...((e as { failures?: unknown[] })?.failures ?? [])]
-    const quota = all.some((x) => {
-      const o = x as { name?: string; message?: string } | undefined
-      return o?.name === 'QuotaExceededError' || /quota/i.test(o?.message ?? '')
-    })
-    return quota ? new InsufficientSpaceError() : e
-  }
-
   /** Ci sono dati da proteggere (oltre a cassaforte, impostazioni e stato della sync)? */
   async function hasData() {
     for (const t of snapshotTables()) {
@@ -783,7 +789,12 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           const lost = (await db.conflicts.filter((c) => c.patientId === id).toArray()) as Row[]
           for (const c of new Map([...own, ...lost].map((x) => [x.id, x])).values()) {
             await db.conflicts.delete(c.id)
-            await track('conflicts', c.id, nextStamp(c.updatedAt))
+            // Con una versione: distingue questa cancellazione dalle voci in coda lasciate da un
+            // ripristino di un'app senza P1 (vedi engine, adoptLegacyPending).
+            await track('conflicts', c.id, nextStamp(c.updatedAt), lineage())
+            // Anche i conflitti nell'elenco: chi riceve la lapide e li ha ancora aperti (la loro
+            // cancellazione arriva dopo, o è stata superata da una risoluzione) non li conta come nuovi.
+            children.push(`conflicts:${c.id}:`)
           }
           const prev = await db.patients.get(id)
           await db.patients.delete(id)

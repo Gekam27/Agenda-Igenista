@@ -16,7 +16,7 @@
  */
 import Dexie from 'dexie'
 import type { AgendaStore, Lineage, OutboxEntry, StoredConflict, SyncMetaRow } from '../data/dexieStore'
-import { BLOB_TABLES, PATIENT_CHILD_TABLES, SYNC_TABLES, lineage, trustedLineage } from '../data/dexieStore'
+import { BLOB_TABLES, PATIENT_CHILD_TABLES, SYNC_TABLES, lineage, spaceError, trustedLineage } from '../data/dexieStore'
 import { aad, decryptBytes, decryptJson, encryptJson, fromB64Url, importRawKey } from '../data/crypto/crypto'
 import { newId, nextStamp } from '../data/util'
 import { validateKdf, type VaultRecord } from '../data/crypto/vault'
@@ -373,6 +373,9 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         await Promise.all([...SYNC_TABLES.map((tb) => db.table(tb).clear()), db.outbox.clear(), db.graves.clear()])
         // vaultUpdatedAt vuoto: la cassaforte del cloud (frase segreta attuale) torna qui.
         await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false, deferred: [], skipped: undefined, orphanBlobs: [], blobPrune: [], blobCheck: [], healFailed: [], linkId: linkAfter } as SyncMetaRow)
+      }).catch((e) => {
+        // Spazio pieno durante l'istantanea: niente è cambiato, l'app mostra "libera spazio".
+        throw spaceError(e)
       })
       store.notifyChanged()
       await running?.catch(() => undefined)
@@ -518,6 +521,28 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
    * non in coda restano senza versione (non sono mai parallele: niente conflitti finti).
    */
   async function adoptLegacyPending(run: Run) {
+    // Voci "conflicts" senza versione e senza riga: solo un ripristino "vince il backup" di
+    // un'app senza P1 le crea (metteva in coda come lapidi le righe del cloud che non
+    // conosceva). Inviarle cancellerebbe nel cloud versioni perse ancora aperte. Si tolgono,
+    // e i conflitti si riscaricano tutti una volta (quel ripristino aveva saltato il cursore).
+    const legacy = (await db.outbox.toArray()).filter((e) => e.tbl === 'conflicts' && !e.ver)
+    if (legacy.length) {
+      await db.transaction('rw', db.conflicts, db.outbox, db.syncMeta, async () => {
+        await checkRun(run)
+        let dropped = 0
+        for (const e of legacy) {
+          const cur = await db.outbox.get(['conflicts', e.id])
+          if (!cur || cur.ver || (await db.conflicts.get(e.id))) continue
+          await db.outbox.delete(['conflicts', e.id])
+          dropped++
+        }
+        if (dropped) {
+          const m = (await db.syncMeta.get('sync')) as unknown as SyncMeta
+          const tables = [...new Set([...(m.skipped?.tables ?? []), 'conflicts'])]
+          await db.syncMeta.put({ ...m, skipped: { tables, fromRev: 1 } } as SyncMetaRow)
+        }
+      })
+    }
     const byTable = new Map<string, OutboxEntry[]>()
     for (const e of await db.outbox.toArray()) {
       if (!SYNC_TABLES.includes(e.tbl) || e.tbl === 'conflicts') continue
@@ -606,7 +631,11 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
           const v = await blobVersion(await innerFileKey(e.tbl, row as LocalRow))
           await remote.putBlob(versionPath(uid, e.id, v, 'image'), image as Uint8Array<ArrayBuffer>)
           await remote.putBlob(versionPath(uid, e.id, v, 'thumb'), thumb as Uint8Array<ArrayBuffer>)
-          if (LEGACY_BLOB_WRITE) {
+          // Documento: se il cloud ha già una versione più recente (che vincerà), il percorso
+          // vecchio non si tocca: potrebbe essere l'unica copia del file di un'app senza P3.
+          const cloudRec = LEGACY_BLOB_WRITE && e.tbl === 'docs' ? await remote.getRecord(e.tbl, e.id) : undefined
+          const losing = !!cloudRec && t(cloudRec.updatedAt) > t((row.updatedAt as string) || e.at)
+          if (LEGACY_BLOB_WRITE && !losing) {
             await remote.putBlob(blobPath(uid, e.id, 'image'), image as Uint8Array<ArrayBuffer>)
             await remote.putBlob(blobPath(uid, e.id, 'thumb'), thumb as Uint8Array<ArrayBuffer>)
           }
@@ -914,6 +943,8 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
   function parallel(loser: Lineage | undefined, winner: Lineage | undefined, loserPending = false): boolean {
     if (!loser?.ver) return loserPending
     if (!winner?.ver) return true
+    // Versione di resurrezione (P2) che ricopia dati già noti a chi vince: nulla di perso.
+    if (loser.rez && (winner.ver === loser.rez || (winner.anc ?? []).includes(loser.rez))) return false
     return loser.ver !== winner.ver && !(winner.anc ?? []).includes(loser.ver)
   }
 
@@ -1090,13 +1121,23 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         }
       }
     }
-    return db.transaction('rw', db.conflicts, db.outbox, db.syncMeta, async () => {
+    return db.transaction('rw', db.conflicts, db.outbox, db.syncMeta, db.graves, db.patients, async () => {
       const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
       if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
       const local = (await db.conflicts.get(r.id)) as LocalRow | undefined
       const pending = await db.outbox.get(['conflicts', r.id])
       if (!same(local, local0) || !samePending(pending, pending0)) return 'retry' as const
       touched = true
+      // Conflitto RISOLTO (nessuna versione persa dentro) di un paziente cancellato qui: arriva
+      // dopo la cancellazione e l'ha superata nel cloud. Non deve restare (con il patientId) su
+      // ogni telefono: lo si cancella di nuovo, più recente. Solo i risolti: un aperto può
+      // precedere il paziente "risorto" (i pazienti si inviano per ultimi) e va tenuto.
+      const pid = row?.patientId as string | undefined
+      if (row && row.status === 'resolved' && pid && !(await db.patients.get(pid)) && (await db.graves.get(['patients', pid]))) {
+        if (local) await db.conflicts.delete(r.id)
+        await db.outbox.put({ tbl: 'conflicts', id: r.id, at: nextStamp(r.updatedAt), ...lineage() })
+        return !!local
+      }
       if (r.deleted) {
         if (pending) await db.outbox.delete(['conflicts', r.id])
         if (local) await db.conflicts.delete(r.id)
@@ -1274,8 +1315,9 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     }
     // Modifiche parallele di dati conosciuti, perse contro la loro cancellazione (arrivata
     // prima): sono conflitti aperti qui, anche loro dati nuovi.
+    // Quelli che chi ha cancellato conosceva (e ha cancellato) non sono dati nuovi.
     for (const c of (await db.conflicts.filter((x) => x.patientId === r.id && x.status === 'open' && x.tbl !== 'patients').toArray()) as LocalRow[]) {
-      unseen.push(`conflicts:${c.id}`)
+      if (!known.has(`conflicts:${c.id}`)) unseen.push(`conflicts:${c.id}`)
     }
     if (!unseen.length) return 'no'
     const base = trustedLineage(local0)
@@ -1289,7 +1331,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
       if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
       if (!same((await db.patients.get(r.id)) as LocalRow | undefined, local0) || !samePending(await db.outbox.get(['patients', r.id]), pending0)) return 'retry' as const
-      await db.patients.put({ ...local0, updatedAt: at, ver, anc, verAt: at } as never)
+      await db.patients.put({ ...local0, updatedAt: at, ver, anc, verAt: at, ...(base.ver ? { rez: base.ver } : {}) } as never)
       // `sent`: questa versione può esistere anche altrove (stessa su ogni telefono).
       await db.outbox.put({ tbl: 'patients', id: r.id, at, sent: ver })
       await db.graves.delete(['patients', r.id])

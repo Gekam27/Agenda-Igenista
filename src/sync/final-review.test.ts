@@ -129,4 +129,30 @@ describe('revisione finale P1-P5', () => {
     expect((await a.engine.getMeta())!.healFailed).toEqual([{ tbl: 'docs', id: doc.id }])
     expect(res!.filesNotResent).toBe(1)
   })
+
+  it('R5: voci "conflicts" lasciate in coda dal ripristino di un\u2019app senza P1 non cancellano i conflitti aperti nel cloud', async () => {
+    const { cloud, a, b, p } = await setup()
+    await tick()
+    await a.store.patients.save({ ...(await a.store.patients.get(p.id))!, phone: '000 111' })
+    await tick()
+    await b.store.patients.save({ ...(await b.store.patients.get(p.id))!, phone: '000 222' })
+    await sync(a, cloud)
+    await sync(b, cloud)
+    await sync(a, cloud)
+    await sync(b, cloud)
+    const [c] = await b.store.conflicts.list()
+    expect(c).toBeDefined()
+    // Come lascia le cose "vince il backup" di un'app vecchia: conflitto non presente in locale
+    // (tabella sconosciuta), voce in coda senza versione, cursore oltre e nessuna tabella saltata.
+    await b.store.db.conflicts.delete(c.id)
+    await b.store.db.outbox.put({ tbl: 'conflicts', id: c.id, at: new Date().toISOString() } as never)
+    const meta = (await b.engine.getMeta())!
+    await b.store.db.syncMeta.put({ ...meta, skipped: undefined } as never)
+    await sync(b, cloud)
+    await sync(a, cloud)
+    // Prima: lapide inviata, la versione persa spariva da tutti i telefoni.
+    expect(cloud.records.get(`conflicts:${c.id}`)?.deleted).toBe(false)
+    expect(await a.store.conflicts.count()).toBe(1)
+    expect(await b.store.conflicts.count()).toBe(1) // riscaricato
+  })
 })

@@ -93,3 +93,14 @@ non serve ora.
 ## Per l'interfaccia (Codex)
 
 Nulla di nuovo. I record in attesa di file sono già mostrati come "in attesa" (stato della sync).
+
+## Revisione pre-merge: il caso D3 è corretto
+
+Prima: un telefono con P3 che inviava un documento destinato a perdere (modifica più vecchia di quella
+nel cloud) scriveva comunque il suo file nel percorso vecchio, sovrascrivendo l'unica copia del file
+caricato da un'app senza P3. Ora, finché `LEGACY_BLOB_WRITE` è acceso, per i documenti si legge prima il
+record nel cloud (`getRecord`) e il percorso vecchio si scrive solo se il cloud non ha una versione più
+recente. Le foto non cambiano mai file e non ne hanno bisogno. Costo: una lettura per documento inviato.
+
+Resta una finestra stretta: un'app vecchia che invia proprio tra la lettura e l'invio. Si chiude per
+sempre con `min_protocol = 3` e poi `LEGACY_BLOB_WRITE = false`.

@@ -115,3 +115,11 @@ Requisiti:
    esplicita.
 5. Nell'informativa privacy: le copie locali di sicurezza restano sul telefono fino a 30 giorni (i
    pazienti cancellati ne vengono tolti subito).
+
+## Revisione pre-merge
+
+- Anche "Riscarica dal cloud" (`resolveRestore('cloud')`) segnala lo spazio pieno durante l'istantanea
+  come `InsufficientSpaceError`, come gli altri ripristini (test Q1 in `review-restore-b.test.ts`).
+- Nota: quando un paziente viene cancellato su un altro telefono, sparisce dalle istantanee anche ciò
+  che questo telefono non aveva mai inviato di lui. È voluto (GDPR) e prevale su "un ripristino non
+  perde dati non sincronizzati".
