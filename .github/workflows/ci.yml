@@ -38,6 +38,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: supabase/tests/run.sh
+      # Controllo dei tipi delle funzioni server (Deno), in una copia per non usare
+      # i node_modules dell'app.
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: |
+          cp -r supabase/functions /tmp/funzioni && cd /tmp/funzioni
+          echo '{"nodeModulesDir":"auto"}' > deno.json
+          deno check */index.ts
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 30
