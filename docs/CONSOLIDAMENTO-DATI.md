@@ -14,6 +14,15 @@ vero non toccato. Le ipotesi sono verificate con test deterministici in
 | C3 | Media | Una rimozione di file rimasta in sospeso (rete caduta) veniva riprovata anche se nel frattempo la foto era "risorta" con una modifica più recente: i file della foto viva venivano cancellati | Un record vivo visto nel download toglie i suoi percorsi dalla lista in sospeso | "i file di una foto 'risorta'…" |
 | C4 | Media | La cassaforte di un giro vecchio poteva sostituire quella di un nuovo collegamento | Già impedito dal controllo della chiave (`sameDek`) e dal blocco. Ora la scrittura avviene anche dentro la transazione con il controllo della generazione | "una cassaforte scaricata da un giro vecchio…" (guardia) |
 
+| C5 | Media (regressione PR 37, trovata dalla revisione indipendente) | Ripristino di un backup dopo una rimozione di file fallita: i file della foto ripristinata venivano tolti dal cloud a fine giro. Gli altri telefoni ricevevano la foto senza file | Coperto da C3. In più, "riscarica dal cloud" azzera le rimozioni in sospeso | `restore-blobs.test.ts` (R1, R1b: falliscono su `main`, passano qui) |
+| C6 | Bassa | `link()` subito dopo uno scollegamento poteva riusare il giro del collegamento precedente ancora in corso | `link()` attende la fine del giro precedente | — (dipende dai tempi) |
+
+**Revisione indipendente della PR 37** (un agente separato, worktree pulito su `main` e confronto
+con il codice di prima):
+- Regressioni confermate: C1 (già nella PR 38, unita) e C5.
+- Verificati senza problemi: chiamanti di `nextStamp` (nessuna pagina ordina o confronta per `updatedAt`), esportazione in una sola transazione (formato identico), validazione del ripristino (backup vuoti e con foto, documenti e impostazioni ripristinati), rilevamento dell'eco e regola di parità, `link()`/`freshMeta`, campo `error` con stato `idle` (solo la pagina Sync lo mostra), Web Locks (nessun `sync()` annidato).
+- Nota per i test: con l'ambiente jsdom, dopo `modify()` Dexie restituisce i byte delle foto come oggetti semplici, perché fake-indexeddb e jsdom hanno `Uint8Array` di "mondi" diversi. È un problema solo dei test: quelli con foto e ripristino usano l'ambiente `node`.
+
 Ipotesi verificate e **non** risultate difetti:
 - **Invio interrotto dopo il primo file:** il telefono nuovo non salva un file che non corrisponde al record, aspetta, e lo riceve al giro dopo. Test di guardia.
 - **Migrazione 0013 e telefoni con versioni vecchie:** un invio vecchio della cassaforte viene ignorato senza errore (PostgREST risponde ok). Il telefono vecchio vede poi `updated_at` più recente e adotta quella del cloud. Compatibile.
