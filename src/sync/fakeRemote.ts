@@ -6,6 +6,8 @@ export class FakeCloud {
   records = new Map<string, RemoteRecord>()
   blobs = new Map<string, Uint8Array<ArrayBuffer>>()
   private rev = 0
+  /** Se impostato, il cloud rifiuta le altre tabelle come il vincolo records_tbl_check. */
+  allowedTables?: string[]
 
   remote(uid = 'user-1'): SyncRemote {
     return {
@@ -15,6 +17,8 @@ export class FakeCloud {
         if (!this.vault || Date.parse(v.updatedAt) >= Date.parse(this.vault.updatedAt)) this.vault = structuredClone(v)
       },
       push: async (recs) => {
+        if (this.allowedTables && recs.some((r) => !this.allowedTables!.includes(r.tbl)))
+          throw new Error('new row for relation "records" violates check constraint "records_tbl_check"')
         for (const r of recs) {
           const key = `${r.tbl}:${r.id}`
           const old = this.records.get(key)

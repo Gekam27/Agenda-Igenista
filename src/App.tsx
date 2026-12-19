@@ -24,6 +24,7 @@ import { LINK_ROUTE } from './share/link'
 import { SharePatient } from './pages/SharePatient'
 import { StudioForm, StudioList, TreatmentList } from './pages/Studios'
 import { VisitForm } from './pages/VisitForm'
+import { DeadlinesPage, DocsPage, EcmPage, Work } from './pages/Work'
 import { ToastProvider } from './ui/Feedback'
 import { useUnlocked } from './ui/hooks'
 import { TabBar } from './ui/TabBar'
@@ -100,6 +101,10 @@ function Gate() {
         <Route path="/studi/nuovo" element={<StudioForm />} />
         <Route path="/studi/:id" element={<StudioForm />} />
         <Route path="/trattamenti" element={<TreatmentList />} />
+        <Route path="/lavoro" element={<Work />} />
+        <Route path="/lavoro/ecm" element={<EcmPage />} />
+        <Route path="/lavoro/scadenze" element={<DeadlinesPage />} />
+        <Route path="/lavoro/documenti" element={<DocsPage />} />
         <Route path="/recap" element={<Recap />} />
         <Route path="/richiami" element={<Recalls />} />
         <Route path="/impostazioni" element={<Settings />} />

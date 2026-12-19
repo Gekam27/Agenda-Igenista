@@ -9,6 +9,7 @@ import { Icon } from '../ui/Icon'
 import { StudioBadge, StudioChip, studioHex, studioMark, studioVars } from '../ui/studio'
 import { STUDIO_PALETTE, distance } from '../ui/color'
 import { NativeDateTime } from '../ui/NativeDateTime'
+import { StudioPayEditor } from './StudioPayEditor'
 
 const WEEK = [1, 2, 3, 4, 5, 6, 0]
 
@@ -124,6 +125,7 @@ export function StudioForm() {
           <span>Contatto della segreteria</span>
           <input className="input" value={form.secretaryContact ?? ''} onChange={(e) => upd({ secretaryContact: e.target.value })} placeholder="Nome e telefono" />
         </label>
+        <StudioPayEditor value={form.pay} onChange={(pay) => upd({ pay })} />
         {id && (
           <label className="checkbox">
             <input type="checkbox" checked={!!form.archived} onChange={(e) => upd({ archived: e.target.checked })} />
