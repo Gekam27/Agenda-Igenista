@@ -561,7 +561,7 @@ export function DeadlinesPage() {
           <p className="eyebrow">Aggiungi con un tocco</p>
           <div className="row wrap" style={{ gap: 8 }}>
             {missingPresets.map((p) => (
-              <button key={p.title} className="chip" style={{ cursor: 'pointer' }} onClick={() => addPreset(p)}>
+              <button key={p.title} className="chip" style={{ cursor: 'pointer', whiteSpace: 'normal', textAlign: 'left', maxWidth: '100%', borderRadius: 14 }} onClick={() => addPreset(p)}>
                 <Icon name="plus" size={14} /> {p.title}
               </button>
             ))}

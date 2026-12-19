@@ -1,7 +1,12 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { acceptDialogs, go, loadDemo, setUpVault, watchErrors } from './helpers'
 
 const shots = process.env.LAVORO_SHOTS
+
+/** Niente deve allargare la pagina oltre lo schermo (sul telefono sposterebbe tutto). */
+async function noSideScroll(page: Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
+}
 
 test('lavoro: compenso dello studio, pagamento, ECM, scadenze, documenti', async ({ page }, info) => {
   const errors = watchErrors(page)
@@ -23,6 +28,7 @@ test('lavoro: compenso dello studio, pagamento, ECM, scadenze, documenti', async
   const comp = page.getByRole('region', { name: 'Compensi del mese' })
   await expect(comp.getByText('maturati')).toBeVisible()
   await expect(comp.getByText('A seduta').first()).toBeVisible()
+  await noSideScroll(page)
   if (shots) await page.screenshot({ path: `${shots}/lavoro-${info.project.name}.png`, fullPage: true })
 
   // Pagamento ricevuto.
@@ -43,20 +49,13 @@ test('lavoro: compenso dello studio, pagamento, ECM, scadenze, documenti', async
   await expect(page.getByText('Corso salvato')).toBeVisible()
   await expect(page.locator('.big-number')).toHaveText('12,5')
   await expect(page.getByText('Ne mancano 137,5')).toBeVisible()
+  await noSideScroll(page)
   if (shots) await page.screenshot({ path: `${shots}/ecm-${info.project.name}.png`, fullPage: true })
 
   // Scadenze: polizza RC dal suggerimento (1 gennaio = tra 18 giorni).
   await go(page, '#/lavoro/scadenze')
   await page.getByRole('button', { name: /Rinnovo polizza RC professionale/ }).click()
-  // DIAGNOSI TEMPORANEA CI
-  console.log('DIAG', await page.evaluate(() => {
-    const r = (el: Element | null) => (el ? JSON.stringify(el.getBoundingClientRect()) : 'null')
-    const btn = [...document.querySelectorAll('.sheet button')].find((b) => b.textContent === 'Salva')!
-    const sheet = document.querySelector('.sheet')!
-    const br = btn.getBoundingClientRect()
-    const hit = document.elementFromPoint(br.x + br.width / 2, br.y + br.height / 2)
-    return { btn: r(btn), sheet: r(sheet), scroll: sheet.scrollTop, sh: sheet.scrollHeight, ch: sheet.clientHeight, vv: [innerWidth, innerHeight, visualViewport?.height, visualViewport?.offsetTop, scrollY], hit: hit?.outerHTML.slice(0, 120), formActions: getComputedStyle(btn.parentElement!).position, fields: [...sheet.querySelectorAll('label')].map((l) => r(l)) }
-  }))
+  await noSideScroll(page)
   await page.getByRole('button', { name: 'Salva' }).click()
   await expect(page.getByText('Scadenza salvata')).toBeVisible()
   await expect(page.getByText(/tra 18 giorni/)).toBeVisible()
@@ -73,6 +72,7 @@ test('lavoro: compenso dello studio, pagamento, ECM, scadenze, documenti', async
   await page.getByRole('button', { name: 'Salva' }).click()
   await expect(page.getByText('Documento salvato')).toBeVisible()
   await expect(page.getByText(/Scade il .* \(13 giorni fa\)/)).toBeVisible()
+  await noSideScroll(page)
   if (shots) await page.screenshot({ path: `${shots}/documenti-${info.project.name}.png`, fullPage: true })
 
   // Oggi ricorda le scadenze.
