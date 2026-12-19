@@ -5,7 +5,7 @@
  */
 import { store, vault } from '../data'
 import { cloudConfigured, currentSession, supabaseRemote } from './cloud'
-import { createSyncEngine, RestorePendingError, type SyncMeta } from './engine'
+import { createSyncEngine, RestorePendingError, SyncAbortedError, type SyncMeta } from './engine'
 
 export const syncEngine = createSyncEngine(store)
 
@@ -63,9 +63,19 @@ export async function syncNow(): Promise<SyncStatus> {
       setStatus({ state: 'needs-login', meta, pending })
       return status
     }
-    await syncEngine.sync(await supabaseRemote())
-    setStatus({ state: 'idle', meta: await syncEngine.getMeta(), pending: await syncEngine.pendingCount() })
+    const res = await syncEngine.sync(await supabaseRemote())
+    setStatus({
+      state: 'idle',
+      meta: await syncEngine.getMeta(),
+      pending: await syncEngine.pendingCount(),
+      // Mai in silenzio: i record scaricati ma non ancora applicabili si vedono.
+      error: res.deferred
+        ? `${res.deferred === 1 ? '1 elemento scaricato è' : `${res.deferred} elementi scaricati sono`} in attesa (di solito un file non ancora arrivato nel cloud): riprovo da solo.`
+        : undefined,
+    })
   } catch (e) {
+    // Scollegata mentre girava: lo stato giusto è quello di adesso.
+    if (e instanceof SyncAbortedError) return syncNow()
     if (e instanceof RestorePendingError) {
       setStatus({ state: 'restore-pending', meta, pending })
       return status

@@ -108,7 +108,10 @@ automatici e stato). Ogni scrittura locale mette `[tabella+id]` nella coda
 seconda volta per intero con la DEK (AAD `sync:tabella:id:v1`), così il server
 non vede neanche date, orari o collegamenti. Foto: file già cifrati nel bucket
 privato `photos/<utente>/<id>/image|thumb`. Download per `rev` crescente;
-conflitti: vince l'`updatedAt` più recente (stessa regola nel trigger SQL).
+conflitti: vince l'`updatedAt` più recente, a parità l'ultimo arrivato al server
+(stessa regola nel trigger SQL, anche per la cassaforte dalla 0013). Ogni nuova
+versione locale ha un'ora sempre successiva a quella che modifica (`nextStamp`).
+Invarianti, difetti corretti e rischi aperti: `docs/AFFIDABILITA-DATI.md`.
 Schema e istruzioni: `supabase/`.
 
 Nuove tabelle cifrate: aggiungerle a `PLAIN` in `dexieStore.ts` e al vincolo
