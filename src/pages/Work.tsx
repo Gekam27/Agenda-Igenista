@@ -664,7 +664,7 @@ function DeadlineSheet({ edit, setEdit }: { edit: Partial<Deadline> & { amountTe
         </div>
         <label className="field">
           <span>Note</span>
-          <textarea className="input" value={edit.notes ?? ''} onChange={(e) => upd({ notes: e.target.value })} />
+          <input className="input" value={edit.notes ?? ''} onChange={(e) => upd({ notes: e.target.value })} />
         </label>
         {edit.done && (
           <label className="checkbox">
