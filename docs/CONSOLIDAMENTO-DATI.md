@@ -38,6 +38,8 @@ Ipotesi verificate e **non** risultate difetti:
 
 ### P1. Modifiche cliniche concorrenti: oggi una delle due si perde in silenzio
 
+> **Aggiornamento:** implementato con discendenza delle versioni (`ver`/`anc`) invece di `baseAt`, che si è dimostrato insufficiente. Dettagli, compatibilità, rischi e contratto per Codex: [CONFLITTI-CLINICI.md](CONFLITTI-CLINICI.md).
+
 Due telefoni offline modificano la stessa seduta. Vince quella con l'ora più recente, e l'altra
 sparisce ovunque (comportamento documentato, test `engine.test.ts` › "conflitti").
 
@@ -138,7 +140,7 @@ Ordine di lavoro proposto: P1 → P2 (si appoggia a P1) → P3 → P4 → P5. Og
 ## Per l'interfaccia (Codex)
 
 Nessuna modifica a pagine o stili in questo ramo. Con P1 e P2 servirà:
-- una lista "da rivedere": `store.conflicts.list()`, poi `keep(id, 'mia' | 'altra')`;
+- una lista "da rivedere": `store.conflicts.list()`, poi `store.conflicts.resolve(id, 'keep-current' | 'apply-lost')` (contratto completo in [CONFLITTI-CLINICI.md](CONFLITTI-CLINICI.md));
 - un avviso discreto quando ci sono conflitti.
 
 Con P4 servirà un pulsante "Annulla l'ultimo ripristino".
