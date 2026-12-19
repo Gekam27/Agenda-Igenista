@@ -1,4 +1,4 @@
-import type { BlobEntry, RemoteRecord, RemoteVault, SyncRemote } from './engine'
+import { SYNC_PROTOCOL, type BlobEntry, type RemoteRecord, type RemoteVault, type SyncRemote } from './engine'
 
 /** Cloud finto in memoria con le stesse regole del server (solo per i test). */
 export class FakeCloud {
@@ -12,15 +12,26 @@ export class FakeCloud {
   private rev = 0
   /** Se impostato, il cloud rifiuta le altre tabelle come il vincolo records_tbl_check. */
   allowedTables?: string[]
+  /** Come sync_config.min_protocol (migrazione 0014); undefined = server senza la 0014. */
+  minProtocol?: number
 
-  remote(uid = 'user-1'): SyncRemote {
+  /** `protocol` = protocollo della versione dell'app che scrive (0 = versione che non lo invia). */
+  remote(uid = 'user-1', opts: { protocol?: number } = {}): SyncRemote {
+    const protocol = opts.protocol ?? SYNC_PROTOCOL
+    const checkProto = () => {
+      if (this.minProtocol !== undefined && Math.max(protocol, 1) < this.minProtocol)
+        throw new Error("Aggiorna l'app per continuare a sincronizzare: questa versione è troppo vecchia.")
+    }
     return {
       userId: () => uid,
+      ...(this.minProtocol !== undefined && protocol > 0 ? { minProtocol: async () => this.minProtocol! } : {}),
       getVault: async () => (this.vault ? structuredClone(this.vault) : null),
       putVault: async (v) => {
+        checkProto()
         if (!this.vault || Date.parse(v.updatedAt) >= Date.parse(this.vault.updatedAt)) this.vault = structuredClone(v)
       },
       push: async (recs) => {
+        checkProto()
         if (this.allowedTables && recs.some((r) => !this.allowedTables!.includes(r.tbl)))
           throw new Error('new row for relation "records" violates check constraint "records_tbl_check"')
         for (const r of recs) {

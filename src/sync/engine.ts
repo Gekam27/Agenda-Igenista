@@ -21,6 +21,18 @@ import { aad, decryptBytes, decryptJson, encryptJson, fromB64Url, importRawKey }
 import { newId, nextStamp } from '../data/util'
 import { validateKdf, type VaultRecord } from '../data/crypto/vault'
 
+/**
+ * Protocollo di sincronizzazione di questa versione dell'app. Si alza solo per
+ * modifiche incompatibili; il server (migrazione 0014, sync_config.min_protocol)
+ * rifiuta le scritture delle versioni sotto il minimo. Storia:
+ * 1 = versioni fino alla PR 36 (non inviano il numero);
+ * 2 = regole PR 37-39 (parità = server, file tolti al ritorno della lapide, generazione del collegamento);
+ * 3 = P1-P4 (lignaggio ver/anc e conflitti, figli nella lapide del paziente, file in percorsi
+ *     versionati, istantanee). Alzare min_protocol a 3 solo quando tutti i telefoni sono aggiornati:
+ *     allora si può spegnere LEGACY_BLOB_WRITE.
+ */
+export const SYNC_PROTOCOL = 3
+
 export interface RemoteRecord {
   tbl: string
   id: string
@@ -52,6 +64,8 @@ export interface SyncRemote {
   listBlobs(prefix: string): Promise<BlobEntry[]>
   /** Il record com'è adesso nel cloud (per la pulizia dei file: vedi pruneBlobs). */
   getRecord(tbl: string, id: string): Promise<RemoteRecord | undefined>
+  /** Protocollo minimo richiesto dal cloud (assente o 1 se il server non lo impone ancora). */
+  minProtocol?(): Promise<number>
 }
 
 export interface BlobEntry {
@@ -136,6 +150,22 @@ export class RestorePendingError extends Error {
     super('Hai ripristinato un backup: scegli se sostituire anche i dati nel cloud o riscaricarli dal cloud.')
     this.name = 'RestorePendingError'
   }
+}
+
+/** Il cloud richiede una versione più nuova dell'app: niente scritture, i dati locali restano. */
+export class ProtocolTooOldError extends Error {
+  readonly required: number
+  constructor(required: number) {
+    super("Aggiorna l'app per continuare a sincronizzare: il cloud richiede una versione più recente. Le modifiche restano su questo telefono.")
+    this.name = 'ProtocolTooOldError'
+    this.required = required
+  }
+}
+
+/** Ferma tutto PRIMA di scrivere se il cloud richiede un protocollo più nuovo. */
+async function checkProtocol(remote: SyncRemote) {
+  const min = remote.minProtocol ? await remote.minProtocol() : 1
+  if (min > SYNC_PROTOCOL) throw new ProtocolTooOldError(min)
 }
 
 /** L'account esiste ma nessun dispositivo ha ancora caricato la sua agenda. */
@@ -254,6 +284,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
    */
   async function link(remote: SyncRemote, email?: string): Promise<LinkResult> {
     vault.key()
+    await checkProtocol(remote)
     const rv = await remote.getVault()
     if (rv && !(await sameDek(rv.dekCheck))) return 'other-vault'
     if (!rv) {
@@ -278,6 +309,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
    * e la prossima sincronizzazione scarica tutto.
    */
   async function adoptRemoteVault(remote: SyncRemote, email?: string): Promise<void> {
+    await checkProtocol(remote)
     const rv = await remote.getVault()
     if (!rv) throw new NoCloudDataError()
     validateKdf(rv.record?.kdf, !!opts.allowTestKdf)
@@ -306,6 +338,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     // Prima di guardare il cloud: un invio di un giro vecchio ancora in volo deve essere
     // arrivato, altrimenti la scansione non lo vede e "il backup vince" lo lascerebbe vivo.
     await running?.catch(() => undefined)
+    await checkProtocol(remote)
     const meta = await getMeta()
     if (!meta?.restorePending) throw new Error('Nessun ripristino in attesa.')
     if (meta.userId !== remote.userId()) throw new Error('Account diverso da quello collegato.')
@@ -1342,6 +1375,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         touched = false
         conflictsQueued = false
         try {
+          await checkProtocol(remote)
           const run: Run = { link: linkOf(meta), key: vault.key() }
           await syncVault(remote, meta, run)
           let pushed = await push(remote, run)
