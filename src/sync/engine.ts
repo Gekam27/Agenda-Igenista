@@ -5,7 +5,7 @@
  * cifrata UNA SECONDA VOLTA per intero con la DEK, AAD "sync:<tabella>:<id>:v1".
  * Così il server non vede nemmeno date, orari, stato o collegamenti tra record:
  * solo tabella, id, data di modifica e se è cancellato.
- * Le foto viaggiano come file separati, già cifrati con la loro chiave.
+ * Le foto e i documenti viaggiano come file separati, già cifrati con la loro chiave.
  *
  * Conflitti: vince la modifica più recente (updatedAt del record; per le
  * cancellazioni l'ora della cancellazione). Il server applica la stessa regola
@@ -15,7 +15,7 @@
  * download di tutto ciò che è cambiato dopo l'ultimo "rev" visto.
  */
 import type { AgendaStore, OutboxEntry, SyncMetaRow } from '../data/dexieStore'
-import { SYNC_TABLES } from '../data/dexieStore'
+import { BLOB_TABLES, SYNC_TABLES } from '../data/dexieStore'
 import { aad, decryptJson, encryptJson } from '../data/crypto/crypto'
 import { validateKdf, type VaultRecord } from '../data/crypto/vault'
 
@@ -62,7 +62,15 @@ export interface SyncMeta {
    * finché non si sceglie resolveRestore('backup' | 'cloud').
    */
   restorePending?: boolean
+  /**
+   * Tabelle che il cloud non accetta ancora (manca una migrazione SQL):
+   * le loro modifiche restano in coda sul telefono, il resto si sincronizza.
+   */
+  waitingTables?: string[]
 }
+
+/** Il database del cloud non conosce ancora questa tabella (migrazione SQL da eseguire). */
+const isUnknownTable = (e: unknown) => /records_tbl_check/i.test(e instanceof Error ? e.message : String(e))
 
 export class RestorePendingError extends Error {
   constructor() {
@@ -277,7 +285,26 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
 
   async function push(remote: SyncRemote): Promise<number> {
     const uid = remote.userId()
-    const entries = (await db.outbox.toArray()).filter((e) => SYNC_TABLES.includes(e.tbl))
+    const all = (await db.outbox.toArray()).filter((e) => SYNC_TABLES.includes(e.tbl))
+    // Un gruppo per tabella: se il cloud rifiuta una tabella nuova, le altre passano lo stesso.
+    const groups = new Map<string, OutboxEntry[]>()
+    for (const e of all) groups.set(e.tbl, [...(groups.get(e.tbl) ?? []), e])
+    const waiting: string[] = []
+    let n = 0
+    for (const [tbl, entries] of groups) {
+      try {
+        n += await pushEntries(remote, uid, entries)
+      } catch (err) {
+        if (!isUnknownTable(err)) throw err
+        waiting.push(tbl)
+      }
+    }
+    const before = (await getMeta())?.waitingTables ?? []
+    if (waiting.join() !== before.join()) await setMeta({ waitingTables: waiting })
+    return n
+  }
+
+  async function pushEntries(remote: SyncRemote, uid: string, entries: OutboxEntry[]): Promise<number> {
     let n = 0
     for (let i = 0; i < entries.length; i += PUSH_BATCH) {
       const batch = entries.slice(i, i + PUSH_BATCH)
@@ -285,12 +312,12 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       for (const e of batch) {
         const row = (await db.table(e.tbl).get(e.id)) as Record<string, unknown> | undefined
         if (!row) {
-          if (e.tbl === 'photos') await remote.removeBlobs([blobPath(uid, e.id, 'image'), blobPath(uid, e.id, 'thumb')])
+          if (BLOB_TABLES.includes(e.tbl)) await remote.removeBlobs([blobPath(uid, e.id, 'image'), blobPath(uid, e.id, 'thumb')])
           out.push({ tbl: e.tbl, id: e.id, updatedAt: e.at, deleted: true, payload: '' })
           continue
         }
         const { image, thumb, ...rest } = row
-        if (e.tbl === 'photos') {
+        if (BLOB_TABLES.includes(e.tbl)) {
           await remote.putBlob(blobPath(uid, e.id, 'image'), image as Uint8Array<ArrayBuffer>)
           await remote.putBlob(blobPath(uid, e.id, 'thumb'), thumb as Uint8Array<ArrayBuffer>)
         }
@@ -299,7 +326,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
           id: e.id,
           updatedAt: (row.updatedAt as string) || e.at,
           deleted: false,
-          payload: await encryptJson(vault.key(), e.tbl === 'photos' ? rest : row, aad(`sync:${e.tbl}`, e.id)),
+          payload: await encryptJson(vault.key(), BLOB_TABLES.includes(e.tbl) ? rest : row, aad(`sync:${e.tbl}`, e.id)),
         })
       }
       await remote.push(out)
@@ -333,12 +360,12 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
 
     const row = await decryptJson<Record<string, unknown>>(vault.key(), r.payload, aad(`sync:${r.tbl}`, r.id))
     if (row.id !== r.id) throw new Error('Record del cloud non coerente.')
-    if (r.tbl === 'photos') {
+    if (BLOB_TABLES.includes(r.tbl)) {
       const lp = local as { image?: Uint8Array; thumb?: Uint8Array } | undefined
       const uid = remote.userId()
       const image = lp?.image ?? (await remote.getBlob(blobPath(uid, r.id, 'image')))
       const thumb = lp?.thumb ?? (await remote.getBlob(blobPath(uid, r.id, 'thumb')))
-      if (!image || !thumb) throw new Error('Foto non ancora disponibile nel cloud, riprovo più tardi.')
+      if (!image || !thumb) throw new Error('File non ancora disponibile nel cloud, riprovo più tardi.')
       row.image = image
       row.thumb = thumb
     }

@@ -13,6 +13,10 @@ import {
   type Studio,
   type TreatmentType,
   type Visit,
+  type Payment,
+  type EcmCourse,
+  type Deadline,
+  type WorkDoc,
 } from './types'
 import { newId, normalize, nowIso } from './util'
 import {
@@ -89,6 +93,10 @@ export class AgendaDB extends Dexie {
   shares!: Table<Row, string>
   consents!: Table<Row, string>
   aiNotes!: Table<Row, string>
+  payments!: Table<Row, string>
+  ecm!: Table<Row, string>
+  deadlines!: Table<Row, string>
+  docs!: Table<PhotoRow, string>
 
   constructor(name: string) {
     super(name)
@@ -116,6 +124,13 @@ export class AgendaDB extends Dexie {
     this.version(4).stores({
       aiNotes: 'id, date, [patientId+date]',
     })
+    // v5: lavoro — pagamenti degli studi, corsi ECM, scadenze, documenti personali.
+    this.version(5).stores({
+      payments: 'id, date, [studioId+date]',
+      ecm: 'id, date',
+      deadlines: 'id, due',
+      docs: 'id, date',
+    })
   }
 }
 
@@ -130,7 +145,13 @@ const PLAIN: Record<string, readonly string[]> = {
   shares: ['patientId', 'date'],
   consents: ['patientId', 'date'],
   aiNotes: ['date', 'patientId', 'appointmentId'],
+  payments: ['studioId', 'date'],
+  ecm: ['date'],
+  deadlines: ['due'],
+  docs: ['date'],
 }
+/** Tabelle con file cifrati a parte (campi image e thumb, ognuno con la sua chiave per file). */
+export const BLOB_TABLES = ['photos', 'docs']
 const ALWAYS_PLAIN = ['id', 'createdAt', 'updatedAt']
 const ENCRYPTED_TABLES = Object.keys(PLAIN)
 /** Tabelle che viaggiano verso il cloud (cifrate una seconda volta, per intero). */
@@ -209,7 +230,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   function track(tbl: string, id: string, at = nowIso()) {
     return db.outbox.put({ tbl, id, at })
   }
-  async function removeIn(table: 'appointments' | 'visits' | 'photos', id: string) {
+  async function removeIn(table: 'appointments' | 'visits' | 'photos' | 'payments' | 'ecm' | 'deadlines' | 'docs', id: string) {
     await db.transaction('rw', db[table], db.outbox, async () => {
       await db[table].delete(id)
       await track(table, id)
@@ -234,7 +255,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     const { payload, ...plain } = row
     const secret = await decryptJson<Record<string, unknown>>(vault.key(), payload, aad(table, row.id))
     const out: Record<string, unknown> = { ...secret, ...plain }
-    if (table === 'photos') {
+    if (BLOB_TABLES.includes(table)) {
       delete out.image
       delete out.thumb
       delete out.fileKey
@@ -255,7 +276,18 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   }
 
   async function saveIn<T extends { id: string; createdAt: string; updatedAt: string }>(
-    table: 'studios' | 'treatmentTypes' | 'patients' | 'appointments' | 'visits' | 'shares' | 'consents' | 'aiNotes',
+    table:
+      | 'studios'
+      | 'treatmentTypes'
+      | 'patients'
+      | 'appointments'
+      | 'visits'
+      | 'shares'
+      | 'consents'
+      | 'aiNotes'
+      | 'payments'
+      | 'ecm'
+      | 'deadlines',
     draft: Draft<T>,
   ): Promise<T> {
     vault.key()
@@ -284,9 +316,9 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   }
 
   // ---- Foto ----
-  async function photoFileKey(row: PhotoRow): Promise<{ meta: Photo; key: CryptoKey }> {
+  async function photoFileKey(row: PhotoRow, table = 'photos'): Promise<{ meta: Photo; key: CryptoKey }> {
     const { payload, ...plain } = row
-    const secret = await decryptJson<Record<string, unknown>>(vault.key(), payload, aad('photos', row.id))
+    const secret = await decryptJson<Record<string, unknown>>(vault.key(), payload, aad(table, row.id))
     const key = await importRawKey(fromB64Url(secret.fileKey as string))
     const meta = { ...secret, ...plain } as Record<string, unknown>
     delete meta.image
@@ -295,12 +327,60 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     return { meta: meta as unknown as Photo, key }
   }
 
-  async function readPhotoBytes(id: string, which: 'image' | 'thumb'): Promise<Blob | undefined> {
-    const row = await db.photos.get(id)
+  async function readPhotoBytes(id: string, which: 'image' | 'thumb', table: 'photos' | 'docs' = 'photos'): Promise<Blob | undefined> {
+    const row = await db[table].get(id)
     if (!row) return undefined
-    const { meta, key } = await photoFileKey(row)
-    const bytes = await decryptBytes(key, row[which], aad('photos', id, which))
+    const { meta, key } = await photoFileKey(row, table)
+    const bytes = await decryptBytes(key, row[which], aad(table, id, which))
+    if (which === 'thumb' && !bytes.length) return undefined
     return new Blob([bytes], { type: which === 'thumb' ? 'image/jpeg' : meta.mime })
+  }
+
+  // ---- Documenti personali: come le foto, un file cifrato con una chiave sua ----
+  async function saveDoc(input: import('./types').WorkDocInput): Promise<WorkDoc> {
+    vault.key()
+    const now = nowIso()
+    const old = input.id ? await db.docs.get(input.id) : undefined
+    if (input.id && !old) throw new Error('Documento non trovato')
+    if (!old && !input.file) throw new Error('Scegli il file del documento.')
+    const id = old?.id ?? newId()
+    // Il payload del documento esistente: metadati del file e chiave del file.
+    const prevMeta = old
+      ? await decryptJson<WorkDoc & { fileKey: string }>(vault.key(), old.payload, aad('docs', id))
+      : undefined
+    const meta: WorkDoc = {
+      id,
+      createdAt: old?.createdAt ?? now,
+      updatedAt: now,
+      title: input.title,
+      category: input.category,
+      date: input.date,
+      expires: input.expires,
+      notes: input.notes,
+      mime: input.file ? input.file.type || 'application/octet-stream' : prevMeta!.mime,
+      fileName: input.file ? input.fileName || 'documento' : prevMeta!.fileName,
+      size: input.file ? input.file.size : prevMeta!.size,
+    }
+    const clean = JSON.parse(JSON.stringify(meta)) as WorkDoc
+    let row: PhotoRow
+    if (input.file) {
+      // File nuovo: chiave nuova.
+      const rawKey = randomBytes(32)
+      const fileKey = await importRawKey(rawKey)
+      row = (await encode('docs', { ...clean, fileKey: toB64Url(rawKey) })) as PhotoRow
+      rawKey.fill(0)
+      row.image = await encryptBytes(fileKey, new Uint8Array(await input.file.arrayBuffer()), aad('docs', id, 'image'))
+      const thumb = input.thumb ? new Uint8Array(await input.thumb.arrayBuffer()) : new Uint8Array(0)
+      row.thumb = await encryptBytes(fileKey, thumb, aad('docs', id, 'thumb'))
+    } else {
+      row = { ...old!, ...(await encode('docs', { ...clean, fileKey: prevMeta!.fileKey })) } as PhotoRow
+    }
+    await db.transaction('rw', db.docs, db.outbox, async () => {
+      await db.docs.put(row)
+      await track('docs', id, now)
+    })
+    changed()
+    return meta
   }
 
   const store: AgendaStore = {
@@ -520,6 +600,50 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       save: (d) => saveIn<AiNote>('aiNotes', d),
     },
 
+    payments: {
+      async list(o) {
+        const from = o?.from ?? MIN
+        const to = o?.to ?? MAX
+        const rows = o?.studioId
+          ? await db.payments.where('[studioId+date]').between([o.studioId, from], [o.studioId, to], true, true).toArray()
+          : await db.payments.where('date').between(from, to, true, true).toArray()
+        return (await decodeAll<Payment>('payments', rows)).sort((a, b) => b.date.localeCompare(a.date))
+      },
+      save: (d) => saveIn<Payment>('payments', d),
+      remove: (id) => removeIn('payments', id),
+    },
+
+    ecm: {
+      async list() {
+        return (await decodeAll<EcmCourse>('ecm', await db.ecm.toArray())).sort((a, b) => b.date.localeCompare(a.date))
+      },
+      save: (d) => saveIn<EcmCourse>('ecm', d),
+      remove: (id) => removeIn('ecm', id),
+    },
+
+    deadlines: {
+      async list() {
+        return (await decodeAll<Deadline>('deadlines', await db.deadlines.toArray())).sort((a, b) => a.due.localeCompare(b.due))
+      },
+      save: (d) => saveIn<Deadline>('deadlines', d),
+      remove: (id) => removeIn('deadlines', id),
+    },
+
+    docs: {
+      async list() {
+        const rows = await db.docs.orderBy('date').reverse().toArray()
+        return Promise.all(rows.map(async (r) => (await photoFileKey(r, 'docs')).meta as unknown as WorkDoc))
+      },
+      async get(id) {
+        const row = await db.docs.get(id)
+        return row ? ((await photoFileKey(row, 'docs')).meta as unknown as WorkDoc) : undefined
+      },
+      file: (id) => readPhotoBytes(id, 'image', 'docs'),
+      thumb: (id) => readPhotoBytes(id, 'thumb', 'docs'),
+      save: saveDoc,
+      remove: (id) => removeIn('docs', id),
+    },
+
     settings: {
       async get() {
         const s = await db.settings.get('app')
@@ -539,7 +663,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         for (const t of ENCRYPTED_TABLES) {
           const rows = (await db.table(t).toArray()) as Row[]
           tables[t] =
-            t === 'photos'
+            BLOB_TABLES.includes(t)
               ? (rows as PhotoRow[]).map((r) => ({ ...r, image: toB64Url(r.image), thumb: toB64Url(r.thumb) }))
               : rows
         }
@@ -588,7 +712,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           for (const t of ENCRYPTED_TABLES) {
             const rows = tables[t] ?? []
             await db.table(t).bulkPut(
-              t === 'photos'
+              BLOB_TABLES.includes(t)
                 ? rows.map((r) => ({ ...r, image: fromB64Url(r.image as string), thumb: fromB64Url(r.thumb as string) }))
                 : rows,
             )

@@ -13,6 +13,11 @@ import type {
   Studio,
   TreatmentType,
   Visit,
+  Payment,
+  EcmCourse,
+  Deadline,
+  WorkDoc,
+  WorkDocInput,
 } from './types'
 
 /** Dati per creare o aggiornare un record: id/createdAt/updatedAt li gestisce lo store. */
@@ -97,6 +102,37 @@ export interface DataStore {
     /** Note dell'AI di un giorno (anche quelle scartate: filtra con `dismissed`). */
     byDate(date: ISODate): Promise<AiNote[]>
     save(draft: Draft<AiNote>): Promise<AiNote>
+  }
+  /** Pagamenti ricevuti dagli studi. */
+  payments: {
+    /** Dal più recente; con from/to filtra per data di arrivo (incluse). */
+    list(opts?: { from?: ISODate; to?: ISODate; studioId?: string }): Promise<Payment[]>
+    save(draft: Draft<Payment>): Promise<Payment>
+    remove(id: string): Promise<void>
+  }
+  /** Corsi ECM. */
+  ecm: {
+    /** Dal più recente. */
+    list(): Promise<EcmCourse[]>
+    save(draft: Draft<EcmCourse>): Promise<EcmCourse>
+    remove(id: string): Promise<void>
+  }
+  /** Scadenze professionali. */
+  deadlines: {
+    /** Dalla più vicina. */
+    list(): Promise<Deadline[]>
+    save(draft: Draft<Deadline>): Promise<Deadline>
+    remove(id: string): Promise<void>
+  }
+  /** Documenti personali (file cifrati). */
+  docs: {
+    /** Dal più recente (solo metadati). */
+    list(): Promise<WorkDoc[]>
+    get(id: string): Promise<WorkDoc | undefined>
+    file(id: string): Promise<Blob | undefined>
+    thumb(id: string): Promise<Blob | undefined>
+    save(input: WorkDocInput): Promise<WorkDoc>
+    remove(id: string): Promise<void>
   }
   settings: {
     get(): Promise<Settings>

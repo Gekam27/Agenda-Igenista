@@ -31,6 +31,8 @@ export interface Studio extends BaseRecord {
   endTime?: HHmm
   secretaryContact?: string
   archived?: boolean
+  /** Come ti paga (per calcolare quanto hai guadagnato). */
+  pay?: StudioPay
 }
 
 export interface TreatmentType extends BaseRecord {
@@ -187,6 +189,10 @@ export interface Settings {
   voiceRate?: number
   /** Notifica del mattino anche ad app chiusa (Web Push dal cloud) attiva su questo telefono. */
   pushMorning?: boolean
+  /** Obiettivo crediti ECM del triennio (predefinito 150). */
+  ecmTarget?: number
+  /** Primo anno del triennio ECM in corso (predefinito 2026). */
+  ecmTrienniumStart?: number
 }
 
 export const DEFAULT_CHAIR_TEMPLATES: string[] = [
@@ -310,4 +316,110 @@ export interface AiNote extends BaseRecord {
   source?: string
   /** Scartata dall'igienista: non si mostra più. */
   dismissed?: boolean
+}
+
+// ---- Lavoro: studi e compensi, incassi, ECM, scadenze, documenti ----
+
+/**
+ * Come ti paga uno studio.
+ * - seduta: una cifra fissa per seduta fatta (con eventuali cifre diverse per tipo di seduta)
+ * - percentuale: una percentuale di quanto paga il paziente (serve il listino per tipo di seduta)
+ * - ora: una cifra all'ora (ore del turno se lo studio ha orari, altrimenti durata delle sedute)
+ * - giornata: una cifra per ogni giorno in cui hai lavorato lì
+ * - mensile: una cifra fissa al mese
+ */
+export const PAY_MODELS = ['seduta', 'percentuale', 'ora', 'giornata', 'mensile'] as const
+export type PayModel = (typeof PAY_MODELS)[number]
+
+export interface StudioPay {
+  model: PayModel
+  /** € per seduta / € all'ora / € al giorno / € al mese, o la percentuale (0–100). */
+  amount: number
+  /** Per tipo di seduta: € per seduta (modello seduta) o prezzo al paziente (modello percentuale). */
+  byTreatment?: Record<string, number>
+  /** Le sedute "non presentato" si pagano lo stesso? */
+  payNoShow?: boolean
+  /** Entro quanti giorni dalla fine del mese di solito paga. */
+  paymentDays?: number
+  notes?: string
+}
+
+/** Un pagamento ricevuto da uno studio. */
+export interface Payment extends BaseRecord {
+  studioId: string
+  /** Giorno in cui è arrivato. */
+  date: ISODate
+  /** Mese di lavoro a cui si riferisce, 'YYYY-MM'. */
+  month: string
+  /** Importo lordo in euro. */
+  amount: number
+  method?: 'bonifico' | 'contanti' | 'assegno' | 'altro'
+  /** Numero della fattura o della ricevuta (se c'è). */
+  reference?: string
+  notes?: string
+}
+
+export const ECM_KINDS = ['FAD', 'RES', 'FSC', 'altro'] as const
+export type EcmKind = (typeof ECM_KINDS)[number]
+
+/** Un corso o un evento ECM. */
+export interface EcmCourse extends BaseRecord {
+  title: string
+  provider?: string
+  /** Data di conseguimento dei crediti. */
+  date: ISODate
+  credits: number
+  kind: EcmKind
+  /** Documento con l'attestato. */
+  docId?: string
+  notes?: string
+}
+
+export const DEADLINE_CATEGORIES = ['albo', 'assicurazione', 'ecm', 'pec', 'firma', 'contratto', 'salute', 'altro'] as const
+export type DeadlineCategory = (typeof DEADLINE_CATEGORIES)[number]
+
+/** Una scadenza professionale (quota dell'albo, polizza, PEC…). */
+export interface Deadline extends BaseRecord {
+  title: string
+  category: DeadlineCategory
+  due: ISODate
+  repeat: 'nessuna' | 'annuale'
+  /** Importo da pagare, se c'è. */
+  amount?: number
+  notes?: string
+  /** Fatta (solo per le scadenze che non si ripetono). */
+  done?: boolean
+  /** Ultima volta che è stata segnata come fatta. */
+  lastDoneAt?: ISODate
+}
+
+export const DOC_CATEGORIES = ['identita', 'titoli', 'albo', 'assicurazione', 'ecm', 'contratto', 'fiscale', 'altro'] as const
+export type DocCategory = (typeof DOC_CATEGORIES)[number]
+
+/** Un tuo documento personale (senza i byte del file, che si leggono a parte). */
+export interface WorkDoc extends BaseRecord {
+  title: string
+  category: DocCategory
+  /** Data del documento. */
+  date: ISODate
+  /** Scadenza del documento (carta d'identità, polizza…). */
+  expires?: ISODate
+  notes?: string
+  mime: string
+  fileName: string
+  size: number
+}
+
+export interface WorkDocInput {
+  id?: string
+  title: string
+  category: DocCategory
+  date: ISODate
+  expires?: ISODate
+  notes?: string
+  /** Il file; assente = si tiene quello già salvato (solo modifica). */
+  file?: Blob
+  fileName?: string
+  /** Miniatura JPEG per le immagini. */
+  thumb?: Blob
 }
