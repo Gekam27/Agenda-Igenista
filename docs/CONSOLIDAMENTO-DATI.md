@@ -17,6 +17,12 @@ vero non toccato. Le ipotesi sono verificate con test deterministici in
 | C5 | Media (regressione PR 37, trovata dalla revisione indipendente) | Ripristino di un backup dopo una rimozione di file fallita: i file della foto ripristinata venivano tolti dal cloud a fine giro. Gli altri telefoni ricevevano la foto senza file | Coperto da C3. In più, "riscarica dal cloud" azzera le rimozioni in sospeso | `restore-blobs.test.ts` (R1, R1b: falliscono su `main`, passano qui) |
 | C6 | Bassa | `link()` subito dopo uno scollegamento poteva riusare il giro del collegamento precedente ancora in corso | `link()` attende la fine del giro precedente | — (dipende dai tempi) |
 
+| C7 | **Alta** (trovato dalla revisione indipendente della PR 39) | Un giro di sync in corso durante un ripristino leggeva le righe dal database già ripristinato: le righe assenti dal backup diventavano lapidi e cancellavano i record nel cloud | Ogni riga da inviare si legge in una transazione che controlla collegamento e chiave del giro (`Run`) | `restore-inflight.test.ts` B1 |
+| C8 | **Alta** | Stesso meccanismo per i file: il file vecchio del backup sovrascriveva nel cloud quello nuovo di un documento | Come C7 | B5 |
+| C9 | **Alta** | Un ripristino di un'altra agenda a metà giro poteva caricare nel cloud la cassaforte dell'altra agenda | Cassaforte letta in transazione con controllo del giro. Controllo e cifratura con la chiave con cui il giro è partito | B2b |
+| C10 | **Alta** | Doppio tocco "backup" poi "cloud" durante la scansione: lapidi per tutto il cloud. "Scollega" durante la scansione veniva annullato | `resolveRestore` ricontrolla, nella transazione finale, che il ripristino sia ancora in attesa sullo stesso collegamento | B3, B4 |
+| C11 | Bassa | `resolveRestore` falliva se un giro vecchio era ancora in corso | Attende il giro precedente | N1 |
+
 **Revisione indipendente della PR 37** (un agente separato, worktree pulito su `main` e confronto
 con il codice di prima):
 - Regressioni confermate: C1 (già nella PR 38, unita) e C5.

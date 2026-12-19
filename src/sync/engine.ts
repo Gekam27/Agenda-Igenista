@@ -89,6 +89,16 @@ export interface SyncMeta {
   linkId?: string
 }
 
+/**
+ * Un giro di sync: collegamento e chiave con cui è partito. Tutto ciò che legge dal
+ * database locale per inviarlo al cloud si legge solo se sono ancora quelli: un
+ * ripristino, "riscarica dal cloud" o un nuovo collegamento fermano il giro.
+ */
+interface Run {
+  link: string
+  key: CryptoKey
+}
+
 /** Identità di un collegamento: account + generazione. */
 const linkOf = (m: SyncMeta) => `${m.userId}#${m.linkId ?? ''}`
 
@@ -180,12 +190,12 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     })
   }
 
-  async function dekCheck(): Promise<string> {
-    return encryptJson(vault.key(), CHECK_VALUE, CHECK_AAD)
+  async function dekCheck(key = vault.key()): Promise<string> {
+    return encryptJson(key, CHECK_VALUE, CHECK_AAD)
   }
-  async function sameDek(check: string): Promise<boolean> {
+  async function sameDek(check: string, key = vault.key()): Promise<boolean> {
     try {
-      return (await decryptJson<string>(vault.key(), check, CHECK_AAD)) === CHECK_VALUE
+      return (await decryptJson<string>(key, check, CHECK_AAD)) === CHECK_VALUE
     } catch {
       return false
     }
@@ -250,6 +260,11 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     const meta = await getMeta()
     if (!meta?.restorePending) throw new Error('Nessun ripristino in attesa.')
     if (meta.userId !== remote.userId()) throw new Error('Account diverso da quello collegato.')
+    /** Il ripristino è ancora quello da risolvere (stesso collegamento, ancora in attesa)? */
+    const stillPending = (cur: unknown) => {
+      const c = cur as SyncMeta | undefined
+      if (!c || !c.restorePending || linkOf(c) !== linkOf(meta)) throw new SyncAbortedError()
+    }
     const rv = await remote.getVault()
     const same = !rv || (await sameDek(rv.dekCheck))
 
@@ -260,11 +275,13 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         return 'locked'
       }
       await db.transaction('rw', [...SYNC_TABLES.map((tb) => db.table(tb)), db.outbox, db.syncMeta], async () => {
+        stillPending(await db.syncMeta.get('sync'))
         await Promise.all([...SYNC_TABLES.map((tb) => db.table(tb).clear()), db.outbox.clear()])
         // vaultUpdatedAt vuoto: la cassaforte del cloud (frase segreta attuale) torna qui.
         await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false, deferred: [], skipped: undefined, orphanBlobs: [], linkId: newId() } as SyncMetaRow)
       })
       store.notifyChanged()
+      await running?.catch(() => undefined)
       return sync(remote)
     }
 
@@ -294,6 +311,8 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     for (const r of seen) latest = nextStamp(r.updatedAt, latest)
     const now = latest
     await db.transaction('rw', [...SYNC_TABLES.map((tb) => db.table(tb)), db.outbox, db.syncMeta], async () => {
+      // Nel frattempo (scansione del cloud) si può aver scelto "cloud", scollegato o ricollegato.
+      stillPending(await db.syncMeta.get('sync'))
       for (const tb of SYNC_TABLES) {
         await db.table(tb).toCollection().modify({ updatedAt: now })
         const keys = (await db.table(tb).toCollection().primaryKeys()) as string[]
@@ -306,6 +325,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       await db.syncMeta.put({ ...meta, cursor, restorePending: false, deferred: [], skipped: undefined } as SyncMetaRow)
     })
     store.notifyChanged()
+    await running?.catch(() => undefined)
     return sync(remote)
   }
 
@@ -315,10 +335,18 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
   }
 
   // ---------------- Cassaforte ----------------
-  async function syncVault(remote: SyncRemote, meta: SyncMeta) {
+  /** Controllo da fare dentro una transazione che include syncMeta. */
+  async function checkRun(run: Run) {
+    const cur = (await db.syncMeta.get('sync')) as SyncMeta | undefined
+    if (!cur || linkOf(cur) !== run.link) throw new SyncAbortedError()
+    if (vault.key() !== run.key) throw new SyncAbortedError()
+    return cur
+  }
+
+  async function syncVault(remote: SyncRemote, meta: SyncMeta, run: Run) {
     const pending = await db.outbox.get(['vault', 'vault'])
     const rv = await remote.getVault()
-    if (rv && !(await sameDek(rv.dekCheck))) {
+    if (rv && !(await sameDek(rv.dekCheck, run.key))) {
       throw new Error("L'account contiene un'altra agenda: ricollega la sincronizzazione.")
     }
     const remoteNewer = rv && t(rv.updatedAt) > t(meta.vaultUpdatedAt) && (!pending || t(rv.updatedAt) > t(pending.at))
@@ -328,8 +356,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       // Nella stessa transazione del controllo del collegamento: un giro vecchio non
       // sostituisce la cassaforte di un collegamento nuovo.
       await db.transaction('rw', db.vault, db.outbox, db.syncMeta, async () => {
-        const cur = (await db.syncMeta.get('sync')) as SyncMeta | undefined
-        if (!cur || linkOf(cur) !== linkOf(meta)) throw new SyncAbortedError()
+        const cur = await checkRun(run)
         const local = await db.vault.get('vault')
         const next = shareable(rv.record)
         await db.vault.put(local?.passkeys ? { ...next, passkeys: local.passkeys } : next)
@@ -337,9 +364,16 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         await db.syncMeta.put({ ...cur, vaultUpdatedAt: rv.updatedAt, id: 'sync' } as SyncMetaRow)
       })
     } else if (pending) {
-      await remote.putVault({ record: shareable(await vault.record()), dekCheck: await dekCheck(), updatedAt: pending.at })
+      // Cassaforte letta solo se il giro è ancora valido: un ripristino (anche di un'altra
+      // agenda) a metà giro non deve finire nel cloud con la chiave sbagliata.
+      const rec = await db.transaction('r', db.vault, db.syncMeta, async () => {
+        await checkRun(run)
+        return db.vault.get('vault')
+      })
+      if (!rec) throw new Error('Cassaforte non inizializzata.')
+      await remote.putVault({ record: shareable(rec), dekCheck: await dekCheck(run.key), updatedAt: pending.at })
       await removeIfUnchanged(pending)
-      await patchMeta(linkOf(meta), { vaultUpdatedAt: pending.at })
+      await patchMeta(run.link, { vaultUpdatedAt: pending.at })
     }
   }
 
@@ -351,7 +385,8 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     })
   }
 
-  async function push(remote: SyncRemote, link: string): Promise<number> {
+  async function push(remote: SyncRemote, run: Run): Promise<number> {
+    const link = run.link
     const uid = remote.userId()
     const all = (await db.outbox.toArray()).filter((e) => SYNC_TABLES.includes(e.tbl))
     // Un gruppo per tabella: se il cloud rifiuta una tabella nuova, le altre passano lo stesso.
@@ -361,7 +396,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     let n = 0
     for (const [tbl, entries] of groups) {
       try {
-        n += await pushEntries(remote, uid, entries)
+        n += await pushEntries(remote, uid, entries, run)
       } catch (err) {
         if (!isUnknownTable(err)) throw err
         waiting.push(tbl)
@@ -372,13 +407,18 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     return n
   }
 
-  async function pushEntries(remote: SyncRemote, uid: string, entries: OutboxEntry[]): Promise<number> {
+  async function pushEntries(remote: SyncRemote, uid: string, entries: OutboxEntry[], run: Run): Promise<number> {
     let n = 0
     for (let i = 0; i < entries.length; i += PUSH_BATCH) {
       const batch = entries.slice(i, i + PUSH_BATCH)
       const out: Omit<RemoteRecord, 'rev'>[] = []
       for (const e of batch) {
-        const row = (await db.table(e.tbl).get(e.id)) as Record<string, unknown> | undefined
+        // Riga letta solo se il giro è ancora valido: dopo un ripristino una riga "mancante"
+        // diventerebbe una lapide e cancellerebbe il record nel cloud.
+        const row = (await db.transaction('r', db.table(e.tbl), db.syncMeta, async () => {
+          await checkRun(run)
+          return db.table(e.tbl).get(e.id)
+        })) as Record<string, unknown> | undefined
         if (!row) {
           // I file nel cloud NON si tolgono qui: se il server rifiuta la lapide perché
           // un altro telefono ha modificato la foto dopo, la foto resta viva e i suoi
@@ -396,7 +436,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
           id: e.id,
           updatedAt: (row.updatedAt as string) || e.at,
           deleted: false,
-          payload: await encryptJson(vault.key(), BLOB_TABLES.includes(e.tbl) ? rest : row, aad(`sync:${e.tbl}`, e.id)),
+          payload: await encryptJson(run.key, BLOB_TABLES.includes(e.tbl) ? rest : row, aad(`sync:${e.tbl}`, e.id)),
         })
       }
       await remote.push(out)
@@ -632,8 +672,9 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         if (meta.restorePending) throw new RestorePendingError()
         touched = false
         try {
-          await syncVault(remote, meta)
-          const pushed = await push(remote, linkOf(meta))
+          const run: Run = { link: linkOf(meta), key: vault.key() }
+          await syncVault(remote, meta, run)
+          const pushed = await push(remote, run)
           const fresh = await getMeta()
           if (!fresh || linkOf(fresh) !== linkOf(meta)) throw new SyncAbortedError()
           const { changed, deferred } = await pull(remote, fresh)
