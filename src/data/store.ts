@@ -183,7 +183,7 @@ export interface DataStore {
      * prima conserva un'istantanea; senza (l'utente chiede di cancellare tutto) cancella
      * anche le istantanee.
      */
-    wipe(opts?: { snapshot?: 'adopt' }): Promise<void>
+    wipe(opts?: { snapshot?: 'adopt'; keepSnapshots?: boolean }): Promise<void>
     /** Istantanee locali fatte prima dei ripristini, dalla più recente (scadute tolte). */
     snapshots(): Promise<SnapshotInfo[]>
     /**

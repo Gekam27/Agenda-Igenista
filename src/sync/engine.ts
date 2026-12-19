@@ -285,7 +285,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       throw new Error('Dati del cloud non validi.')
     }
     // I dati di questo telefono (se ce ne sono) restano in un'istantanea locale (P4).
-    await store.backup.wipe((await store.backup.isEmpty()) ? undefined : { snapshot: 'adopt' })
+    await store.backup.wipe({ snapshot: 'adopt', keepSnapshots: true })
     await db.transaction('rw', db.vault, db.syncMeta, async () => {
       await db.vault.put(shareable(rv.record))
       await db.syncMeta.put({ id: 'sync', userId: remote.userId(), email, cursor: 0, vaultUpdatedAt: rv.updatedAt, linkId: newId() })
@@ -327,10 +327,11 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       await db.transaction('rw', db.tables, async () => {
         stillPending(await db.syncMeta.get('sync'))
         // Ciò che si scarta (il backup ripristinato e le modifiche fatte dopo) resta in un'istantanea (P4).
-        await store.snapshotIn('cloud')
+        const linkAfter = newId()
+        await store.snapshotIn('cloud', linkAfter)
         await Promise.all([...SYNC_TABLES.map((tb) => db.table(tb).clear()), db.outbox.clear(), db.graves.clear()])
         // vaultUpdatedAt vuoto: la cassaforte del cloud (frase segreta attuale) torna qui.
-        await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false, deferred: [], skipped: undefined, orphanBlobs: [], blobPrune: [], blobCheck: [], linkId: newId() } as SyncMetaRow)
+        await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false, deferred: [], skipped: undefined, orphanBlobs: [], blobPrune: [], blobCheck: [], linkId: linkAfter } as SyncMetaRow)
       })
       store.notifyChanged()
       await running?.catch(() => undefined)

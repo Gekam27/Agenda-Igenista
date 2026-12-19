@@ -180,3 +180,21 @@ describe('P4: ripristino sicuro', () => {
     expect(Object.keys(tables).some((t) => t.startsWith('recovery'))).toBe(false)
   })
 })
+
+describe('P4: istantanee e cancellazione di un paziente', () => {
+  it('un paziente cancellato dopo l’istantanea non torna con l’annullamento (GDPR)', async () => {
+    const { passphrase, a, backup } = await setup()
+    await tick()
+    const q = await a.store.patients.save({ firstName: 'Da cancellare', lastName: 'Prova', studioIds: [] })
+    await a.store.visits.save({ patientId: q.id, date: '2026-12-19', studioId: 's', treatmentTypeId: 't', notes: 'nota' } as never)
+    await a.store.backup.importAll(backup, { passphrase }) // istantanea con il paziente
+    const [snap] = await a.store.backup.snapshots()
+    // Il paziente non è nel backup; l'utente lo cancella comunque (es. richiesta dell'interessato)
+    // dopo aver rimesso la copia: qui lo si cancella sullo stato attuale, che non lo ha più.
+    await a.store.patients.remove(q.id)
+    await a.store.backup.undoRestore(snap.id)
+    await a.store.vault.unlock(passphrase)
+    expect(await names(a.store)).toEqual(['Lia'])
+    expect(await a.store.visits.byPatient(q.id)).toEqual([])
+  })
+})
