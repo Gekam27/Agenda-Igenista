@@ -15,7 +15,7 @@
  * download di tutto ciò che è cambiato dopo l'ultimo "rev" visto.
  */
 import type { AgendaStore, Lineage, OutboxEntry, StoredConflict, SyncMetaRow } from '../data/dexieStore'
-import { BLOB_TABLES, SYNC_TABLES, lineage } from '../data/dexieStore'
+import { BLOB_TABLES, SYNC_TABLES, lineage, trustedLineage } from '../data/dexieStore'
 import { aad, decryptBytes, decryptJson, encryptJson, fromB64Url, importRawKey } from '../data/crypto/crypto'
 import { newId, nextStamp } from '../data/util'
 import { validateKdf, type VaultRecord } from '../data/crypto/vault'
@@ -325,18 +325,19 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       for (const tb of SYNC_TABLES) {
         if (tb === 'conflicts') {
           // I conflitti non si sostituiscono: si uniscono (risolto vince su aperto, vedi
-          // applyConflictRow). Partono con la loro ora, non con quella del ripristino.
+          // applyConflictRow). Quelli del cloud si riapplicano tutti qui sotto; si inviano
+          // solo quelli che il cloud non ha, con la loro ora (non quella del ripristino).
           const rows = (await db.conflicts.toArray()) as LocalRow[]
-          await db.outbox.bulkPut(rows.map((r) => ({ tbl: tb, id: r.id as string, at: r.updatedAt! })))
-          for (const r of rows) alive.delete(`${tb}:${r.id}`)
+          await db.outbox.bulkPut(rows.filter((r) => !alive.has(`${tb}:${r.id}`)).map((r) => ({ tbl: tb, id: r.id as string, at: r.updatedAt! })))
           continue
         }
-        await db.table(tb).toCollection().modify({ updatedAt: now })
+        // verAt insieme a updatedAt: la discendenza delle righe del backup resta valida.
+        await db.table(tb).toCollection().modify({ updatedAt: now, verAt: now })
         const keys = (await db.table(tb).toCollection().primaryKeys()) as string[]
         await db.outbox.bulkPut(keys.map((id) => ({ tbl: tb, id, at: now })))
         for (const k of keys) alive.delete(`${tb}:${k}`)
       }
-      // Conflitti nel cloud che il backup non ha: si scaricano (sono già oltre il cursore).
+      // Conflitti del cloud: si riapplicano (sono già oltre il cursore) e si uniscono a quelli del backup.
       const keep = [...alive.values()].filter((r) => r.tbl === 'conflicts')
       // Lapidi per ciò che il backup non contiene (mai per i conflitti: sono le versioni perse).
       await db.outbox.bulkPut([...alive.values()].filter((r) => r.tbl !== 'conflicts').map((r) => ({ tbl: r.tbl, id: r.id, at: now })))
@@ -418,15 +419,23 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
    * non in coda restano senza versione (non sono mai parallele: niente conflitti finti).
    */
   async function adoptLegacyPending(run: Run) {
-    const legacy = (await db.outbox.toArray()).filter((e) => SYNC_TABLES.includes(e.tbl) && e.tbl !== 'conflicts')
-    for (const e of legacy) {
-      await db.transaction('rw', db.table(e.tbl), db.outbox, db.syncMeta, async () => {
+    const byTable = new Map<string, OutboxEntry[]>()
+    for (const e of await db.outbox.toArray()) {
+      if (!SYNC_TABLES.includes(e.tbl) || e.tbl === 'conflicts') continue
+      byTable.set(e.tbl, [...(byTable.get(e.tbl) ?? []), e])
+    }
+    // Una transazione per tabella (non per riga): dopo un ripristino la coda può essere lunga.
+    for (const [tbl, entries] of byTable) {
+      await db.transaction('rw', db.table(tbl), db.outbox, db.syncMeta, async () => {
         await checkRun(run)
-        const cur = await db.outbox.get([e.tbl, e.id])
-        if (!cur) return
-        const row = (await db.table(e.tbl).get(e.id)) as LocalRow | undefined
-        if (row && !row.ver) await db.table(e.tbl).put({ ...row, ...lineage() })
-        else if (!row && !cur.ver) await db.outbox.put({ ...cur, ...lineage() })
+        const rows = (await db.table(tbl).bulkGet(entries.map((e) => e.id))) as (LocalRow | undefined)[]
+        for (let i = 0; i < entries.length; i++) {
+          const row = rows[i]
+          const cur = await db.outbox.get([tbl, entries[i].id])
+          if (!cur) continue
+          if (row && !trustedLineage(row).ver) await db.table(tbl).put({ ...row, ...lineage({ anc: row.anc }), verAt: row.updatedAt })
+          else if (!row && !cur.ver) await db.outbox.put({ ...cur, ...lineage() })
+        }
       })
     }
   }
@@ -476,6 +485,8 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
           // un altro telefono ha modificato la foto dopo, la foto resta viva e i suoi
           // file servono. Si tolgono quando la lapide torna dal server (vedi pull).
           // La lapide porta (cifrata) la sua discendenza: serve a riconoscere i conflitti.
+          // Conflitto cancellato (paziente cancellato): via anche il file della versione persa.
+          if (e.tbl === 'conflicts') resolvedFiles.push(conflictBlobPath(uid, e.id, 'image'), conflictBlobPath(uid, e.id, 'thumb'))
           const payload = e.ver ? await encryptJson(run.key, { ver: e.ver, anc: e.anc ?? [] }, aad(`sync:${e.tbl}`, e.id)) : ''
           out.push({ tbl: e.tbl, id: e.id, updatedAt: e.at, deleted: true, payload })
           continue
@@ -524,7 +535,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
   }
 
   // ---------------- Download ----------------
-  type LocalRow = { updatedAt?: string; payload?: string; image?: Uint8Array; thumb?: Uint8Array; ver?: string; anc?: string[] } & Record<string, unknown>
+  type LocalRow = { updatedAt?: string; payload?: string; image?: Uint8Array; thumb?: Uint8Array; ver?: string; anc?: string[]; verAt?: string } & Record<string, unknown>
 
   /**
    * Il record del cloud vince sullo stato locale? Stessa regola del server:
@@ -648,9 +659,17 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
   /** Conserva il conflitto (se non c'è già) e lo mette in coda per gli altri dispositivi. Dentro una transazione con conflicts e outbox. */
   async function putConflict(row: LocalRow & { id?: unknown }) {
     const id = row.id as string
-    if (await db.conflicts.get(id)) return
-    await db.conflicts.put(row as never)
-    await db.outbox.put({ tbl: 'conflicts', id, at: row.updatedAt! })
+    const cur = (await db.conflicts.get(id)) as LocalRow | undefined
+    if (cur) {
+      // Già rilevato altrove senza il file (che solo questo telefono ha): si aggiunge.
+      if (cur.status !== 'open' || cur.file || !row.file || !row.image) return
+      const at = nextStamp(cur.updatedAt)
+      await db.conflicts.put({ ...cur, file: true, image: row.image, thumb: row.thumb, updatedAt: at } as never)
+      await db.outbox.put({ tbl: 'conflicts', id, at })
+    } else {
+      await db.conflicts.put(row as never)
+      await db.outbox.put({ tbl: 'conflicts', id, at: row.updatedAt! })
+    }
     touched = true
     conflictsQueued = true
   }
@@ -708,7 +727,8 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       }
       if (!row || row.id !== r.id) throw new DeferError('record del cloud non coerente')
     }
-    const rank = (x: LocalRow | undefined) => (x?.status === 'resolved' ? 1 : 0)
+    // Risolto > aperto col file della versione persa > aperto senza file: mai perdere il file.
+    const rank = (x: LocalRow | undefined) => (x?.status === 'resolved' ? 2 : x?.file ? 1 : 0)
     const localAt = [local0?.updatedAt, pending0?.at].filter(Boolean).sort().pop()
     let take: boolean
     let requeue = false
@@ -803,13 +823,13 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         if (!wins) return false
         throw new DeferError('record del cloud non coerente')
       }
-      rLin = { ver: row.ver, anc: row.anc }
+      rLin = trustedLineage(row)
     } else if (r.payload) {
       rLin = await decryptJson<Lineage>(key, r.payload, aad(`sync:${r.tbl}`, r.id)).catch(() => undefined)
     }
     const grave0 = local0 || pending0 ? undefined : await db.graves.get([r.tbl, r.id])
     const lLin: Lineage | undefined = local0
-      ? { ver: local0.ver, anc: local0.anc }
+      ? trustedLineage(local0)
       : pending0
         ? { ver: pending0.ver, anc: pending0.anc }
         : grave0
