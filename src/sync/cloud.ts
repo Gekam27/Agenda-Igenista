@@ -8,7 +8,7 @@
  * sono le regole RLS e la cifratura lato client).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { RemoteRecord, SyncRemote } from './engine'
+import { SYNC_PROTOCOL, type RemoteRecord, type SyncRemote } from './engine'
 
 export const SUPABASE_URL: string = import.meta.env.VITE_SUPABASE_URL ?? ''
 export const SUPABASE_ANON_KEY: string = import.meta.env.VITE_SUPABASE_ANON_KEY ?? ''
@@ -35,6 +35,7 @@ function fail(error: { message: string } | null, fallback?: string): void {
   if (/already registered/i.test(m)) throw new Error('Esiste già un account con questa email: accedi.')
   if (/invalid totp|code.*(invalid|expired)/i.test(m)) throw new Error('Codice non valido o scaduto.')
   if (/fetch|network/i.test(m)) throw new Error('Nessuna connessione con il cloud.')
+  if (/aggiorna_app|Aggiorna l'app/i.test(m)) throw new Error("Aggiorna l'app per continuare a sincronizzare: questa versione è troppo vecchia. Le modifiche restano su questo telefono.")
   throw new Error(m)
 }
 
@@ -119,7 +120,23 @@ export async function supabaseRemote(): Promise<SyncRemote> {
   if (!session) throw new Error('Accedi di nuovo al cloud per sincronizzare.')
   const uid = session.userId
   const photos = () => sb.storage.from('photos')
+  // Il server impone il protocollo (migrazione 0014)? Finché la migrazione non è stata
+  // eseguita la colonna `proto` non esiste: inviarla romperebbe la sincronizzazione.
+  let protoSupported = false
+  const proto = () => (protoSupported ? { proto: SYNC_PROTOCOL } : {})
   return {
+    async minProtocol() {
+      const { data, error } = await sb.from('sync_config').select('min_protocol').maybeSingle()
+      if (error) {
+        if (/sync_config|does not exist|schema cache|PGRST205|42P01/i.test(`${error.message} ${(error as { code?: string }).code ?? ''}`)) {
+          protoSupported = false
+          return 1
+        }
+        fail(error)
+      }
+      protoSupported = !!data
+      return data ? Number(data.min_protocol) : 1
+    },
     userId: () => uid,
     async getVault() {
       const { data, error } = await sb.from('vaults').select('record, dek_check, updated_at').maybeSingle()
@@ -129,7 +146,7 @@ export async function supabaseRemote(): Promise<SyncRemote> {
     async putVault(v) {
       const { error } = await sb
         .from('vaults')
-        .upsert({ owner_id: uid, record: v.record, dek_check: v.dekCheck, updated_at: v.updatedAt })
+        .upsert({ owner_id: uid, record: v.record, dek_check: v.dekCheck, updated_at: v.updatedAt, ...proto() })
       fail(error)
     },
     async push(records) {
@@ -142,6 +159,7 @@ export async function supabaseRemote(): Promise<SyncRemote> {
           updated_at: r.updatedAt,
           deleted: r.deleted,
           payload: r.payload,
+          ...proto(),
         })),
         { onConflict: 'owner_id,tbl,id' },
       )
