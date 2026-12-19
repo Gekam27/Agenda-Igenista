@@ -38,7 +38,7 @@ I nomi indicano il ruolo. Ogni coppia nella stessa cella segue l’ordine testo 
 
 ## Tipografia in valutazione
 
-**Nessuna famiglia è definitiva.** Confrontare Source Sans 3, IBM Plex Sans, Geist e Manrope con gli stessi testi italiani, dimensioni, pesi, larghezze e temi. Verificare il font effettivamente reso dal browser. Controllare anche la leggibilità a dimensione ottica comparabile, con accenti, cognomi lunghi, orari e importi. Usare cifre tabulari dove occorre confrontare valori.
+**Nessuna famiglia è definitiva.** Le finaliste per [Oggi](design/oggi.md) sono Source Sans 3 e Geist. Il laboratorio conserva anche IBM Plex Sans e Manrope per il confronto a parità di testi italiani, dimensioni, pesi, larghezze e temi. Verificare il font effettivamente reso dal browser. Controllare anche la leggibilità a dimensione ottica comparabile, con accenti, cognomi lunghi, orari e importi. Usare cifre tabulari dove occorre confrontare valori.
 
 Punto di partenza del laboratorio in pixel, corpo/interlinea e peso. La scala potrà cambiare dopo la scelta del carattere.
 

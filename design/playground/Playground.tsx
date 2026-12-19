@@ -1,3 +1,4 @@
+import './playground.css'
 import { useEffect, useState, type CSSProperties } from 'react'
 import { colorGroups, families, palette, sample, weights } from './specimens'
 
@@ -237,7 +238,7 @@ export function Playground() {
           {section === 'color' && <Colors theme={theme} />}
           {section === 'space' && <Spacing />}
           {section === 'components' && <Components />}
-          <footer><span>Laboratorio di design</span><span>Dati di fantasia</span></footer>
+          <footer><a style={{color:"var(--petrol)"}} href="?oggi=compare">Confronta Oggi · A e B →</a><span>Dati di fantasia</span></footer>
         </div>
       </main>
     </div>

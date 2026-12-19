@@ -1,6 +1,9 @@
 import { createRoot } from 'react-dom/client'
 import './fonts.css'
-import './playground.css'
-import { Playground } from './Playground'
 
-createRoot(document.getElementById('root')!).render(<Playground />)
+const root = createRoot(document.getElementById('root')!)
+if (new URLSearchParams(location.search).has('oggi')) {
+  void import('./oggi/Explore').then(({ Explore }) => root.render(<Explore />))
+} else {
+  void import('./Playground').then(({ Playground }) => root.render(<Playground />))
+}

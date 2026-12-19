@@ -9,7 +9,7 @@ const local = { host: '127.0.0.1', strictPort: true }
 const policy = [
   "default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
   "font-src 'self'", "img-src 'self' data:", "connect-src 'self'",
-  "frame-ancestors 'none'", "base-uri 'none'", "form-action 'none'",
+  "frame-src 'self'", "frame-ancestors 'self'", "base-uri 'none'", "form-action 'none'",
 ].join('; ')
 
 // Punto di ingresso e cartella di uscita separati. Nessun plugin, asset o .env della PWA.
