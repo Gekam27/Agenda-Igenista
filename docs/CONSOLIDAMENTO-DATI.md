@@ -60,6 +60,8 @@ sparisce ovunque (comportamento documentato, test `engine.test.ts` › "conflitt
 
 ### P2. Paziente cancellato mentre un altro telefono, offline, gli aggiunge dati clinici
 
+> **Aggiornamento:** implementato come proposto (elenco cifrato nella lapide + resurrezione con conflitto P1), con versioni precedenti nell'elenco e pazienti inviati per ultimi. Dettagli: [PAZIENTE-CANCELLATO.md](PAZIENTE-CANCELLATO.md).
+
 Confermato (`it.fails` "una seduta registrata offline…"): la seduta nuova resta nel database ma il
 paziente non c'è più, quindi l'app non la mostra.
 

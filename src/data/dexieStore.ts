@@ -96,6 +96,8 @@ export interface StoredConflict {
    * in <uid>/conflicts/<id>/). Solo finché il conflitto è aperto.
    */
   file?: boolean
+  /** Paziente a cui appartiene il dato (per cancellarlo con lui anche se il dato non c'è più). */
+  patientId?: string
   resolution?: ConflictView['resolution']
 }
 
@@ -153,6 +155,8 @@ export interface OutboxEntry {
 }
 
 /** Le tabelle dei dati di un paziente (con indice [patientId+date]): si cancellano con lui. */
+/** Quante versioni precedenti di ogni dato del paziente porta la sua lapide (vedi P2). */
+const CHILD_ANC = 16
 export const PATIENT_CHILD_TABLES = ['appointments', 'visits', 'photos', 'consents', 'shares', 'aiNotes'] as const
 
 /** Stato della sincronizzazione su questo telefono (id fisso 'sync'). */
@@ -239,7 +243,7 @@ const PLAIN: Record<string, readonly string[]> = {
   ecm: ['date'],
   deadlines: ['due'],
   docs: ['date'],
-  conflicts: ['tbl', 'recordId', 'status', 'file'],
+  conflicts: ['tbl', 'recordId', 'status', 'file', 'patientId'],
 }
 /** Tabelle con file cifrati a parte (campi image e thumb, ognuno con la sua chiave per file). */
 export const BLOB_TABLES = ['photos', 'docs']
@@ -620,13 +624,19 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
             for (const row of (await range(db[t]).toArray()) as Row[]) {
               await track(t, row.id, nextStamp(row.updatedAt), await lineIn(t, row.id, row))
               gone.push([t, row.id])
-              children.push(`${t}:${row.id}:${trustedLineage(row).ver ?? ''}`)
+              // Versione attuale e le precedenti più recenti: un telefono rimasto indietro
+              // su questo dato lo conosce comunque (non è un dato nuovo).
+              const tl = trustedLineage(row)
+              children.push(`${t}:${row.id}:${[tl.ver ?? '', ...(row.anc ?? []).slice(0, CHILD_ANC)].join('|')}`)
             }
             await range(db[t]).delete()
           }
           // Anche le versioni perse (conflitti) del paziente e dei suoi dati: cancellare
           // un paziente cancella tutto ciò che lo riguarda, su ogni dispositivo e nel cloud.
-          for (const c of (await db.conflicts.where('[tbl+recordId]').anyOf(gone).toArray()) as Row[]) {
+          const own = (await db.conflicts.where('[tbl+recordId]').anyOf(gone).toArray()) as Row[]
+          // Anche le versioni perse di dati suoi che qui non ci sono più.
+          const lost = (await db.conflicts.filter((c) => c.patientId === id).toArray()) as Row[]
+          for (const c of new Map([...own, ...lost].map((x) => [x.id, x])).values()) {
             await db.conflicts.delete(c.id)
             await track('conflicts', c.id, nextStamp(c.updatedAt))
           }

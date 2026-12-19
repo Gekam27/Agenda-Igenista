@@ -449,6 +449,13 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     // Un gruppo per tabella: se il cloud rifiuta una tabella nuova, le altre passano lo stesso.
     const groups = new Map<string, OutboxEntry[]>()
     for (const e of all) groups.set(e.tbl, [...(groups.get(e.tbl) ?? []), e])
+    // I pazienti per ultimi: chi riceve la cancellazione di un paziente ha già ricevuto
+    // quelle dei suoi dati (e dei loro conflitti), vedi resurrectIfNewData.
+    const patients = groups.get('patients')
+    if (patients) {
+      groups.delete('patients')
+      groups.set('patients', patients)
+    }
     const waiting: string[] = []
     let n = 0
     for (const [tbl, entries] of groups) {
@@ -627,6 +634,8 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     lostRow?: LocalRow
     /** Foto/documenti: il file della versione persa (cifrato con la sua chiave). */
     file?: { image: Uint8Array; thumb: Uint8Array }
+    /** Paziente del dato (se la versione persa non c'è, es. cancellazione persa). */
+    patientId?: string
   }
 
   async function buildConflict(tbl: string, recordId: string, c: ConflictDraft) {
@@ -648,6 +657,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       lostVer,
       ...(c.winnerVer ? { winnerVer: c.winnerVer } : {}),
       ...(c.lostRow ? { lostRow: withoutBlobs(c.lostRow) } : {}),
+      ...(tbl === 'patients' ? { patientId: recordId } : typeof c.lostRow?.patientId === 'string' ? { patientId: c.lostRow.patientId } : c.patientId ? { patientId: c.patientId } : {}),
       ...(c.file ? { file: true } : {}),
     }
     const row = (await store.encodeRow('conflicts', JSON.parse(JSON.stringify(rec)) as StoredConflict & Record<string, unknown>)) as LocalRow
@@ -931,18 +941,24 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     rLin: (Lineage & { children?: string[] }) | undefined,
   ): Promise<boolean | 'retry' | 'no'> {
     if (!rLin?.ver || !Array.isArray(rLin.children)) return 'no'
-    const known = new Map<string, string>()
+    // Per ogni dato conosciuto: la versione cancellata e le sue precedenti più recenti.
+    const known = new Map<string, string[]>()
     for (const c of rLin.children) {
-      const [tbl, id, ver] = c.split(':')
-      known.set(`${tbl}:${id}`, ver ?? '')
+      const [tbl, id, vers] = c.split(':')
+      known.set(`${tbl}:${id}`, (vers ?? '').split('|'))
     }
     const unseen: string[] = []
     for (const tbl of PATIENT_CHILD_TABLES) {
       const rows = (await db.table(tbl).where('[patientId+date]').between([r.id, Dexie.minKey], [r.id, Dexie.maxKey], true, true).toArray()) as LocalRow[]
       for (const row of rows) {
         const k = `${tbl}:${row.id}`
-        if (!known.has(k) || known.get(k) !== (trustedLineage(row).ver ?? '')) unseen.push(k)
+        if (!known.get(k)?.includes(trustedLineage(row).ver ?? '')) unseen.push(k)
       }
+    }
+    // Modifiche parallele di dati conosciuti, perse contro la loro cancellazione (arrivata
+    // prima): sono conflitti aperti qui, anche loro dati nuovi.
+    for (const c of (await db.conflicts.filter((x) => x.patientId === r.id && x.status === 'open' && x.tbl !== 'patients').toArray()) as LocalRow[]) {
+      unseen.push(`conflicts:${c.id}`)
     }
     if (!unseen.length) return 'no'
     const base = trustedLineage(local0)
