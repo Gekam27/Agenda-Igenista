@@ -236,4 +236,37 @@ describe('PR39 review: scritture remote di un giro vecchio', () => {
     const err = await b.engine.sync(cloud.remote()).catch((e) => e)
     expect(err?.message ?? 'ok').toBe('ok')
   })
+
+  it('X1: un invio ancora in volo arriva durante la scansione di "backup": il backup resta comunque la verità', async () => {
+    const { store, passphrase } = await freshStore()
+    const cloud = new FakeCloud()
+    const a = createSyncEngine(store, { allowTestKdf: true })
+    await store.patients.save({ firstName: 'Lia', lastName: 'Prova', studioIds: [] })
+    await a.link(cloud.remote())
+    const backup = JSON.parse(JSON.stringify(await store.backup.exportAll()))
+    await sleep(5)
+    const x = await store.patients.save({ firstName: 'Xeno', lastName: 'DopoBackup', studioIds: [] })
+
+    // Un giro parte e il suo invio resta "in volo" (rete lenta).
+    const r: SyncRemote = cloud.remote()
+    const push = r.push
+    let release!: () => void
+    const gate = new Promise<void>((res) => (release = res))
+    r.push = async (recs) => {
+      await gate
+      return push(recs)
+    }
+    const inflight = a.sync(r).catch((e) => e)
+    await sleep(20)
+    // Intanto l'utente ripristina il backup (senza X) e sceglie "il backup vince".
+    await store.backup.importAll(backup, { passphrase })
+    const resolving = a.resolveRestore(cloud.remote(), 'backup')
+    await sleep(20)
+    release() // l'invio vecchio (con X) arriva adesso
+    await inflight
+    await resolving
+    await a.sync(cloud.remote())
+    expect(live(cloud, 'patients').map((r) => r.id)).not.toContain(x.id)
+    expect(await store.patients.get(x.id)).toBeUndefined()
+  })
 })

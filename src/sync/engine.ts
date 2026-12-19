@@ -257,6 +257,9 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
    */
   async function resolveRestore(remote: SyncRemote, choice: 'backup' | 'cloud'): Promise<SyncResult | 'locked'> {
     vault.key()
+    // Prima di guardare il cloud: un invio di un giro vecchio ancora in volo deve essere
+    // arrivato, altrimenti la scansione non lo vede e "il backup vince" lo lascerebbe vivo.
+    await running?.catch(() => undefined)
     const meta = await getMeta()
     if (!meta?.restorePending) throw new Error('Nessun ripristino in attesa.')
     if (meta.userId !== remote.userId()) throw new Error('Account diverso da quello collegato.')
