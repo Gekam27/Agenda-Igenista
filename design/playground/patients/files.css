@@ -1,0 +1,75 @@
+.patients .file-browser {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: 100%;
+  gap: 12px;
+}
+.file-browser small {
+  color: var(--secondary);
+  font-size: 14px;
+  display: block;
+}
+.file-browser .file-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.file-browser .file-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 12px;
+}
+@container (min-width:420px) {
+  .file-browser .file-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.file-browser .file-grid button {
+  display: block;
+  text-align: left;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+  font-size: 15px;
+  padding: 0;
+  min-width: 0;
+  font-weight: 550;
+}
+.file-browser .file-grid button[aria-pressed='true'] {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+.file-browser .file-grid button:hover {
+  background: var(--sage);
+}
+.file-browser .study {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--sunken);
+  color: var(--petrol);
+  margin-bottom: 6px;
+  border-radius: 5px;
+}
+.file-browser .study.Radiografia {
+  background: #263b41;
+}
+.file-browser .file-detail {
+  display: grid;
+  grid-template-columns: 100%;
+  gap: 12px;
+}
+.file-browser .file-detail .study {
+  max-height: 34vh;
+}
+.file-browser .file-detail input {
+  width: 100%;
+  margin-top: 6px;
+}
+.file-browser .remove-file {
+  color: var(--critical);
+}
+.file-browser button:disabled {
+  opacity: 0.6;
+}

@@ -10,6 +10,7 @@ La [specifica condivisa](../DESIGN.md) raccoglie i valori correnti. Aggiornare q
 | Laboratorio isolato e revisione visiva | Approvato per le fasi 1–3 | Consentire esperimenti ripetibili con dati inventati e senza interferire con l’app. |
 | [Oggi C](oggi.md) e Source Sans 3 | Fondamento visivo e famiglia primaria approvati | Il confronto A/B/C ha confermato il margine editoriale, le superfici sobrie e la palette chiara e scura. A e B restano consultabili. |
 | Densità adattiva, navigazione desktop dedicata, pannelli contestuali e moduli responsive | Approvati come principi | Preservare il punto di lettura durante la consultazione e adattare la modifica allo spazio disponibile. |
-| [Agenda](agenda.md) | Esplorazione nel laboratorio | Verificare densità, identità, avvertenze e gestione degli appuntamenti. Nessuna approvazione delle schermate o delle baseline. |
+| [Agenda Refinement](agenda.md) | Riferimento visivo approvato insieme a Oggi C | Densità adattiva, selezione indipendente dallo studio e navigazione globale su telefono. |
+| [Pazienti](patients.md) | Proposta in revisione | Verificare omonimi, lettura dello storico e confini tra consultazione professionale e presentazione. |
 | Scala tipografica, dettagli dei componenti, soglie responsive e dettagli della navigazione | Da validare | Provare stringhe italiane lunghe e azioni reali su telefono, tablet e computer. |
 | Ridisegno di Oggi e delle altre schermate di produzione | Fase successiva da autorizzare | Le prove nel laboratorio non costituiscono approvazione del ridisegno o delle baseline. |

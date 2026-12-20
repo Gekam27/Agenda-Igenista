@@ -1,0 +1,981 @@
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+h3,
+p,
+dl,
+dd {
+  margin: 0;
+}
+.patients {
+  --pad: clamp(24px, 2.4vw, 48px);
+  height: 100dvh;
+  display: grid;
+  grid-template-columns: 194px 316px minmax(0, 1fr);
+  background: var(--paper);
+  color: var(--ink);
+  font:
+    16px/1.4 'Source Sans 3',
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+}
+.patients[data-theme='dark'] {
+  color-scheme: dark;
+}
+.patients :where(button, a, select, input, textarea) {
+  font: inherit;
+  color: inherit;
+  min-width: 0;
+}
+.patients :where(button, a, select) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  background: transparent;
+  border: 0;
+  color: var(--petrol);
+  text-align: left;
+  text-decoration: none;
+  padding: 0;
+  cursor: pointer;
+  font-weight: 545;
+}
+.patients :where(button:active, a:active) {
+  background: var(--sage);
+}
+.patients :focus-visible {
+  outline: 2px solid var(--petrol);
+  outline-offset: -2px;
+}
+.patients svg {
+  flex: none;
+}
+.patients b,
+.patients strong {
+  font-weight: 600;
+}
+.patients h1,
+.patients h2,
+.patients h3 {
+  line-height: 1.13;
+  font-weight: 590;
+  letter-spacing: -0.025em;
+}
+.patients h1 {
+  font-size: 30px;
+}
+.patients h2 {
+  font-size: 22px;
+}
+.patients h3 {
+  font-size: 20px;
+  margin-top: 16px;
+}
+.patients small {
+  font-size: 14px;
+  color: var(--secondary);
+  display: block;
+  font-weight: 425;
+  letter-spacing: 0;
+}
+.patients .row,
+.meta,
+.identity,
+.studio,
+.risk,
+.dialogHead,
+.templates {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.patients .row,
+.identity,
+.dialogHead {
+  justify-content: space-between;
+}
+.patients .primary {
+  background: var(--petrol);
+  color: var(--onPetrol);
+  min-height: 48px;
+  padding: 0 20px;
+  border-radius: 7px;
+  font-weight: 590;
+}
+.patients .primary:focus-visible {
+  outline-color: var(--onPetrol);
+  outline-offset: -5px;
+}
+.sidebar,
+.book,
+.record {
+  min-height: 0;
+  min-width: 0;
+}
+.sidebar,
+.book {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line);
+}
+.sidebar {
+  background: var(--sunken);
+  padding: 24px 12px;
+  overflow: auto;
+}
+.sidebar .wordmark {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--petrol);
+  font-size: 18px;
+  font-weight: 630;
+  letter-spacing: -0.025em;
+  margin-bottom: 32px;
+}
+.sidebar .wordmark svg {
+  width: 30px;
+}
+.sidebar .theme {
+  margin-top: auto;
+}
+.sidebar :is(button, a) {
+  justify-content: flex-start;
+  padding: 0 12px;
+  gap: 12px;
+  width: 100%;
+  border-radius: 6px;
+  color: var(--secondary);
+  font-weight: 485;
+}
+.sidebar [aria-current='page'] {
+  background: var(--sage);
+  font-weight: 600;
+  color: var(--petrol);
+}
+.sidebar .lab {
+  font-size: 14px;
+}
+.book {
+  background: var(--surface);
+}
+.bookTop {
+  padding: 20px 20px 0;
+}
+.bookTop .row {
+  gap: 8px;
+}
+.find {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--secondary);
+  border: 1px solid color-mix(in srgb, var(--secondary) 80%, var(--surface));
+  border-radius: 7px;
+  padding: 0 10px;
+  margin: 16px 0 4px;
+}
+.find:focus-within {
+  outline: 2px solid var(--petrol);
+}
+.find input {
+  width: 100%;
+  height: 44px;
+  background: none;
+  border: 0;
+  outline: none !important;
+  color: var(--ink);
+}
+.find input::placeholder {
+  color: var(--secondary);
+}
+.bookTop select {
+  max-width: 60%;
+}
+.bookTop button[aria-pressed] {
+  font-size: 15px;
+  color: var(--secondary);
+}
+.directory {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 10px 24px;
+}
+.directory p {
+  padding: 9px 10px;
+  color: var(--secondary);
+  font-size: 14px;
+}
+.directory .person {
+  display: block;
+  width: 100%;
+  padding: 13px 10px;
+  text-align: left;
+  color: var(--ink);
+  border-top: 1px solid var(--line);
+  font-size: 17px;
+}
+.person > span,
+.person small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.person strong {
+  flex: 1;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+}
+.person > span + span {
+  color: var(--secondary);
+  font-size: 14px;
+  font-weight: 430;
+  margin-top: 6px;
+  gap: 4px 12px;
+}
+.person small {
+  font-size: 13px;
+}
+.person[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+  background: var(--paper);
+  border-color: transparent;
+  border-radius: 5px;
+}
+.person[aria-pressed='true'] + button {
+  border-color: transparent;
+}
+.person:focus-visible {
+  outline-offset: -4px;
+}
+.studio {
+  gap: 5px;
+}
+.studio i {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #235aa1;
+  color: white;
+  font: 600 13px 'Source Sans 3';
+}
+.studio i[data-number='2'] {
+  background: #24674b;
+}
+[data-theme='dark'] .studio i {
+  color: #132525;
+  background: #8ebdf5;
+}
+[data-theme='dark'] .studio i[data-number='2'] {
+  background: #93d6af;
+}
+.idle {
+  align-self: center;
+  justify-self: center;
+  max-width: 360px;
+  padding: 28px;
+}
+.idle p {
+  margin-top: 12px;
+  color: var(--secondary);
+}
+.record {
+  overflow: auto;
+  padding: 0 var(--pad) 44px;
+  overscroll-behavior: contain;
+}
+.record:focus {
+  outline: none;
+}
+.record header {
+  padding: 12px 0 20px;
+  background: var(--paper);
+}
+.tools {
+  color: var(--petrol);
+  font-weight: 510;
+}
+.tools > :first-child {
+  margin-right: auto;
+}
+.tools button:last-child {
+  width: 44px;
+  margin-right: -10px;
+}
+.identity {
+  margin: 12px 0 20px;
+}
+.identity h1 {
+  font-size: clamp(34px, 3vw, 48px);
+  letter-spacing: -0.04em;
+}
+.meta {
+  margin-top: 7px;
+  flex-wrap: wrap;
+  color: var(--secondary);
+  gap: 4px 16px;
+}
+.chair {
+  flex: none;
+}
+.risk {
+  padding: 11px 14px;
+  background: var(--criticalBg);
+  border-left: 3px solid var(--critical);
+  color: var(--critical);
+  gap: 9px;
+}
+.risk span {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 20px;
+}
+.risk.missing {
+  color: var(--caution);
+  background: var(--cautionBg);
+  border-color: var(--caution);
+}
+.spread {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(248px, 20vw, 332px);
+  gap: clamp(20px, 2vw, 40px);
+  border-top: 1px solid var(--quiet, var(--secondary));
+}
+.story,
+.reference {
+  min-width: 0;
+}
+.story section > .row {
+  padding-block: 8px;
+}
+.upcoming .row button:first-child {
+  font-size: 22px;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  font-weight: 595;
+}
+.dated {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) 16px;
+  align-items: start;
+  gap: 14px;
+  width: 100%;
+  padding: 18px 0;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  font-weight: 400;
+}
+.dated > span:first-child {
+  font-size: 15px;
+  color: var(--secondary);
+}
+.dated b,
+.dated strong {
+  font-size: 18px;
+  line-height: 1.2;
+  display: block;
+  color: var(--ink);
+  letter-spacing: -0.014em;
+}
+.dated svg {
+  margin-top: 4px;
+  color: var(--secondary);
+}
+.dated small {
+  margin-top: 4px;
+  font-size: 15px;
+}
+.dated.next {
+  padding: 2px 0 9px;
+  border: 0;
+  align-items: center;
+}
+.next > span:first-child,
+.next b {
+  color: var(--petrol);
+}
+.next > span:first-child {
+  font-size: 22px;
+  line-height: 1.28;
+  font-weight: 565;
+}
+.next b {
+  font-size: 16px;
+}
+.memo {
+  font-size: 16px;
+  color: var(--secondary);
+  margin: 7px 0 0 86px;
+}
+.memo b {
+  display: block;
+  color: var(--ink);
+}
+.upcoming {
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+.history h2 small {
+  display: inline-block;
+  margin-left: 4px;
+  font-size: 17px;
+}
+.history .dated:first-of-type b {
+  color: var(--petrol);
+}
+.excerpt {
+  margin-top: 9px;
+  display: block;
+  white-space: pre-line;
+  line-height: 1.46;
+}
+.reference {
+  border-left: 1px solid var(--line);
+  padding-left: clamp(16px, 1.8vw, 32px);
+}
+.reference h2 {
+  font-size: 20px;
+  margin: 20px 0 10px;
+}
+.indices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin: 14px 0 20px;
+}
+.indices > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: end;
+  column-gap: 6px;
+  min-width: 0;
+}
+.indices span,
+.indices small {
+  grid-column: 1/-1;
+  color: var(--secondary);
+  font-size: 14px;
+}
+.indices b {
+  font-size: 26px;
+  letter-spacing: -0.04em;
+  line-height: 1.4;
+}
+.indices svg {
+  width: 100%;
+  align-self: center;
+  color: var(--petrol);
+}
+.link {
+  width: 100%;
+  border-top: 1px solid var(--line);
+  justify-content: flex-start;
+  min-height: 48px;
+}
+.link svg {
+  margin-left: auto;
+}
+.link > span {
+  display: block;
+}
+.reference .link > span {
+  color: var(--secondary);
+  margin-left: auto;
+}
+.reference .link > span + svg {
+  margin: 0;
+}
+.reference dl > div {
+  margin: 12px 0;
+}
+.reference dt {
+  font-size: 14px;
+  color: var(--secondary);
+}
+.reference dd {
+  font-weight: 495;
+}
+.patients dialog {
+  color: var(--ink);
+  background: var(--paper);
+  width: min(560px, 100%);
+  height: 100dvh;
+  max-height: 100dvh;
+  max-width: none;
+  padding: 0 26px 36px;
+  margin: 0 0 0 auto;
+  border: 0;
+  overscroll-behavior: contain;
+}
+.patients dialog::backdrop {
+  background: #101b1b66;
+}
+.patients dialog.full {
+  width: 100%;
+  padding-inline: max(24px, (100vw - 760px)/2);
+}
+.dialogHead {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  z-index: 3;
+}
+.dialogHead button {
+  width: 44px;
+}
+.subject {
+  padding: 18px 0;
+  color: var(--secondary);
+}
+.subject strong {
+  font-size: 19px;
+  color: var(--ink);
+}
+.patients dialog :is(p, h3) {
+  margin-block: 14px;
+}
+.patients dialog :is(input:not([type='checkbox']), textarea, select) {
+  background: var(--surface);
+  color: var(--ink);
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--secondary);
+  border-radius: 6px;
+  min-height: 46px;
+  font-weight: 400;
+  font-size: 17px;
+}
+.patients form {
+  display: grid;
+  gap: 15px;
+  margin-top: 16px;
+}
+.fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.patients label {
+  display: grid;
+  gap: 5px;
+  font-weight: 535;
+  font-size: 15px;
+}
+.patients label.check,
+.patients fieldset label {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+.patients fieldset {
+  margin: 0;
+  border: 1px solid var(--line);
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.patients input[type='checkbox'] {
+  width: 19px;
+  height: 19px;
+  accent-color: var(--petrol);
+}
+.patients .danger,
+.patients [role='alert'] {
+  color: var(--critical);
+}
+.demo {
+  margin-top: 24px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.templates {
+  flex-wrap: wrap;
+}
+.chairform button {
+  min-height: 52px;
+  font-size: 18px;
+}
+.chairform textarea {
+  font-size: 21px !important;
+}
+.patients table {
+  border-collapse: collapse;
+  width: 100%;
+  margin-block: 16px;
+}
+.patients td,
+.patients th {
+  border-bottom: 1px solid var(--line);
+  padding: 10px 4px;
+  text-align: right;
+  font-size: 15px;
+  font-weight: 450;
+}
+.patients th {
+  font-weight: 600;
+}
+.patients table :first-child:is(th, td) {
+  text-align: left;
+}
+.presentation {
+  padding-block: 40px;
+}
+.presentation h1 {
+  font-size: 44px;
+}
+.presentation .indices {
+  margin: 36px 0;
+}
+.presentation .indices b {
+  font-size: 44px;
+}
+.presentation .indices span {
+  font-size: 18px;
+}
+@media (hover: hover) {
+  .patients :is(.person, .dated, .link, .sidebar a, .sidebar button):hover {
+    background: var(--sage);
+  }
+  .patients .primary:hover {
+    background: color-mix(in srgb, var(--petrol) 90%, var(--ink));
+  }
+}
+@media (max-width: 1300px) {
+  .patients {
+    grid-template-columns: 170px 284px minmax(0, 1fr);
+    --pad: 22px;
+  }
+  .sidebar .wordmark {
+    font-size: 16px;
+    gap: 5px;
+  }
+  .spread {
+    grid-template-columns: minmax(0, 1fr) 226px;
+    gap: 16px;
+  }
+  .reference {
+    padding-left: 14px;
+  }
+}
+@media (max-width: 1099px) {
+  .patients {
+    display: block;
+    --pad: 26px;
+  }
+  .sidebar {
+    height: 64px;
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 1;
+    border: 0;
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+    padding: 0;
+  }
+  .sidebar nav {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    height: 100%;
+  }
+  .sidebar :is(a, button) {
+    justify-content: center;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 14px;
+    padding: 0;
+  }
+  .sidebar [aria-current='page'] {
+    background: transparent;
+  }
+  .sidebar .lab,
+  .sidebar .theme,
+  .sidebar .wordmark,
+  .idle,
+  .patients[data-open='true'] .book,
+  .patients[data-open='false'] .record {
+    display: none;
+  }
+  .book,
+  .record {
+    height: calc(100dvh - 64px);
+  }
+  .book {
+    border: 0;
+  }
+  .bookTop {
+    padding-inline: var(--pad);
+  }
+  .directory {
+    padding-inline: calc(var(--pad) - 10px);
+  }
+  .directory .person {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    min-height: 68px;
+  }
+  .person > span + span {
+    margin: 0;
+    justify-content: space-between;
+  }
+  .person small {
+    margin-right: 18px;
+  }
+  .record header {
+    padding-top: 6px;
+  }
+}
+@media (max-width: 759px) {
+  .patients {
+    --pad: 18px;
+  }
+  .bookTop {
+    padding-top: 10px;
+  }
+  .bookTop h1 {
+    font-size: 29px;
+  }
+  .find {
+    margin-top: 9px;
+  }
+  .directory .person {
+    display: block;
+    padding-block: 12px;
+  }
+  .person > span + span {
+    justify-content: flex-start;
+    margin-top: 4px;
+  }
+  .person small {
+    margin: 0;
+  }
+  .bookTop .theme {
+    font-size: 14px;
+  }
+  .bookTop .theme svg {
+    display: none;
+  }
+  .sidebar nav :is(a, button) {
+    font-size: 13px;
+  }
+  .spread {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
+  .reference {
+    border: 0;
+    padding: 0;
+  }
+  .tools {
+    gap: 13px;
+    font-size: 15px;
+  }
+  .identity {
+    margin: 6px 0 14px;
+    display: block;
+  }
+  .identity h1 {
+    font-size: 33px;
+  }
+  .meta {
+    font-size: 15px;
+    margin-top: 4px;
+    gap: 4px 10px;
+  }
+  .risk {
+    padding: 9px 10px;
+    align-items: flex-start;
+    font-size: 15px;
+  }
+  .risk svg {
+    margin-top: 2px;
+  }
+  .risk span {
+    display: grid;
+  }
+  .record header {
+    padding-bottom: 14px;
+  }
+  .chair {
+    width: 100%;
+    margin-top: 14px;
+  }
+  .story section > .row {
+    padding-block: 4px;
+  }
+  .dated {
+    grid-template-columns: 57px minmax(0, 1fr) 16px;
+    gap: 10px;
+    padding-block: 14px;
+  }
+  .dated strong,
+  .dated b {
+    font-size: 17px;
+  }
+  .memo {
+    margin: 4px 0 0 67px;
+    font-size: 15px;
+  }
+  .upcoming {
+    padding-bottom: 14px;
+  }
+  .patients dialog {
+    padding-inline: 18px;
+  }
+  .patients dialog.full {
+    padding-inline: 18px;
+  }
+  .fields {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .presentation .indices {
+    grid-template-columns: 1fr;
+  }
+  .presentation .indices svg {
+    height: 68px;
+  }
+}
+@media (max-width: 360px) {
+  .fields {
+    grid-template-columns: 1fr;
+  }
+  .tools {
+    gap: 6px;
+  }
+  .tools svg:not(:only-child) {
+    display: none;
+  }
+}
+.record header {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: 12px;
+}
+.record header :is(.tools, .risk) {
+  grid-column: 1/-1;
+}
+.identity {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+}
+.identity .study {
+  float: left;
+  width: 70px;
+  margin: 6px 12px 0 0;
+}
+.quick {
+  grid-area: 2/2;
+}
+.patients .mobile-files {
+  display: none;
+}
+.record {
+  scroll-padding-top: 96px;
+}
+.pin {
+  position: sticky;
+  top: 0;
+  height: 0;
+  z-index: 1;
+}
+.pin button {
+  width: 100%;
+  padding: 8px 0;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  justify-content: space-between;
+}
+.pin small {
+  color: var(--critical);
+  font-weight: 550;
+}
+.dialogHead .subject {
+  padding: 5px 0 0;
+  font-size: 15px;
+}
+.dialogHead .subject strong {
+  font-size: 16px;
+}
+.patients dialog {
+  scroll-padding: 125px 0 90px;
+}
+.patients form > div > .primary {
+  width: 100%;
+}
+.patients dialog:has(.chairform) {
+  padding-bottom: 0;
+}
+.chairform .savebar {
+  position: sticky;
+  bottom: 0;
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+  padding: 10px 0 max(12px, env(safe-area-inset-bottom));
+}
+.chairform summary {
+  cursor: pointer;
+  line-height: 44px;
+  color: var(--petrol);
+  font-weight: 550;
+}
+.chairform details {
+  border-bottom: 1px solid var(--line);
+}
+.chairform details p {
+  white-space: pre-line;
+}
+.patients dialog .demo {
+  margin: 0;
+  padding: 12px 0;
+}
+.identity h1 {
+  text-wrap: balance;
+}
+.presentation .indices {
+  gap: 40px;
+  margin-top: 12px;
+}
+.indices svg {
+  max-height: 68px;
+}
+.file-browser .file-bar select[aria-label] {
+  flex: 1;
+  min-width: 140px;
+}
+@media (max-width: 759px) {
+  .record header {
+    display: block;
+  }
+  .quick {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    margin-top: 12px;
+  }
+  .quick .chair {
+    flex: 1;
+    margin: 0;
+  }
+  .patients .mobile-files {
+    display: flex;
+    padding-inline: 5px;
+  }
+  .presentation .indices {
+    gap: 16px;
+  }
+}

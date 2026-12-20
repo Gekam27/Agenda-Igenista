@@ -4,7 +4,7 @@ Questa è la direzione visiva condivisa da Codex e Claude Code. Vale per le nuov
 
 ## Fondamento approvato
 
-Il concept C di [Oggi](design/oggi.md) stabilisce l’identità Nordic Clinical. Usare la palette in entrambi i temi, la composizione editoriale con margine orario e superfici sobrie. La densità segue il lavoro e lo spazio disponibile. Su desktop usare navigazione dedicata ed elenco con pannello contestuale. Quando manca spazio, mantenere il contesto con un foglio temporaneo. Adattare i moduli fino alla pagina intera sul telefono. Le esplorazioni restano nel laboratorio fino ad autorizzazione esplicita per la produzione.
+I riferimenti visivi approvati sono il concept C di [Oggi](design/oggi.md) e [Agenda Refinement](design/agenda.md). Mantenere la selezione distinta dal colore degli studi, i controlli contestuali e la navigazione inferiore su telefono. Usare la palette in entrambi i temi, la composizione editoriale con margine orario e superfici sobrie. La densità segue il lavoro e lo spazio disponibile. Su desktop usare navigazione dedicata ed elenco con pannello contestuale. Quando manca spazio, mantenere il contesto con un foglio temporaneo. Adattare i moduli fino alla pagina intera sul telefono. Le esplorazioni restano nel laboratorio fino ad autorizzazione esplicita per la produzione.
 
 ## L’agenda come riferimento
 
