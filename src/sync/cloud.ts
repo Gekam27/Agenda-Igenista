@@ -168,6 +168,11 @@ export async function supabaseRemote(): Promise<SyncRemote> {
       )
       fail(error)
     },
+    async getRecord(tbl, id) {
+      const { data, error } = await sb.from('records').select('tbl, id, updated_at, deleted, payload, rev').eq('tbl', tbl).eq('id', id).maybeSingle()
+      fail(error)
+      return data ? { tbl: data.tbl, id: data.id, updatedAt: data.updated_at, deleted: data.deleted, payload: data.payload, rev: Number(data.rev) } : undefined
+    },
     async pull(after, limit) {
       const { data, error } = await sb
         .from('records')
@@ -198,6 +203,12 @@ export async function supabaseRemote(): Promise<SyncRemote> {
     async removeBlobs(paths) {
       const { error } = await photos().remove(paths)
       fail(error)
+    },
+    async listBlobs(prefix) {
+      const { data, error } = await photos().list(prefix, { limit: 1000 })
+      fail(error)
+      // Le cartelle tornano con id null; i file con updated_at.
+      return (Array.isArray(data) ? data : []).map((e) => ({ name: e.name, folder: e.id === null, updatedAt: e.updated_at ?? undefined }))
     },
   }
 }

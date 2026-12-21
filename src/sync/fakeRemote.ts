@@ -1,10 +1,14 @@
-import { SYNC_PROTOCOL, type RemoteRecord, type RemoteVault, type SyncRemote } from './engine'
+import { SYNC_PROTOCOL, type BlobEntry, type RemoteRecord, type RemoteVault, type SyncRemote } from './engine'
 
 /** Cloud finto in memoria con le stesse regole del server (solo per i test). */
 export class FakeCloud {
   vault: RemoteVault | null = null
   records = new Map<string, RemoteRecord>()
   blobs = new Map<string, Uint8Array<ArrayBuffer>>()
+  /** Ora dell'ultimo caricamento di ogni file (come updated_at di Supabase Storage). */
+  blobTimes = new Map<string, string>()
+  /** Orologio del server (di default quello del test): per simulare telefoni con l'ora sbagliata. */
+  now: () => number = () => Date.now()
   private rev = 0
   /** Se impostato, il cloud rifiuta le altre tabelle come il vincolo records_tbl_check. */
   allowedTables?: string[]
@@ -43,9 +47,30 @@ export class FakeCloud {
           .sort((a, b) => a.rev - b.rev)
           .slice(0, limit)
           .map((r) => ({ ...r })),
-      putBlob: async (p, b) => void this.blobs.set(p, new Uint8Array(b)),
+      putBlob: async (p, b) => {
+        this.blobs.set(p, new Uint8Array(b))
+        this.blobTimes.set(p, new Date(this.now()).toISOString())
+      },
       getBlob: async (p) => this.blobs.get(p),
-      removeBlobs: async (ps) => ps.forEach((p) => this.blobs.delete(p)),
+      getRecord: async (tbl, id) => {
+        const r = this.records.get(`${tbl}:${id}`)
+        return r ? { ...r } : undefined
+      },
+      removeBlobs: async (ps) =>
+        ps.forEach((p) => {
+          this.blobs.delete(p)
+          this.blobTimes.delete(p)
+        }),
+      listBlobs: async (prefix) => {
+        const out = new Map<string, BlobEntry>()
+        for (const p of this.blobs.keys()) {
+          if (!p.startsWith(`${prefix}/`)) continue
+          const rest = p.slice(prefix.length + 1).split('/')
+          if (rest.length > 1) out.set(rest[0], { name: rest[0], folder: true })
+          else out.set(rest[0], { name: rest[0], folder: false, updatedAt: this.blobTimes.get(p) })
+        }
+        return [...out.values()]
+      },
     }
   }
 }

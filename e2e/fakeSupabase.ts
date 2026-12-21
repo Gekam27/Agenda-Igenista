@@ -132,6 +132,7 @@ export function fakeSupabase() {
       }
       return json(route, 201, undefined)
     }
+    if (path.startsWith('/storage/v1/object/list/')) return json(route, 200, [])
     if (path.startsWith('/storage/v1/')) return json(route, 200, {})
     return json(route, 404, { message: `finto supabase: ${method} ${path} non gestito` })
   }
