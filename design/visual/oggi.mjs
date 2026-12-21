@@ -33,7 +33,7 @@ try {
     })
     for (const theme of ['light', 'dark'])
       for (const v of ['a', 'b', 'c']) {
-        await page.goto(origin + '/?oggi=' + v + '&theme=' + theme)
+        await page.goto(origin + '/?legacyChair&oggi=' + v + '&theme=' + theme)
         await page.locator('.oggi.' + v).waitFor()
         await page.evaluate(() => document.fonts.ready)
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
@@ -142,7 +142,7 @@ try {
     await page.close()
   }
   const compare = await browser.newPage({ viewport: { width: 1440, height: 1060 } })
-  await compare.goto(origin + '/?oggi=compare')
+  await compare.goto(origin + '/?legacyChair&oggi=compare')
   for (const d of ['mobile', 'desktop', 'tablet']) {
     await compare.getByRole('button', { name: d, exact: true }).click()
     for (const name of ['Nordic Editorial', 'Nordic Precision', 'Nordic Clinical']) {

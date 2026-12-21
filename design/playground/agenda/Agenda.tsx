@@ -1,3 +1,5 @@
+import { enterSeat } from '../chair/context'
+import { bookingContext } from '../chair/booking'
 import { useEffect, useState, useRef, type CSSProperties, type ReactNode } from 'react'
 import { palette } from '../specimens'
 import { Icon, Wordmark } from '../oggi/Icon'
@@ -83,7 +85,7 @@ function Details({ b, edit, close }: { b: Booking; edit: () => void; close: () =
         </button>
       </div>
       <h2>{p.name}</h2>
-      <p>{p.birth.split('-').reverse().join('/')}</p>
+      <p>{p.birth ? p.birth.split('-').reverse().join('/') : 'Nascita non registrata'}</p>
       {p.warning && (
         <div className="risk">
           <Icon name="alert" size={18} />
@@ -103,6 +105,17 @@ function Details({ b, edit, close }: { b: Booking; edit: () => void; close: () =
       </div>
       <strong>{treatment(b)}</strong>
       {b.notes && <p className="notes">{b.notes}</p>}
+      {b.status === 'previsto' && b.date === today && (
+        <button
+          className="primary chair-access"
+          onClick={() => {
+            close()
+            enterSeat(bookingContext(b), new URLSearchParams(location.search).get('theme') === 'dark')
+          }}
+        >
+          In poltrona <Icon name="arrow" size={18} />
+        </button>
+      )}
       <button className="primary" onClick={edit}>
         <Icon name="edit" size={18} />
         Modifica appuntamento

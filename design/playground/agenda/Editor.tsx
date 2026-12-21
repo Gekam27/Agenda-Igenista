@@ -11,7 +11,7 @@ type Props = {
   remove: () => void
 }
 
-const printDate = (iso: string) => iso.split('-').reverse().join('/')
+const printDate = (iso: string) => (!iso ? 'Nascita non registrata' : iso.split('-').reverse().join('/'))
 
 export function Editor({ initial, items, close, save, remove }: Props) {
   const ref = useRef<HTMLDialogElement>(null)

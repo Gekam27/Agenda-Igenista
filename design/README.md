@@ -20,6 +20,7 @@ Apri [il laboratorio](http://127.0.0.1:5184/). I pulsanti in alto limitano la la
 | [Colori](http://127.0.0.1:5184/?section=color&theme=dark&device=tablet) | Alterna i temi e osserva le coppie per azioni e avvisi. |
 | [Spazi e superfici](http://127.0.0.1:5184/?section=space&theme=light&device=desktop) | Confronta in scala reale misure, raggi e piani. |
 | [Componenti](http://127.0.0.1:5184/?section=components&theme=dark&device=mobile) | Seleziona uno studio, modifica un promemoria fittizio, spunta e ripristina il modulo. Al cambio di sezione si perdono le prove. |
+| [In poltrona](http://127.0.0.1:5184/?poltrona=p0) | [Diario di seduta, revisione e trasferimento simulato](chair.md) |
 | [Pazienti](http://127.0.0.1:5184/?pazienti) | [Cartella clinica, prove e confronto con Alba](patients.md) |
 | [Agenda](http://127.0.0.1:5184/?agenda) | [Prova di calendario e gestione appuntamenti](agenda.md) |
 | [Oggi A, B e C](http://127.0.0.1:5184/?oggi=compare) | [Confronta le tre proposte](oggi.md) con lo stesso [giorno di prova](playground/oggi/day.ts). |

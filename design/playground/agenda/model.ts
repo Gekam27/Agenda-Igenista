@@ -1,3 +1,4 @@
+import { records } from '../patients/data'
 export type Booking = {
   id: string
   date: string
@@ -32,16 +33,34 @@ export const clock = (n: number) => pad(Math.floor(n / 60)) + ':' + pad(n % 60)
 export const shift = (d: string, n: number) =>
   new Date(Date.parse(d) + 86400000 * n).toISOString().slice(0, 10)
 export const fixed = (d: string) => ['', '1', '2', '1', '2', '1', '', ''][new Date(d).getUTCDay()]
+// Corrispondenza esplicita per ID, compresi i due omonimi Sala.
+const shared: Record<number, number> = {
+  0: 9,
+  1: 6,
+  2: 3,
+  4: 0,
+  5: 5,
+  6: 2,
+  7: 10,
+  8: 12,
+  15: 8,
+  22: 4,
+  25: 11,
+}
 export const people =
   'Elisa Riva|Andrea Moretti|Luca Conti|Silvia Galli|Marta Bellini|Bianca Maria De Santis|Pietro Colombo|Anna Sala|Enrico Villa|Lucia Rizzi|Chiara Costa|Carlo Ricci|Alba Neri|Miriam Ferri|Livia Serra|Marco Rinaldi|Alessia Marchetti|Nadia Greco|Paola Fontana|Dario Gatti|Edoardo Leoni|Bruno Serra|Sara Dalla Costa|Nicola Verdi|Diana Bassi|Anna Sala'
     .split('|')
-    .map((name, i) => ({
-      name,
-      id: String(i),
-      birth: 1970 + i + '-03-' + pad(i + 1),
-      studioId: i < 9 || i > 20 ? '1' : '2',
-      warning: i === 4 ? 'Allergia al lattice' : i === 6 ? 'Allergia alla clorexidina' : undefined,
-    }))
+    .map((name, i) => {
+      const record = records[shared[i]]
+      return {
+        record,
+        name: record ? record.firstName + ' ' + record.lastName : name,
+        id: String(i),
+        birth: record?.birthDate ?? 1970 + i + '-03-' + pad(i + 1),
+        studioId: i < 9 || i > 20 ? '1' : '2',
+        warning: i === 4 ? 'Allergia al lattice' : i === 6 ? 'Allergia alla clorexidina' : undefined,
+      }
+    })
 // Data, ora e stati sono deterministici. Nessun accesso all’archivio.
 export const bookings: Booking[] = []
 const slots = [
@@ -63,7 +82,7 @@ slots.forEach((times, i) =>
     const date = shift(today, i - 2),
       patientId = String(ids[i][j]),
       id = i + '-' + j
-    const treatmentTypeId = String(id === '2-2' ? 0 : id === '2-3' ? 2 : (i + j) % 3)
+    const treatmentTypeId = String(id === '2-2' ? 1 : id === '2-3' ? 2 : (i + j) % 3)
     bookings.push({
       id,
       date,

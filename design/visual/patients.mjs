@@ -44,7 +44,7 @@ try {
           animations: 'disabled',
         })
       }
-      await page.goto(origin + '/?pazienti&list&theme=' + theme)
+      await page.goto(origin + '/?pazienti&legacyChair&list&theme=' + theme)
       await q('.person').first().waitFor()
       assert.equal(await q('.person').count(), 13)
       await shot('list')

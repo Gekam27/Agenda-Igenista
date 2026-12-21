@@ -37,7 +37,7 @@ export function Explore() {
       </div>
       <div className="pair">
         {(['a', 'b', 'c'] as const).map((v) => {
-          const url = '?oggi=' + v + '&theme=' + (dark ? 'dark' : 'light')
+          const url = '?legacyChair&oggi=' + v + '&theme=' + (dark ? 'dark' : 'light')
           return (
             <section key={v} style={{ width: width * scale }}>
               <a href={url} target="_blank" rel="noreferrer">

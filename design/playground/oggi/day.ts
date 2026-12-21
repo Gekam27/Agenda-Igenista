@@ -1,7 +1,9 @@
 // Un solo copione per entrambe le proposte. Lunedì 14 dicembre 2026, ore 08:45.
 export const studio = { name: 'Studio Porta Venezia', address: 'Via Melzo 18, Milano', number: 1 }
 export const day = '2026-12-14'
-export const now = '08:45'
+const params = new URLSearchParams(location.search)
+export const chairDay = params.get('oggi') === 'c' && !params.has('legacyChair')
+export const now = chairDay ? '10:30' : '08:45'
 export const owner = 'Giulia'
 
 export type Visit = {

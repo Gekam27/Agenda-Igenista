@@ -1,3 +1,4 @@
+import { enterSeat, patientContext, chairPatients } from '../chair/context'
 import { useCallback, useLayoutEffect, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Icon, Wordmark } from '../oggi/Icon'
 import { palette } from '../specimens'
@@ -237,7 +238,7 @@ function Card({
   )
 }
 export function Patients() {
-  const [items, set] = useState(records)
+  const [items, set] = useState(params.has('legacyChair') ? records : chairPatients)
   const [dark, toggle] = useState(params.get('theme') === 'dark')
   const [filter, scope] = useState('')
   const [query, search] = useState('')
@@ -246,8 +247,13 @@ export function Patients() {
   const [id, choose] = useState(params.get('card') === '1' ? 'p0' : '')
   const [action, open] = useState<Action>()
   const [nav, preview] = useState('')
+  const [chooseAppointment, showAppointments] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const active = items.find((p) => p.id === id)
+  const scheduled =
+    active?.appointments
+      .filter((a) => a.date === today && a.status === 'Previsto')
+      .sort((a, b) => a.time.localeCompare(b.time)) ?? []
   const results = items
     .filter(
       (p) =>
@@ -480,12 +486,51 @@ export function Patients() {
         </div>
       </section>
       {active ? (
-        <Card key={id} p={active} wide={wide} back={back} open={open} />
+        <Card
+          key={id}
+          p={active}
+          wide={wide}
+          back={back}
+          open={(a) => {
+            if (a.type === 'poltrona' && !params.has('legacyChair')) {
+              if (scheduled.length > 1) showAppointments(true)
+              else enterSeat(patientContext(active), dark)
+            } else open(a)
+          }}
+        />
       ) : (
         <div className="idle">
           <h2>{results.length ? 'Seleziona un paziente' : 'Nessuna cartella selezionata'}</h2>
           <p>Verifica la data di nascita e lo studio prima di aprire la cartella.</p>
         </div>
+      )}
+      {chooseAppointment && active && (
+        <Dialog title="Quale seduta di oggi?" close={() => showAppointments(false)}>
+          <p>
+            {active.firstName} {active.lastName} · {dateText(active.birthDate)}
+          </p>
+          {scheduled.map((a) => (
+            <button
+              key={a.id}
+              className="link"
+              onClick={() => {
+                showAppointments(false)
+                enterSeat(patientContext({ ...active, appointments: [a] }), dark)
+              }}
+            >
+              {a.time} · {a.treatment} · {practices[+a.studioId - 1]}
+            </button>
+          ))}
+          <button
+            className="link"
+            onClick={() => {
+              showAppointments(false)
+              enterSeat(patientContext({ ...active, appointments: [] }), dark)
+            }}
+          >
+            Senza appuntamento
+          </button>
+        </Dialog>
       )}
       {action && (
         <Tools

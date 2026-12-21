@@ -214,3 +214,14 @@
     gap: 6px;
   }
 }
+
+.agenda .detail .chair-access {
+  color: var(--onPetrol);
+  background: var(--petrol);
+}
+.agenda .detail .chair-access + .primary {
+  margin-top: 6px;
+  color: var(--petrol);
+  background: transparent;
+  border: 0;
+}

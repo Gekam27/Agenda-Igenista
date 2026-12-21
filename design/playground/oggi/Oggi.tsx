@@ -1,7 +1,10 @@
+import { bookingContext, chairVisits, schedule as chairSchedule } from '../chair/booking'
+import { enterSeat, localDate } from '../chair/context'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { palette } from '../specimens'
 import {
   cap,
+  chairDay,
   dateOf,
   dateTitle,
   end,
@@ -103,8 +106,11 @@ export function Oggi({ variant, dark }: { variant: 'a' | 'b' | 'c'; dark: boolea
   const inspect = clinical && wide
   const a = variant === 'a' || (clinical && !wide)
   const [week, setWeek] = useState(false)
-  const [offset, setOffset] = useState(0)
-  const [days, setDays] = useState<Record<number, Visit[]>>({ 0: today, 1: tomorrow })
+  const base = chairDay ? 2 : 0
+  const [offset, setOffset] = useState(base)
+  const [days, setDays] = useState<Record<number, Visit[]>>((): Record<number, Visit[]> =>
+    chairDay ? { 2: chairVisits() } : { 0: today, 1: tomorrow },
+  )
   const [checks, setChecks] = useState<string[]>([])
   const [selected, setSelected] = useState('')
   const [panel, setPanel] = useState<Panel>()
@@ -116,7 +122,7 @@ export function Oggi({ variant, dark }: { variant: 'a' | 'b' | 'c'; dark: boolea
   const visits = days[offset] ?? []
   const active = visits.filter((v) => v.status !== 'annullato')
   const cancelled = visits.filter((v) => v.status === 'annullato')
-  const next = offset === 0 ? active.find((v) => !v.status && end(v) > now) : undefined
+  const next = offset === base ? active.find((v) => !v.status && end(v) > now) : undefined
   const visit = active.find((v) => v.id === selected) ?? next ?? active[0]
   const tasks = active.filter((v) => v.task)
   const remaining = tasks.filter((v) => !checks.includes(offset + v.id))
@@ -177,6 +183,36 @@ export function Oggi({ variant, dark }: { variant: 'a' | 'b' | 'c'; dark: boolea
     window.scrollTo(0, 0)
   }
   function open(p: Panel, v?: Visit) {
+    if (chairDay && p === 'In poltrona' && v) {
+      const booking = chairSchedule.find((b) => b.id === v.id)
+      const known = booking && bookingContext(booking)
+      stop()
+      close()
+      const patient =
+        known?.name === v.name
+          ? known
+          : {
+              id: 'oggi-' + v.id,
+              name: v.name,
+              birth: '',
+              studio: 'Porta Venezia',
+              warning: 'Identità da verificare',
+              allergy: '',
+              previous: '',
+              memo: '',
+              appointment: v.id,
+            }
+      enterSeat(
+        {
+          ...patient,
+          time: v.time,
+          treatment: v.treatment,
+          date: localDate(dateOf(offset).toISOString().slice(0, 10)),
+        },
+        dark,
+      )
+      return
+    }
     if (v) setSelected(v.id)
     setError('')
     setPanel(p)
@@ -202,7 +238,7 @@ export function Oggi({ variant, dark }: { variant: 'a' | 'b' | 'c'; dark: boolea
         <button
           key={label}
           aria-current={label === 'Oggi' ? 'page' : undefined}
-          onClick={() => (label === 'Oggi' ? go(0) : open(label))}
+          onClick={() => (label === 'Oggi' ? go(base) : open(label))}
         >
           <Icon name={tabs[label]} />
           {label}
@@ -222,7 +258,7 @@ export function Oggi({ variant, dark }: { variant: 'a' | 'b' | 'c'; dark: boolea
       <button aria-label="Giorno prima" onClick={() => go(offset - 1)}>
         <Icon name="left" size={18} />
       </button>
-      {offset !== 0 && <button onClick={() => go(0)}>Oggi</button>}
+      {offset !== base && <button onClick={() => go(base)}>Oggi</button>}
       <button aria-label="Giorno dopo" onClick={() => go(offset + 1)}>
         <Icon name="right" size={18} />
       </button>
@@ -240,7 +276,7 @@ export function Oggi({ variant, dark }: { variant: 'a' | 'b' | 'c'; dark: boolea
   const heading = (
     <div className="title">
       <div className="greeting">
-        {offset === 0 ? 'Buongiorno, ' + owner : offset === 1 ? 'Domani' : 'Il giornale'}
+        {offset === base ? 'Buongiorno, ' + owner : offset === base + 1 ? 'Domani' : 'Il giornale'}
       </div>
       <div className="headline">
         <h1>{dateTitle(offset)}</h1>
@@ -319,7 +355,7 @@ export function Oggi({ variant, dark }: { variant: 'a' | 'b' | 'c'; dark: boolea
   )
   const more = (
     <div className="extras">
-      {offset === 0 && (
+      {offset === base && (
         <section>
           <h2>Scadenze di lavoro</h2>
           <button onClick={() => open('Scadenze di lavoro')}>
@@ -630,6 +666,8 @@ export function Oggi({ variant, dark }: { variant: 'a' | 'b' | 'c'; dark: boolea
                   time: String(fields.get('time')),
                   duration: Number(fields.get('duration')),
                 }
+                if (chairDay && edit && edit.name !== row.name)
+                  return setError('Per cambiare persona crea un appuntamento distinto.')
                 if (!row.name || !row.treatment || minutes(row.time) + row.duration >= 1440)
                   return setError('Controlla i campi e la fine della seduta.')
                 if (active.some((v) => v.id !== row.id && row.time < end(v) && end(row) > v.time))
