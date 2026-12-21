@@ -1,0 +1,1481 @@
+{
+ "descrizione": "Casi di test sintetici (nessun dato reale) per la riorganizzazione delle note In poltrona. 'attesi' = comportamento richiesto al nuovo sistema (43 casi annotati). 'misurati_21_12_2026' = tutti gli 83 ingressi con l'uscita reale di tidyDictation e tidyNotes su main (aadc274).",
+ "attesi": [
+  {
+   "id": "T01",
+   "input": "Sensibilità al freddo settore inferiore. Controllare il 36 alla prossima seduta. Non utilizza lo scovolino. Indice di placca diciotto per cento. Richiamo tra quattro mesi.",
+   "expected": [
+    {
+     "section": "riferito",
+     "mustKeep": [
+      "Sensibilità al freddo",
+      "settore inferiore"
+     ]
+    },
+    {
+     "section": "promemoria",
+     "mustKeep": [
+      "Controllare il 36"
+     ],
+     "mustFlag": [
+      "dente:36"
+     ]
+    },
+    {
+     "section": "riferito|osservazioni",
+     "mustKeep": [
+      "Non",
+      "scovolino"
+     ],
+     "mustFlag": [
+      "negazione"
+     ]
+    },
+    {
+     "section": "indici",
+     "mustKeep": [
+      "diciotto per cento"
+     ],
+     "mustFlag": [
+      "numero:18%"
+     ],
+     "proposedField": {
+      "plaqueIndex": 18
+     }
+    },
+    {
+     "section": "richiamo",
+     "mustFlag": [
+      "numero:4 mesi"
+     ],
+     "proposedField": {
+      "nextRecall": "+4m"
+     }
+    }
+   ],
+   "current": "Quadro: Sensibilità…, Indice di placca diciotto per cento | Consigli: Non utilizza lo scovolino | Prossima: Controllare il 36…, Richiamo tra 4 mesi"
+  },
+  {
+   "id": "T03",
+   "input": "indice di placca 1 8 per cento",
+   "expected": [
+    {
+     "section": "indici",
+     "mustFlag": [
+      "numero_sospetto"
+     ],
+     "noNormalize": true
+    }
+   ],
+   "current": "Indice di placca 1 **8%**"
+  },
+  {
+   "id": "T05",
+   "input": "tasca di sei millimetri sul trentasei",
+   "expected": [
+    {
+     "section": "osservazioni",
+     "mustFlag": [
+      "numero:6 mm",
+      "dente:36"
+     ]
+    }
+   ],
+   "current": "Altre note: Tasca di 6 mm sul trentasei"
+  },
+  {
+   "id": "T06",
+   "input": "tasca sul dente uno sei di cinque millimetri",
+   "expected": [
+    {
+     "section": "osservazioni",
+     "mustFlag": [
+      "dente:16(proposto)",
+      "numero:5 mm"
+     ]
+    }
+   ],
+   "current": "Altre note: Tasca sul dente uno sei di 5 mm"
+  },
+  {
+   "id": "T07",
+   "input": "tasca di quattro virgola cinque millimetri",
+   "expected": [
+    {
+     "section": "osservazioni",
+     "mustFlag": [
+      "numero:4,5 mm"
+     ]
+    }
+   ],
+   "current": "Altre note: Tasca di quattro, **5 mm**"
+  },
+  {
+   "id": "T08",
+   "input": "non sanguina al sondaggio",
+   "expected": [
+    {
+     "section": "osservazioni",
+     "mustKeep": [
+      "non sanguina"
+     ],
+     "mustFlag": [
+      "negazione"
+     ]
+    }
+   ],
+   "current": "Quadro: Non sanguina al sondaggio"
+  },
+  {
+   "id": "T09",
+   "input": "nessun sanguinamento al sondaggio",
+   "expected": [
+    {
+     "section": "osservazioni",
+     "mustFlag": [
+      "negazione"
+     ],
+     "boldIncludesNegation": true
+    }
+   ],
+   "current": "Quadro: Nessun **sanguinamento** al sondaggio"
+  },
+  {
+   "id": "T11",
+   "input": "tasca 5 millimetri zona 46 anzi 4 millimetri non 5",
+   "expected": [
+    {
+     "section": "osservazioni",
+     "mustFlag": [
+      "correzione",
+      "numero:5 mm",
+      "numero:4 mm"
+     ],
+     "warning": "correzione da confermare"
+    }
+   ],
+   "current": "Altre note: Tasca 5 mm zona 46 anzi 4 mm non 5"
+  },
+  {
+   "id": "T12",
+   "input": "tasca di 5 mm sul 36 no aspetta, il 46",
+   "expected": [
+    {
+     "section": "osservazioni",
+     "mustFlag": [
+      "correzione",
+      "dente:36",
+      "dente:46"
+     ]
+    }
+   ],
+   "current": "Altre note: Tasca di 5 mm sul 36 no aspetta, il 46"
+  },
+  {
+   "id": "T13",
+   "input": "controllare il punto di contatto tra 36 e 37",
+   "expected": [
+    {
+     "section": "promemoria",
+     "mustKeep": [
+      "punto di contatto"
+     ],
+     "items": 1
+    }
+   ],
+   "current_dict": "Altre note: Controllare il / Di contatto tra 36 e 37"
+  },
+  {
+   "id": "T14",
+   "input": "fatto notare al paziente il sanguinamento",
+   "expected": [
+    {
+     "section": "domiciliari|osservazioni",
+     "notSection": "prestazioni"
+    }
+   ],
+   "current": "Trattamento eseguito"
+  },
+  {
+   "id": "T17",
+   "input": "forse una carie sul 26, sembra una macchia",
+   "expected": [
+    {
+     "section": "osservazioni",
+     "mustFlag": [
+      "incertezza:forse",
+      "incertezza:sembra",
+      "dente:26"
+     ],
+     "noDiagnosis": true
+    }
+   ],
+   "current": "Quadro: Forse una **carie** sul 26, sembra una macchia"
+  },
+  {
+   "id": "T18",
+   "input": "nessun sanguinamento. Sanguinamento al sondaggio diffuso.",
+   "expected": [
+    {
+     "mustFlag": [
+      "contraddizione"
+     ],
+     "items": 2
+    }
+   ],
+   "current": "due righe, nessun avviso"
+  },
+  {
+   "id": "T20",
+   "input": "non ho fatto air polishing perché il paziente ha asma",
+   "expected": [
+    {
+     "section": "osservazioni|promemoria",
+     "mustFlag": [
+      "negazione",
+      "non_eseguito"
+     ],
+     "items": 1,
+     "notSection": "prestazioni"
+    }
+   ],
+   "current": "Quadro: Il paziente ha asma | Trattamento eseguito: Non ho fatto air polishing perché"
+  },
+  {
+   "id": "T22",
+   "input": "sanguinamento al sondaggio. Non sanguinamento al sondaggio.",
+   "expected": [
+    {
+     "items": 2,
+     "mustFlag": [
+      "contraddizione"
+     ]
+    }
+   ],
+   "current": "solo 'Non sanguinamento al sondaggio' (positivo eliminato)"
+  },
+  {
+   "id": "T23",
+   "input": "richiamo tra quattro mesi anzi tre mesi",
+   "expected": [
+    {
+     "section": "richiamo",
+     "mustFlag": [
+      "correzione"
+     ],
+     "proposedField": null
+    }
+   ],
+   "current": "Prossima: Richiamo tra 4 mesi anzi 3 mesi"
+  },
+  {
+   "id": "T24",
+   "input": "richiamo tra sedici settimane",
+   "expected": [
+    {
+     "section": "richiamo",
+     "mustFlag": [
+      "numero:16 settimane"
+     ]
+    }
+   ],
+   "current": "invariato, non normalizzato"
+  },
+  {
+   "id": "T28",
+   "input": "tasca di 3 mm sul 36. Tasca di 3 mm sul 46.",
+   "expected": [
+    {
+     "section": "osservazioni",
+     "items": 2
+    }
+   ],
+   "current": "Altre note (2 righe)"
+  },
+  {
+   "id": "T36",
+   "input": "allergia al lattice",
+   "expected": [
+    {
+     "section": "osservazioni",
+     "warning": "proporre Patient.allergies"
+    }
+   ],
+   "current": "Altre note"
+  },
+  {
+   "id": "T37",
+   "input": "paziente in gravidanza, rimandato il fluoro",
+   "expected": [
+    {
+     "notSection": "prestazioni",
+     "mustFlag": [
+      "non_eseguito"
+     ]
+    }
+   ],
+   "current": "Trattamento eseguito"
+  },
+  {
+   "id": "T41",
+   "input": "punto bianco sul 21",
+   "expected": [
+    {
+     "section": "osservazioni",
+     "mustKeep": [
+      "punto bianco"
+     ],
+     "mustFlag": [
+      "dente:21"
+     ]
+    }
+   ],
+   "current_dict": "Altre note: Bianco sul 21"
+  },
+  {
+   "id": "T43",
+   "input": "non presenta tartaro",
+   "expected": [
+    {
+     "section": "osservazioni",
+     "mustKeep": [
+      "non presenta tartaro"
+     ],
+     "items": 1,
+     "mustFlag": [
+      "negazione"
+     ]
+    }
+   ],
+   "current": "Quadro: Tartaro | Altre note: Non presenta"
+  },
+  {
+   "id": "T47",
+   "input": "Richiamo tra quattro mesi. Richiamo tra sei mesi.",
+   "expected": [
+    {
+     "section": "richiamo",
+     "mustFlag": [
+      "contraddizione"
+     ]
+    }
+   ],
+   "current": "due righe, nessun avviso"
+  },
+  {
+   "id": "T48",
+   "input": "controllo tra un mese sul 36 forse da estrarre",
+   "expected": [
+    {
+     "section": "promemoria",
+     "mustFlag": [
+      "incertezza:forse",
+      "dente:36"
+     ],
+     "noDiagnosis": true
+    }
+   ],
+   "current": "Prossima: invariato"
+  },
+  {
+   "id": "T50",
+   "input": "tasca di cinque millimetri e mezzo",
+   "expected": [
+    {
+     "mustFlag": [
+      "numero:5,5 mm"
+     ]
+    }
+   ],
+   "current": "Tasca di **5 mm** e mezzo"
+  },
+  {
+   "id": "T52",
+   "input": "ehm allora dente 4 7 tasca di 6",
+   "expected": [
+    {
+     "section": "osservazioni",
+     "mustFlag": [
+      "dente:47(proposto)",
+      "numero_sospetto:6"
+     ]
+    }
+   ],
+   "current": "Altre note: **Dente 4** 7 tasca di 6"
+  },
+  {
+   "id": "T55",
+   "input": "Prestazioni: detartrasi e lucidatura. Consigliato spazzolino elettrico",
+   "expected": [
+    {
+     "section": "prestazioni",
+     "mustKeep": [
+      "detartrasi",
+      "lucidatura"
+     ]
+    },
+    {
+     "section": "domiciliari"
+    }
+   ],
+   "current": "prefisso 'Prestazioni:' lasciato nel testo"
+  },
+  {
+   "id": "U01",
+   "input": "carie sul 26. Nessuna carie.",
+   "expected": [
+    {
+     "items": 2,
+     "mustFlag": [
+      "contraddizione"
+     ]
+    }
+   ],
+   "current": "due righe, nessun avviso"
+  },
+  {
+   "id": "U02",
+   "input": "placca 1. Placca 18.",
+   "expected": [
+    {
+     "items": 2,
+     "mustFlag": [
+      "contraddizione"
+     ]
+    }
+   ],
+   "current": "solo 'Placca 18'"
+  },
+  {
+   "id": "U03",
+   "input": "tasche di 5 mm sul 36. Anzi 4.",
+   "expected": [
+    {
+     "items": 1,
+     "mustFlag": [
+      "correzione"
+     ]
+    }
+   ],
+   "current": "Quadro: Tasche 5 mm sul 36 | Altre note: Anzi 4"
+  },
+  {
+   "id": "U04",
+   "input": "tasche di 5 mm sul 36. No aspetta, il 46.",
+   "expected": [
+    {
+     "items": 1,
+     "mustFlag": [
+      "correzione",
+      "dente:36",
+      "dente:46"
+     ]
+    }
+   ],
+   "current": "Quadro: …sul 36 | Altre note: No aspetta, il 46"
+  },
+  {
+   "id": "U05",
+   "input": "non si osserva tartaro",
+   "expected": [
+    {
+     "items": 1,
+     "mustFlag": [
+      "negazione"
+     ]
+    }
+   ],
+   "current": "Quadro: Tartaro | Altre: Non si osserva"
+  },
+  {
+   "id": "U06",
+   "input": "non rilevo tasche patologiche",
+   "expected": [
+    {
+     "items": 1,
+     "mustFlag": [
+      "negazione"
+     ]
+    }
+   ],
+   "current": "Quadro: Tasche patologiche | Altre: Non rilevo"
+  },
+  {
+   "id": "U09",
+   "input": "tartaro. Non presenta tartaro.",
+   "expected": [
+    {
+     "items": 2,
+     "mustFlag": [
+      "contraddizione",
+      "negazione"
+     ]
+    }
+   ],
+   "current": "Quadro: Tartaro | Altre: Non presenta"
+  },
+  {
+   "id": "U10",
+   "input": "sanguinamento al sondaggio sul 16 e poi non sul 26",
+   "expected": [
+    {
+     "section": "osservazioni",
+     "mustFlag": [
+      "negazione",
+      "dente:16",
+      "dente:26"
+     ]
+    }
+   ],
+   "current": "Quadro: …sul 16 | Altre: Non sul 26"
+  },
+  {
+   "id": "U13",
+   "input": "non è stato applicato fluoro",
+   "expected": [
+    {
+     "notSection": "prestazioni",
+     "mustFlag": [
+      "non_eseguito"
+     ]
+    }
+   ],
+   "current": "Trattamento eseguito"
+  },
+  {
+   "id": "U14",
+   "input": "il paziente rifiuta il fluoro",
+   "expected": [
+    {
+     "section": "riferito"
+    }
+   ],
+   "current": "Trattamento eseguito"
+  },
+  {
+   "id": "U17",
+   "input": "forse tasca sul 47 da ricontrollare",
+   "expected": [
+    {
+     "section": "promemoria",
+     "mustFlag": [
+      "incertezza:forse",
+      "dente:47"
+     ]
+    }
+   ],
+   "current": "Prossima: invariato"
+  },
+  {
+   "id": "U19",
+   "input": "tasche fino a 6 mm, poi 4 mm dopo la levigatura",
+   "expected": [
+    {
+     "items": 1,
+     "mustFlag": [
+      "numero:6 mm",
+      "numero:4 mm"
+     ]
+    }
+   ],
+   "current": "Quadro: Tasche fino a 6 mm | Trattamento: 4 mm dopo la levigatura"
+  },
+  {
+   "id": "U23",
+   "input": "sanguinamento sul 1. Sanguinamento sul 16.",
+   "expected": [
+    {
+     "items": 2,
+     "mustFlag": [
+      "numero_sospetto:1"
+     ]
+    }
+   ],
+   "current": "solo 'Sanguinamento sul 16'"
+  },
+  {
+   "id": "V01",
+   "input": "Carie. Nessuna carie.",
+   "expected": [
+    {
+     "items": 2,
+     "mustFlag": [
+      "contraddizione"
+     ]
+    }
+   ],
+   "current": "solo 'Nessuna carie'"
+  },
+  {
+   "id": "V02",
+   "input": "Dolore. Non riferisce dolore.",
+   "expected": [
+    {
+     "items": 2,
+     "mustFlag": [
+      "contraddizione"
+     ]
+    }
+   ],
+   "current": "solo 'Non riferisce dolore'"
+  },
+  {
+   "id": "V05",
+   "input": "tasche 5 mm zona 36 e 37 sanguinamento al sondaggio placca scarsa consigliato scovolino non usa il filo prossimo richiamo tra tre mesi",
+   "expected": [
+    {
+     "section": "osservazioni",
+     "count": 3
+    },
+    {
+     "section": "domiciliari",
+     "mustKeep": [
+      "consigliato scovolino"
+     ]
+    },
+    {
+     "section": "riferito|osservazioni",
+     "mustKeep": [
+      "non usa il filo"
+     ]
+    },
+    {
+     "section": "richiamo"
+    }
+   ],
+   "current": "'Consigliato scovolino non usa il filo' fuse in Consigli"
+  }
+ ],
+ "misurati_21_12_2026": [
+  {
+   "id": "T01",
+   "input": "Sensibilità al freddo settore inferiore. Controllare il 36 alla prossima seduta. Non utilizza lo scovolino. Indice di placca diciotto per cento. Richiamo tra quattro mesi.",
+   "dictation": "Sensibilità al freddo settore inferiore. Controllare il 36 alla prossima seduta. Non utilizza lo scovolino. Indice di placca diciotto per cento. Richiamo tra quattro mesi.",
+   "tidy": "**Quadro clinico**\n- Sensibilità al freddo settore inferiore\n- Indice di placca diciotto per cento\n\n**Consigli al paziente**\n- Non utilizza lo scovolino\n\n**Prossima volta**\n- Controllare il 36 alla prossima seduta\n- Richiamo tra **4 mesi**",
+   "tidyAfterDict": "**Quadro clinico**\n- Sensibilità al freddo settore inferiore\n- Indice di placca diciotto per cento\n\n**Consigli al paziente**\n- Non utilizza lo scovolino\n\n**Prossima volta**\n- Controllare il 36 alla prossima seduta\n- Richiamo tra **4 mesi**",
+   "asText": "Quadro clinico: Sensibilità al freddo settore inferiore; Indice di placca diciotto per cento. Consigli al paziente: Non utilizza lo scovolino. Prossima volta: Controllare il 36 alla prossima seduta; Richiamo tra 4 mesi.",
+   "plain": "Quadro clinico\n• Sensibilità al freddo settore inferiore\n• Indice di placca diciotto per cento\n\nConsigli al paziente\n• Non utilizza lo scovolino\n\nProssima volta\n• Controllare il 36 alla prossima seduta\n• Richiamo tra 4 mesi",
+   "idem": true
+  },
+  {
+   "id": "T02",
+   "input": "indice di placca diciotto per cento",
+   "dictation": "Indice di placca diciotto per cento",
+   "tidy": "**Quadro clinico**\n- Indice di placca diciotto per cento",
+   "tidyAfterDict": "**Quadro clinico**\n- Indice di placca diciotto per cento",
+   "asText": "Quadro clinico: Indice di placca diciotto per cento.",
+   "plain": "Quadro clinico\n• Indice di placca diciotto per cento",
+   "idem": true
+  },
+  {
+   "id": "T03",
+   "input": "indice di placca 1 8 per cento",
+   "dictation": "Indice di placca 1 8 per cento",
+   "tidy": "**Quadro clinico**\n- Indice di placca 1 **8%**",
+   "tidyAfterDict": "**Quadro clinico**\n- Indice di placca 1 **8%**",
+   "asText": "Quadro clinico: Indice di placca 1 8%.",
+   "plain": "Quadro clinico\n• Indice di placca 1 8%",
+   "idem": true
+  },
+  {
+   "id": "T04",
+   "input": "indice di placca 18 per cento",
+   "dictation": "Indice di placca 18 per cento",
+   "tidy": "**Quadro clinico**\n- Indice di placca **18%**",
+   "tidyAfterDict": "**Quadro clinico**\n- Indice di placca **18%**",
+   "asText": "Quadro clinico: Indice di placca 18%.",
+   "plain": "Quadro clinico\n• Indice di placca 18%",
+   "idem": true
+  },
+  {
+   "id": "T05",
+   "input": "tasca di sei millimetri sul trentasei",
+   "dictation": "Tasca di sei millimetri sul trentasei",
+   "tidy": "**Altre note**\n- Tasca di **6 mm** sul trentasei",
+   "tidyAfterDict": "**Altre note**\n- Tasca di **6 mm** sul trentasei",
+   "asText": "Altre note: Tasca di 6 mm sul trentasei.",
+   "plain": "Altre note\n• Tasca di 6 mm sul trentasei",
+   "idem": true
+  },
+  {
+   "id": "T06",
+   "input": "tasca sul dente uno sei di cinque millimetri",
+   "dictation": "Tasca sul dente uno sei di cinque millimetri",
+   "tidy": "**Altre note**\n- Tasca sul dente uno sei di **5 mm**",
+   "tidyAfterDict": "**Altre note**\n- Tasca sul dente uno sei di **5 mm**",
+   "asText": "Altre note: Tasca sul dente uno sei di 5 mm.",
+   "plain": "Altre note\n• Tasca sul dente uno sei di 5 mm",
+   "idem": true
+  },
+  {
+   "id": "T07",
+   "input": "tasca di quattro virgola cinque millimetri",
+   "dictation": "Tasca di quattro, cinque millimetri",
+   "tidy": "**Altre note**\n- Tasca di quattro, **5 mm**",
+   "tidyAfterDict": "**Altre note**\n- Tasca di quattro, **5 mm**",
+   "asText": "Altre note: Tasca di quattro, 5 mm.",
+   "plain": "Altre note\n• Tasca di quattro, 5 mm",
+   "idem": true
+  },
+  {
+   "id": "T08",
+   "input": "non sanguina al sondaggio",
+   "dictation": "Non sanguina al sondaggio",
+   "tidy": "**Quadro clinico**\n- Non sanguina al sondaggio",
+   "tidyAfterDict": "**Quadro clinico**\n- Non sanguina al sondaggio",
+   "asText": "Quadro clinico: Non sanguina al sondaggio.",
+   "plain": "Quadro clinico\n• Non sanguina al sondaggio",
+   "idem": true
+  },
+  {
+   "id": "T09",
+   "input": "nessun sanguinamento al sondaggio",
+   "dictation": "Nessun sanguinamento al sondaggio",
+   "tidy": "**Quadro clinico**\n- Nessun **sanguinamento** al sondaggio",
+   "tidyAfterDict": "**Quadro clinico**\n- Nessun **sanguinamento** al sondaggio",
+   "asText": "Quadro clinico: Nessun sanguinamento al sondaggio.",
+   "plain": "Quadro clinico\n• Nessun sanguinamento al sondaggio",
+   "idem": true
+  },
+  {
+   "id": "T10",
+   "input": "placca scarsa, non sanguinamento",
+   "dictation": "Placca scarsa, non sanguinamento",
+   "tidy": "**Quadro clinico**\n- Placca scarsa, non **sanguinamento**",
+   "tidyAfterDict": "**Quadro clinico**\n- Placca scarsa, non **sanguinamento**",
+   "asText": "Quadro clinico: Placca scarsa, non sanguinamento.",
+   "plain": "Quadro clinico\n• Placca scarsa, non sanguinamento",
+   "idem": true
+  },
+  {
+   "id": "T11",
+   "input": "tasca 5 millimetri zona 46 anzi 4 millimetri non 5",
+   "dictation": "Tasca 5 millimetri zona 46 anzi 4 millimetri non 5",
+   "tidy": "**Altre note**\n- Tasca **5 mm** **zona 46** anzi **4 mm** non 5",
+   "tidyAfterDict": "**Altre note**\n- Tasca **5 mm** **zona 46** anzi **4 mm** non 5",
+   "asText": "Altre note: Tasca 5 mm zona 46 anzi 4 mm non 5.",
+   "plain": "Altre note\n• Tasca 5 mm zona 46 anzi 4 mm non 5",
+   "idem": true
+  },
+  {
+   "id": "T12",
+   "input": "tasca di 5 mm sul 36 no aspetta, il 46",
+   "dictation": "Tasca di 5 mm sul 36 no aspetta, il 46",
+   "tidy": "**Altre note**\n- Tasca di **5 mm** sul 36 no aspetta, il 46",
+   "tidyAfterDict": "**Altre note**\n- Tasca di **5 mm** sul 36 no aspetta, il 46",
+   "asText": "Altre note: Tasca di 5 mm sul 36 no aspetta, il 46.",
+   "plain": "Altre note\n• Tasca di 5 mm sul 36 no aspetta, il 46",
+   "idem": true
+  },
+  {
+   "id": "T13",
+   "input": "controllare il punto di contatto tra 36 e 37",
+   "dictation": "Controllare il. Di contatto tra 36 e 37",
+   "tidy": "**Altre note**\n- Controllare il punto di contatto tra 36 e 37",
+   "tidyAfterDict": "**Altre note**\n- Controllare il\n- Di contatto tra 36 e 37",
+   "asText": "Altre note: Controllare il; Di contatto tra 36 e 37.",
+   "plain": "Altre note\n• Controllare il\n• Di contatto tra 36 e 37",
+   "idem": true
+  },
+  {
+   "id": "T14",
+   "input": "fatto notare al paziente il sanguinamento",
+   "dictation": "Fatto notare al paziente il sanguinamento",
+   "tidy": "**Trattamento eseguito**\n- Fatto notare al paziente il **sanguinamento**",
+   "tidyAfterDict": "**Trattamento eseguito**\n- Fatto notare al paziente il **sanguinamento**",
+   "asText": "Trattamento eseguito: Fatto notare al paziente il sanguinamento.",
+   "plain": "Trattamento eseguito\n• Fatto notare al paziente il sanguinamento",
+   "idem": true
+  },
+  {
+   "id": "T15",
+   "input": "fatto ablazione con ultrasuoni",
+   "dictation": "Fatto ablazione con ultrasuoni",
+   "tidy": "**Trattamento eseguito**\n- Fatto ablazione con ultrasuoni",
+   "tidyAfterDict": "**Trattamento eseguito**\n- Fatto ablazione con ultrasuoni",
+   "asText": "Trattamento eseguito: Fatto ablazione con ultrasuoni.",
+   "plain": "Trattamento eseguito\n• Fatto ablazione con ultrasuoni",
+   "idem": true
+  },
+  {
+   "id": "T16",
+   "input": "il paziente non riferisce dolore",
+   "dictation": "Il paziente non riferisce dolore",
+   "tidy": "**Quadro clinico**\n- Il paziente non riferisce **dolore**",
+   "tidyAfterDict": "**Quadro clinico**\n- Il paziente non riferisce **dolore**",
+   "asText": "Quadro clinico: Il paziente non riferisce dolore.",
+   "plain": "Quadro clinico\n• Il paziente non riferisce dolore",
+   "idem": true
+  },
+  {
+   "id": "T17",
+   "input": "forse una carie sul 26, sembra una macchia",
+   "dictation": "Forse una carie sul 26, sembra una macchia",
+   "tidy": "**Quadro clinico**\n- Forse una **carie** sul 26, sembra una macchia",
+   "tidyAfterDict": "**Quadro clinico**\n- Forse una **carie** sul 26, sembra una macchia",
+   "asText": "Quadro clinico: Forse una carie sul 26, sembra una macchia.",
+   "plain": "Quadro clinico\n• Forse una carie sul 26, sembra una macchia",
+   "idem": true
+  },
+  {
+   "id": "T18",
+   "input": "nessun sanguinamento. Sanguinamento al sondaggio diffuso.",
+   "dictation": "Nessun sanguinamento. Sanguinamento al sondaggio diffuso.",
+   "tidy": "**Quadro clinico**\n- Nessun **sanguinamento**\n- **Sanguinamento** al sondaggio diffuso",
+   "tidyAfterDict": "**Quadro clinico**\n- Nessun **sanguinamento**\n- **Sanguinamento** al sondaggio diffuso",
+   "asText": "Quadro clinico: Nessun sanguinamento; Sanguinamento al sondaggio diffuso.",
+   "plain": "Quadro clinico\n• Nessun sanguinamento\n• Sanguinamento al sondaggio diffuso",
+   "idem": true
+  },
+  {
+   "id": "T19",
+   "input": "placca abbondante. Placca scarsa.",
+   "dictation": "Placca abbondante. Placca scarsa.",
+   "tidy": "**Quadro clinico**\n- Placca abbondante\n- Placca scarsa",
+   "tidyAfterDict": "**Quadro clinico**\n- Placca abbondante\n- Placca scarsa",
+   "asText": "Quadro clinico: Placca abbondante; Placca scarsa.",
+   "plain": "Quadro clinico\n• Placca abbondante\n• Placca scarsa",
+   "idem": true
+  },
+  {
+   "id": "T20",
+   "input": "non ho fatto air polishing perché il paziente ha asma",
+   "dictation": "Non ho fatto air polishing perché il paziente ha asma",
+   "tidy": "**Quadro clinico**\n- Il paziente ha asma\n\n**Trattamento eseguito**\n- Non ho fatto air polishing perché",
+   "tidyAfterDict": "**Quadro clinico**\n- Il paziente ha asma\n\n**Trattamento eseguito**\n- Non ho fatto air polishing perché",
+   "asText": "Quadro clinico: Il paziente ha asma. Trattamento eseguito: Non ho fatto air polishing perché.",
+   "plain": "Quadro clinico\n• Il paziente ha asma\n\nTrattamento eseguito\n• Non ho fatto air polishing perché",
+   "idem": true
+  },
+  {
+   "id": "T21",
+   "input": "non utilizza il filo e poi non usa lo scovolino",
+   "dictation": "Non utilizza il filo e poi non usa lo scovolino",
+   "tidy": "**Consigli al paziente**\n- Non utilizza il filo\n- Non usa lo scovolino",
+   "tidyAfterDict": "**Consigli al paziente**\n- Non utilizza il filo\n- Non usa lo scovolino",
+   "asText": "Consigli al paziente: Non utilizza il filo; Non usa lo scovolino.",
+   "plain": "Consigli al paziente\n• Non utilizza il filo\n• Non usa lo scovolino",
+   "idem": true
+  },
+  {
+   "id": "T22",
+   "input": "sanguinamento al sondaggio. Non sanguinamento al sondaggio.",
+   "dictation": "Sanguinamento al sondaggio. Non sanguinamento al sondaggio.",
+   "tidy": "**Quadro clinico**\n- Non **sanguinamento** al sondaggio",
+   "tidyAfterDict": "**Quadro clinico**\n- Non **sanguinamento** al sondaggio",
+   "asText": "Quadro clinico: Non sanguinamento al sondaggio.",
+   "plain": "Quadro clinico\n• Non sanguinamento al sondaggio",
+   "idem": true
+  },
+  {
+   "id": "T23",
+   "input": "richiamo tra quattro mesi anzi tre mesi",
+   "dictation": "Richiamo tra quattro mesi anzi tre mesi",
+   "tidy": "**Prossima volta**\n- Richiamo tra **4 mesi** anzi **3 mesi**",
+   "tidyAfterDict": "**Prossima volta**\n- Richiamo tra **4 mesi** anzi **3 mesi**",
+   "asText": "Prossima volta: Richiamo tra 4 mesi anzi 3 mesi.",
+   "plain": "Prossima volta\n• Richiamo tra 4 mesi anzi 3 mesi",
+   "idem": true
+  },
+  {
+   "id": "T24",
+   "input": "richiamo tra sedici settimane",
+   "dictation": "Richiamo tra sedici settimane",
+   "tidy": "**Prossima volta**\n- Richiamo tra sedici settimane",
+   "tidyAfterDict": "**Prossima volta**\n- Richiamo tra sedici settimane",
+   "asText": "Prossima volta: Richiamo tra sedici settimane.",
+   "plain": "Prossima volta\n• Richiamo tra sedici settimane",
+   "idem": true
+  },
+  {
+   "id": "T25",
+   "input": "indice di sanguinamento venticinque per cento",
+   "dictation": "Indice di sanguinamento venticinque per cento",
+   "tidy": "**Quadro clinico**\n- Indice di **sanguinamento** venticinque per cento",
+   "tidyAfterDict": "**Quadro clinico**\n- Indice di **sanguinamento** venticinque per cento",
+   "asText": "Quadro clinico: Indice di sanguinamento venticinque per cento.",
+   "plain": "Quadro clinico\n• Indice di sanguinamento venticinque per cento",
+   "idem": true
+  },
+  {
+   "id": "T26",
+   "input": "indice di placca trentacinque per cento",
+   "dictation": "Indice di placca trentacinque per cento",
+   "tidy": "**Quadro clinico**\n- Indice di placca trentacinque per cento",
+   "tidyAfterDict": "**Quadro clinico**\n- Indice di placca trentacinque per cento",
+   "asText": "Quadro clinico: Indice di placca trentacinque per cento.",
+   "plain": "Quadro clinico\n• Indice di placca trentacinque per cento",
+   "idem": true
+  },
+  {
+   "id": "T27",
+   "input": "tasche di sette millimetri",
+   "dictation": "Tasche di sette millimetri",
+   "tidy": "**Quadro clinico**\n- **Tasche** di **7 mm**",
+   "tidyAfterDict": "**Quadro clinico**\n- **Tasche** di **7 mm**",
+   "asText": "Quadro clinico: Tasche di 7 mm.",
+   "plain": "Quadro clinico\n• Tasche di 7 mm",
+   "idem": true
+  },
+  {
+   "id": "T28",
+   "input": "tasca di 3 mm sul 36. Tasca di 3 mm sul 46.",
+   "dictation": "Tasca di 3 mm sul 36. Tasca di 3 mm sul 46.",
+   "tidy": "**Altre note**\n- Tasca di **3 mm** sul 36\n- Tasca di **3 mm** sul 46",
+   "tidyAfterDict": "**Altre note**\n- Tasca di **3 mm** sul 36\n- Tasca di **3 mm** sul 46",
+   "asText": "Altre note: Tasca di 3 mm sul 36; Tasca di 3 mm sul 46.",
+   "plain": "Altre note\n• Tasca di 3 mm sul 36\n• Tasca di 3 mm sul 46",
+   "idem": true
+  },
+  {
+   "id": "T29",
+   "input": "paziente diabetico, non fuma",
+   "dictation": "Paziente diabetico, non fuma",
+   "tidy": "**Quadro clinico**\n- Paziente diabetico, non fuma",
+   "tidyAfterDict": "**Quadro clinico**\n- Paziente diabetico, non fuma",
+   "asText": "Quadro clinico: Paziente diabetico, non fuma.",
+   "plain": "Quadro clinico\n• Paziente diabetico, non fuma",
+   "idem": true
+  },
+  {
+   "id": "T30",
+   "input": "consigliato di non usare lo spazzolino duro",
+   "dictation": "Consigliato di non usare lo spazzolino duro",
+   "tidy": "**Consigli al paziente**\n- Consigliato di non usare lo spazzolino duro",
+   "tidyAfterDict": "**Consigli al paziente**\n- Consigliato di non usare lo spazzolino duro",
+   "asText": "Consigli al paziente: Consigliato di non usare lo spazzolino duro.",
+   "plain": "Consigli al paziente\n• Consigliato di non usare lo spazzolino duro",
+   "idem": true
+  },
+  {
+   "id": "T31",
+   "input": "evitare il collutorio alla clorexidina per due settimane",
+   "dictation": "Evitare il collutorio alla clorexidina per due settimane",
+   "tidy": "**Consigli al paziente**\n- Evitare il collutorio alla clorexidina per **2 settimane**",
+   "tidyAfterDict": "**Consigli al paziente**\n- Evitare il collutorio alla clorexidina per **2 settimane**",
+   "asText": "Consigli al paziente: Evitare il collutorio alla clorexidina per 2 settimane.",
+   "plain": "Consigli al paziente\n• Evitare il collutorio alla clorexidina per 2 settimane",
+   "idem": true
+  },
+  {
+   "id": "T32",
+   "input": "riferisce che sanguina quando usa il filo",
+   "dictation": "Riferisce che sanguina quando usa il filo",
+   "tidy": "**Quadro clinico**\n- Riferisce che sanguina quando usa il filo",
+   "tidyAfterDict": "**Quadro clinico**\n- Riferisce che sanguina quando usa il filo",
+   "asText": "Quadro clinico: Riferisce che sanguina quando usa il filo.",
+   "plain": "Quadro clinico\n• Riferisce che sanguina quando usa il filo",
+   "idem": true
+  },
+  {
+   "id": "T33",
+   "input": "il paziente riferisce sensibilità al freddo e placca sugli incisivi",
+   "dictation": "Il paziente riferisce sensibilità al freddo e placca sugli incisivi",
+   "tidy": "**Quadro clinico**\n- Il paziente riferisce sensibilità al freddo\n- Placca sugli incisivi",
+   "tidyAfterDict": "**Quadro clinico**\n- Il paziente riferisce sensibilità al freddo\n- Placca sugli incisivi",
+   "asText": "Quadro clinico: Il paziente riferisce sensibilità al freddo; Placca sugli incisivi.",
+   "plain": "Quadro clinico\n• Il paziente riferisce sensibilità al freddo\n• Placca sugli incisivi",
+   "idem": true
+  },
+  {
+   "id": "T34",
+   "input": "nessuna mobilità. Mobilità grado 2 sul 41.",
+   "dictation": "Nessuna mobilità. Mobilità grado 2 sul 41.",
+   "tidy": "**Quadro clinico**\n- Nessuna mobilità\n- Mobilità grado 2 sul 41",
+   "tidyAfterDict": "**Quadro clinico**\n- Nessuna mobilità\n- Mobilità grado 2 sul 41",
+   "asText": "Quadro clinico: Nessuna mobilità; Mobilità grado 2 sul 41.",
+   "plain": "Quadro clinico\n• Nessuna mobilità\n• Mobilità grado 2 sul 41",
+   "idem": true
+  },
+  {
+   "id": "T35",
+   "input": "ho eseguito levigatura radicolare quadrante tre e quattro",
+   "dictation": "Ho eseguito levigatura radicolare quadrante tre e quattro",
+   "tidy": "**Trattamento eseguito**\n- Ho eseguito levigatura radicolare quadrante tre e quattro",
+   "tidyAfterDict": "**Trattamento eseguito**\n- Ho eseguito levigatura radicolare quadrante tre e quattro",
+   "asText": "Trattamento eseguito: Ho eseguito levigatura radicolare quadrante tre e quattro.",
+   "plain": "Trattamento eseguito\n• Ho eseguito levigatura radicolare quadrante tre e quattro",
+   "idem": true
+  },
+  {
+   "id": "T36",
+   "input": "allergia al lattice",
+   "dictation": "Allergia al lattice",
+   "tidy": "**Altre note**\n- **Allergia** al lattice",
+   "tidyAfterDict": "**Altre note**\n- **Allergia** al lattice",
+   "asText": "Altre note: Allergia al lattice.",
+   "plain": "Altre note\n• Allergia al lattice",
+   "idem": true
+  },
+  {
+   "id": "T37",
+   "input": "paziente in gravidanza, rimandato il fluoro",
+   "dictation": "Paziente in gravidanza, rimandato il fluoro",
+   "tidy": "**Trattamento eseguito**\n- Paziente in gravidanza, rimandato il fluoro",
+   "tidyAfterDict": "**Trattamento eseguito**\n- Paziente in gravidanza, rimandato il fluoro",
+   "asText": "Trattamento eseguito: Paziente in gravidanza, rimandato il fluoro.",
+   "plain": "Trattamento eseguito\n• Paziente in gravidanza, rimandato il fluoro",
+   "idem": true
+  },
+  {
+   "id": "T38",
+   "input": "sembra migliorata l'igiene domiciliare",
+   "dictation": "Sembra migliorata l'igiene domiciliare",
+   "tidy": "**Consigli al paziente**\n- Sembra migliorata l'igiene domiciliare",
+   "tidyAfterDict": "**Consigli al paziente**\n- Sembra migliorata l'igiene domiciliare",
+   "asText": "Consigli al paziente: Sembra migliorata l'igiene domiciliare.",
+   "plain": "Consigli al paziente\n• Sembra migliorata l'igiene domiciliare",
+   "idem": true
+  },
+  {
+   "id": "T39",
+   "input": "placca interprossimale e poi tartaro linguale",
+   "dictation": "Placca interprossimale e poi tartaro linguale",
+   "tidy": "**Quadro clinico**\n- Placca interprossimale\n- Tartaro linguale",
+   "tidyAfterDict": "**Quadro clinico**\n- Placca interprossimale\n- Tartaro linguale",
+   "asText": "Quadro clinico: Placca interprossimale; Tartaro linguale.",
+   "plain": "Quadro clinico\n• Placca interprossimale\n• Tartaro linguale",
+   "idem": true
+  },
+  {
+   "id": "T40",
+   "input": "tasca 5 mm 36 distale e 6 mm 37 mesiale",
+   "dictation": "Tasca 5 mm 36 distale e 6 mm 37 mesiale",
+   "tidy": "**Altre note**\n- Tasca **5 mm** 36 distale e **6 mm** 37 mesiale",
+   "tidyAfterDict": "**Altre note**\n- Tasca **5 mm** 36 distale e **6 mm** 37 mesiale",
+   "asText": "Altre note: Tasca 5 mm 36 distale e 6 mm 37 mesiale.",
+   "plain": "Altre note\n• Tasca 5 mm 36 distale e 6 mm 37 mesiale",
+   "idem": true
+  },
+  {
+   "id": "T41",
+   "input": "punto bianco sul 21",
+   "dictation": ". Bianco sul 21",
+   "tidy": "**Altre note**\n- Punto bianco sul 21",
+   "tidyAfterDict": "**Altre note**\n- Bianco sul 21",
+   "asText": "Altre note: Bianco sul 21.",
+   "plain": "Altre note\n• Bianco sul 21",
+   "idem": true
+  },
+  {
+   "id": "T42",
+   "input": "sanguinamento assente",
+   "dictation": "Sanguinamento assente",
+   "tidy": "**Quadro clinico**\n- **Sanguinamento** assente",
+   "tidyAfterDict": "**Quadro clinico**\n- **Sanguinamento** assente",
+   "asText": "Quadro clinico: Sanguinamento assente.",
+   "plain": "Quadro clinico\n• Sanguinamento assente",
+   "idem": true
+  },
+  {
+   "id": "T43",
+   "input": "non presenta tartaro",
+   "dictation": "Non presenta tartaro",
+   "tidy": "**Quadro clinico**\n- Tartaro\n\n**Altre note**\n- Non presenta",
+   "tidyAfterDict": "**Quadro clinico**\n- Tartaro\n\n**Altre note**\n- Non presenta",
+   "asText": "Quadro clinico: Tartaro. Altre note: Non presenta.",
+   "plain": "Quadro clinico\n• Tartaro\n\nAltre note\n• Non presenta",
+   "idem": true
+  },
+  {
+   "id": "T44",
+   "input": "senza sanguinamento",
+   "dictation": "Senza sanguinamento",
+   "tidy": "**Quadro clinico**\n- Senza **sanguinamento**",
+   "tidyAfterDict": "**Quadro clinico**\n- Senza **sanguinamento**",
+   "asText": "Quadro clinico: Senza sanguinamento.",
+   "plain": "Quadro clinico\n• Senza sanguinamento",
+   "idem": true
+  },
+  {
+   "id": "T45",
+   "input": "tasche di 5 mm. Tasche di 5 mm zona 36.",
+   "dictation": "Tasche di 5 mm. Tasche di 5 mm zona 36.",
+   "tidy": "**Quadro clinico**\n- **Tasche** di **5 mm** **zona 36**",
+   "tidyAfterDict": "**Quadro clinico**\n- **Tasche** di **5 mm** **zona 36**",
+   "asText": "Quadro clinico: Tasche di 5 mm zona 36.",
+   "plain": "Quadro clinico\n• Tasche di 5 mm zona 36",
+   "idem": true
+  },
+  {
+   "id": "T46",
+   "input": "placca",
+   "dictation": "Placca",
+   "tidy": "**Quadro clinico**\n- Placca",
+   "tidyAfterDict": "**Quadro clinico**\n- Placca",
+   "asText": "Quadro clinico: Placca.",
+   "plain": "Quadro clinico\n• Placca",
+   "idem": true
+  },
+  {
+   "id": "T47",
+   "input": "Richiamo tra quattro mesi. Richiamo tra sei mesi.",
+   "dictation": "Richiamo tra quattro mesi. Richiamo tra sei mesi.",
+   "tidy": "**Prossima volta**\n- Richiamo tra **4 mesi**\n- Richiamo tra **6 mesi**",
+   "tidyAfterDict": "**Prossima volta**\n- Richiamo tra **4 mesi**\n- Richiamo tra **6 mesi**",
+   "asText": "Prossima volta: Richiamo tra 4 mesi; Richiamo tra 6 mesi.",
+   "plain": "Prossima volta\n• Richiamo tra 4 mesi\n• Richiamo tra 6 mesi",
+   "idem": true
+  },
+  {
+   "id": "T48",
+   "input": "controllo tra un mese sul 36 forse da estrarre",
+   "dictation": "Controllo tra un mese sul 36 forse da estrarre",
+   "tidy": "**Prossima volta**\n- Controllo tra un mese sul 36 forse da estrarre",
+   "tidyAfterDict": "**Prossima volta**\n- Controllo tra un mese sul 36 forse da estrarre",
+   "asText": "Prossima volta: Controllo tra un mese sul 36 forse da estrarre.",
+   "plain": "Prossima volta\n• Controllo tra un mese sul 36 forse da estrarre",
+   "idem": true
+  },
+  {
+   "id": "T49",
+   "input": "ventidue per cento indice di placca",
+   "dictation": "Ventidue per cento indice di placca",
+   "tidy": "**Quadro clinico**\n- Ventidue per cento indice di placca",
+   "tidyAfterDict": "**Quadro clinico**\n- Ventidue per cento indice di placca",
+   "asText": "Quadro clinico: Ventidue per cento indice di placca.",
+   "plain": "Quadro clinico\n• Ventidue per cento indice di placca",
+   "idem": true
+  },
+  {
+   "id": "T50",
+   "input": "tasca di cinque millimetri e mezzo",
+   "dictation": "Tasca di cinque millimetri e mezzo",
+   "tidy": "**Altre note**\n- Tasca di **5 mm** e mezzo",
+   "tidyAfterDict": "**Altre note**\n- Tasca di **5 mm** e mezzo",
+   "asText": "Altre note: Tasca di 5 mm e mezzo.",
+   "plain": "Altre note\n• Tasca di 5 mm e mezzo",
+   "idem": true
+  },
+  {
+   "id": "T51",
+   "input": "indice di placca diciotto percento",
+   "dictation": "Indice di placca diciotto percento",
+   "tidy": "**Quadro clinico**\n- Indice di placca diciotto percento",
+   "tidyAfterDict": "**Quadro clinico**\n- Indice di placca diciotto percento",
+   "asText": "Quadro clinico: Indice di placca diciotto percento.",
+   "plain": "Quadro clinico\n• Indice di placca diciotto percento",
+   "idem": true
+  },
+  {
+   "id": "T52",
+   "input": "ehm allora dente 4 7 tasca di 6",
+   "dictation": "Ehm allora dente 4 7 tasca di 6",
+   "tidy": "**Altre note**\n- **Dente 4** 7 tasca di 6",
+   "tidyAfterDict": "**Altre note**\n- **Dente 4** 7 tasca di 6",
+   "asText": "Altre note: Dente 4 7 tasca di 6.",
+   "plain": "Altre note\n• Dente 4 7 tasca di 6",
+   "idem": true
+  },
+  {
+   "id": "T53",
+   "input": "il paziente dice di non usare mai lo scovolino ma usa il filo",
+   "dictation": "Il paziente dice di non usare mai lo scovolino ma usa il filo",
+   "tidy": "**Quadro clinico**\n- Il paziente dice di non usare mai lo scovolino ma usa il filo",
+   "tidyAfterDict": "**Quadro clinico**\n- Il paziente dice di non usare mai lo scovolino ma usa il filo",
+   "asText": "Quadro clinico: Il paziente dice di non usare mai lo scovolino ma usa il filo.",
+   "plain": "Quadro clinico\n• Il paziente dice di non usare mai lo scovolino ma usa il filo",
+   "idem": true
+  },
+  {
+   "id": "T54",
+   "input": "gengive infiammate non molto",
+   "dictation": "Gengive infiammate non molto",
+   "tidy": "**Quadro clinico**\n- Gengive infiammate non molto",
+   "tidyAfterDict": "**Quadro clinico**\n- Gengive infiammate non molto",
+   "asText": "Quadro clinico: Gengive infiammate non molto.",
+   "plain": "Quadro clinico\n• Gengive infiammate non molto",
+   "idem": true
+  },
+  {
+   "id": "U01",
+   "input": "carie sul 26. Nessuna carie.",
+   "dictation": "Carie sul 26. Nessuna carie.",
+   "tidy": "**Quadro clinico**\n- **Carie** sul 26\n- Nessuna **carie**",
+   "tidyAfterDict": "**Quadro clinico**\n- **Carie** sul 26\n- Nessuna **carie**",
+   "asText": "Quadro clinico: Carie sul 26; Nessuna carie.",
+   "plain": "Quadro clinico\n• Carie sul 26\n• Nessuna carie",
+   "idem": true
+  },
+  {
+   "id": "U02",
+   "input": "placca 1. Placca 18.",
+   "dictation": "Placca 1. Placca 18.",
+   "tidy": "**Quadro clinico**\n- Placca 18",
+   "tidyAfterDict": "**Quadro clinico**\n- Placca 18",
+   "asText": "Quadro clinico: Placca 18.",
+   "plain": "Quadro clinico\n• Placca 18",
+   "idem": true
+  },
+  {
+   "id": "U03",
+   "input": "tasche di 5 mm sul 36. Anzi 4.",
+   "dictation": "Tasche di 5 mm sul 36. Anzi 4.",
+   "tidy": "**Quadro clinico**\n- **Tasche** di **5 mm** sul 36\n\n**Altre note**\n- Anzi 4",
+   "tidyAfterDict": "**Quadro clinico**\n- **Tasche** di **5 mm** sul 36\n\n**Altre note**\n- Anzi 4",
+   "asText": "Quadro clinico: Tasche di 5 mm sul 36. Altre note: Anzi 4.",
+   "plain": "Quadro clinico\n• Tasche di 5 mm sul 36\n\nAltre note\n• Anzi 4",
+   "idem": true
+  },
+  {
+   "id": "U04",
+   "input": "tasche di 5 mm sul 36. No aspetta, il 46.",
+   "dictation": "Tasche di 5 mm sul 36. No aspetta, il 46.",
+   "tidy": "**Quadro clinico**\n- **Tasche** di **5 mm** sul 36\n\n**Altre note**\n- No aspetta, il 46",
+   "tidyAfterDict": "**Quadro clinico**\n- **Tasche** di **5 mm** sul 36\n\n**Altre note**\n- No aspetta, il 46",
+   "asText": "Quadro clinico: Tasche di 5 mm sul 36. Altre note: No aspetta, il 46.",
+   "plain": "Quadro clinico\n• Tasche di 5 mm sul 36\n\nAltre note\n• No aspetta, il 46",
+   "idem": true
+  },
+  {
+   "id": "U05",
+   "input": "non si osserva tartaro",
+   "dictation": "Non si osserva tartaro",
+   "tidy": "**Quadro clinico**\n- Tartaro\n\n**Altre note**\n- Non si osserva",
+   "tidyAfterDict": "**Quadro clinico**\n- Tartaro\n\n**Altre note**\n- Non si osserva",
+   "asText": "Quadro clinico: Tartaro. Altre note: Non si osserva.",
+   "plain": "Quadro clinico\n• Tartaro\n\nAltre note\n• Non si osserva",
+   "idem": true
+  },
+  {
+   "id": "U06",
+   "input": "non rilevo tasche patologiche",
+   "dictation": "Non rilevo tasche patologiche",
+   "tidy": "**Quadro clinico**\n- **Tasche** patologiche\n\n**Altre note**\n- Non rilevo",
+   "tidyAfterDict": "**Quadro clinico**\n- **Tasche** patologiche\n\n**Altre note**\n- Non rilevo",
+   "asText": "Quadro clinico: Tasche patologiche. Altre note: Non rilevo.",
+   "plain": "Quadro clinico\n• Tasche patologiche\n\nAltre note\n• Non rilevo",
+   "idem": true
+  },
+  {
+   "id": "U07",
+   "input": "non c'è placca",
+   "dictation": "Non c'è placca",
+   "tidy": "**Quadro clinico**\n- Non c'è placca",
+   "tidyAfterDict": "**Quadro clinico**\n- Non c'è placca",
+   "asText": "Quadro clinico: Non c'è placca.",
+   "plain": "Quadro clinico\n• Non c'è placca",
+   "idem": true
+  },
+  {
+   "id": "U08",
+   "input": "nega dolore",
+   "dictation": "Nega dolore",
+   "tidy": "**Quadro clinico**\n- Nega **dolore**",
+   "tidyAfterDict": "**Quadro clinico**\n- Nega **dolore**",
+   "asText": "Quadro clinico: Nega dolore.",
+   "plain": "Quadro clinico\n• Nega dolore",
+   "idem": true
+  },
+  {
+   "id": "U09",
+   "input": "tartaro. Non presenta tartaro.",
+   "dictation": "Tartaro. Non presenta tartaro.",
+   "tidy": "**Quadro clinico**\n- Tartaro\n\n**Altre note**\n- Non presenta",
+   "tidyAfterDict": "**Quadro clinico**\n- Tartaro\n\n**Altre note**\n- Non presenta",
+   "asText": "Quadro clinico: Tartaro. Altre note: Non presenta.",
+   "plain": "Quadro clinico\n• Tartaro\n\nAltre note\n• Non presenta",
+   "idem": true
+  },
+  {
+   "id": "U10",
+   "input": "sanguinamento al sondaggio sul 16 e poi non sul 26",
+   "dictation": "Sanguinamento al sondaggio sul 16 e poi non sul 26",
+   "tidy": "**Quadro clinico**\n- **Sanguinamento** al sondaggio sul 16\n\n**Altre note**\n- Non sul 26",
+   "tidyAfterDict": "**Quadro clinico**\n- **Sanguinamento** al sondaggio sul 16\n\n**Altre note**\n- Non sul 26",
+   "asText": "Quadro clinico: Sanguinamento al sondaggio sul 16. Altre note: Non sul 26.",
+   "plain": "Quadro clinico\n• Sanguinamento al sondaggio sul 16\n\nAltre note\n• Non sul 26",
+   "idem": true
+  },
+  {
+   "id": "U11",
+   "input": "Sanguinamento al sondaggio",
+   "dictation": "Sanguinamento al sondaggio",
+   "tidy": "**Quadro clinico**\n- **Sanguinamento** al sondaggio",
+   "tidyAfterDict": "**Quadro clinico**\n- **Sanguinamento** al sondaggio",
+   "asText": "Quadro clinico: Sanguinamento al sondaggio.",
+   "plain": "Quadro clinico\n• Sanguinamento al sondaggio",
+   "idem": true
+  },
+  {
+   "id": "U12",
+   "input": "mobilità assente, ipersensibilità no",
+   "dictation": "Mobilità assente, ipersensibilità no",
+   "tidy": "**Quadro clinico**\n- Mobilità assente, ipersensibilità no",
+   "tidyAfterDict": "**Quadro clinico**\n- Mobilità assente, ipersensibilità no",
+   "asText": "Quadro clinico: Mobilità assente, ipersensibilità no.",
+   "plain": "Quadro clinico\n• Mobilità assente, ipersensibilità no",
+   "idem": true
+  },
+  {
+   "id": "U13",
+   "input": "non è stato applicato fluoro",
+   "dictation": "Non è stato applicato fluoro",
+   "tidy": "**Trattamento eseguito**\n- Non è stato applicato fluoro",
+   "tidyAfterDict": "**Trattamento eseguito**\n- Non è stato applicato fluoro",
+   "asText": "Trattamento eseguito: Non è stato applicato fluoro.",
+   "plain": "Trattamento eseguito\n• Non è stato applicato fluoro",
+   "idem": true
+  },
+  {
+   "id": "U14",
+   "input": "il paziente rifiuta il fluoro",
+   "dictation": "Il paziente rifiuta il fluoro",
+   "tidy": "**Trattamento eseguito**\n- Il paziente rifiuta il fluoro",
+   "tidyAfterDict": "**Trattamento eseguito**\n- Il paziente rifiuta il fluoro",
+   "asText": "Trattamento eseguito: Il paziente rifiuta il fluoro.",
+   "plain": "Trattamento eseguito\n• Il paziente rifiuta il fluoro",
+   "idem": true
+  },
+  {
+   "id": "U15",
+   "input": "placca abbondante. Placca abbondante sugli incisivi. Placca",
+   "dictation": "Placca abbondante. Placca abbondante sugli incisivi. Placca",
+   "tidy": "**Quadro clinico**\n- Placca abbondante sugli incisivi",
+   "tidyAfterDict": "**Quadro clinico**\n- Placca abbondante sugli incisivi",
+   "asText": "Quadro clinico: Placca abbondante sugli incisivi.",
+   "plain": "Quadro clinico\n• Placca abbondante sugli incisivi",
+   "idem": true
+  },
+  {
+   "id": "U16",
+   "input": "non eseguito sondaggio",
+   "dictation": "Non eseguito sondaggio",
+   "tidy": "**Trattamento eseguito**\n- Non eseguito sondaggio",
+   "tidyAfterDict": "**Trattamento eseguito**\n- Non eseguito sondaggio",
+   "asText": "Trattamento eseguito: Non eseguito sondaggio.",
+   "plain": "Trattamento eseguito\n• Non eseguito sondaggio",
+   "idem": true
+  },
+  {
+   "id": "U17",
+   "input": "forse tasca sul 47 da ricontrollare",
+   "dictation": "Forse tasca sul 47 da ricontrollare",
+   "tidy": "**Prossima volta**\n- Forse tasca sul 47 da ricontrollare",
+   "tidyAfterDict": "**Prossima volta**\n- Forse tasca sul 47 da ricontrollare",
+   "asText": "Prossima volta: Forse tasca sul 47 da ricontrollare.",
+   "plain": "Prossima volta\n• Forse tasca sul 47 da ricontrollare",
+   "idem": true
+  },
+  {
+   "id": "U18",
+   "input": "non sembra esserci carie",
+   "dictation": "Non sembra esserci carie",
+   "tidy": "**Quadro clinico**\n- Non sembra esserci **carie**",
+   "tidyAfterDict": "**Quadro clinico**\n- Non sembra esserci **carie**",
+   "asText": "Quadro clinico: Non sembra esserci carie.",
+   "plain": "Quadro clinico\n• Non sembra esserci carie",
+   "idem": true
+  },
+  {
+   "id": "U19",
+   "input": "tasche fino a 6 mm, poi 4 mm dopo la levigatura",
+   "dictation": "Tasche fino a 6 mm, poi 4 mm dopo la levigatura",
+   "tidy": "**Quadro clinico**\n- **Tasche** fino a **6 mm**\n\n**Trattamento eseguito**\n- **4 mm** dopo la levigatura",
+   "tidyAfterDict": "**Quadro clinico**\n- **Tasche** fino a **6 mm**\n\n**Trattamento eseguito**\n- **4 mm** dopo la levigatura",
+   "asText": "Quadro clinico: Tasche fino a 6 mm. Trattamento eseguito: 4 mm dopo la levigatura.",
+   "plain": "Quadro clinico\n• Tasche fino a 6 mm\n\nTrattamento eseguito\n• 4 mm dopo la levigatura",
+   "idem": true
+  },
+  {
+   "id": "U20",
+   "input": "riferisce dolore? no, non riferisce dolore",
+   "dictation": "Riferisce dolore? no, non riferisce dolore",
+   "tidy": "**Quadro clinico**\n- No, non riferisce **dolore**",
+   "tidyAfterDict": "**Quadro clinico**\n- No, non riferisce **dolore**",
+   "asText": "Quadro clinico: No, non riferisce dolore.",
+   "plain": "Quadro clinico\n• No, non riferisce dolore",
+   "idem": true
+  },
+  {
+   "id": "U21",
+   "input": "gengivite lieve diagnosi da confermare dal dentista",
+   "dictation": "Gengivite lieve diagnosi da confermare dal dentista",
+   "tidy": "**Quadro clinico**\n- Gengivite lieve diagnosi da confermare dal dentista",
+   "tidyAfterDict": "**Quadro clinico**\n- Gengivite lieve diagnosi da confermare dal dentista",
+   "asText": "Quadro clinico: Gengivite lieve diagnosi da confermare dal dentista.",
+   "plain": "Quadro clinico\n• Gengivite lieve diagnosi da confermare dal dentista",
+   "idem": true
+  },
+  {
+   "id": "U22",
+   "input": "indice di placca 18%. Indice di placca 1%.",
+   "dictation": "Indice di placca 18%. Indice di placca 1%.",
+   "tidy": "**Quadro clinico**\n- Indice di placca **18%**\n- Indice di placca **1%**",
+   "tidyAfterDict": "**Quadro clinico**\n- Indice di placca **18%**\n- Indice di placca **1%**",
+   "asText": "Quadro clinico: Indice di placca 18%; Indice di placca 1%.",
+   "plain": "Quadro clinico\n• Indice di placca 18%\n• Indice di placca 1%",
+   "idem": true
+  },
+  {
+   "id": "U23",
+   "input": "sanguinamento sul 1. Sanguinamento sul 16.",
+   "dictation": "Sanguinamento sul 1. Sanguinamento sul 16.",
+   "tidy": "**Quadro clinico**\n- **Sanguinamento** sul 16",
+   "tidyAfterDict": "**Quadro clinico**\n- **Sanguinamento** sul 16",
+   "asText": "Quadro clinico: Sanguinamento sul 16.",
+   "plain": "Quadro clinico\n• Sanguinamento sul 16",
+   "idem": true
+  },
+  {
+   "id": "V01",
+   "input": "Carie. Nessuna carie.",
+   "dictation": "Carie. Nessuna carie.",
+   "tidy": "**Quadro clinico**\n- Nessuna **carie**",
+   "tidyAfterDict": "**Quadro clinico**\n- Nessuna **carie**",
+   "asText": "Quadro clinico: Nessuna carie.",
+   "plain": "Quadro clinico\n• Nessuna carie",
+   "idem": true
+  },
+  {
+   "id": "V02",
+   "input": "Dolore. Non riferisce dolore.",
+   "dictation": "Dolore. Non riferisce dolore.",
+   "tidy": "**Quadro clinico**\n- Non riferisce **dolore**",
+   "tidyAfterDict": "**Quadro clinico**\n- Non riferisce **dolore**",
+   "asText": "Quadro clinico: Non riferisce dolore.",
+   "plain": "Quadro clinico\n• Non riferisce dolore",
+   "idem": true
+  },
+  {
+   "id": "V03",
+   "input": "Richiamo tra 4 mesi. Richiamo tra 4 mesi sul 36 forse.",
+   "dictation": "Richiamo tra 4 mesi. Richiamo tra 4 mesi sul 36 forse.",
+   "tidy": "**Prossima volta**\n- Richiamo tra **4 mesi** sul 36 forse",
+   "tidyAfterDict": "**Prossima volta**\n- Richiamo tra **4 mesi** sul 36 forse",
+   "asText": "Prossima volta: Richiamo tra 4 mesi sul 36 forse.",
+   "plain": "Prossima volta\n• Richiamo tra 4 mesi sul 36 forse",
+   "idem": true
+  },
+  {
+   "id": "V04",
+   "input": "Placca 30% Placca 3%",
+   "dictation": "Placca 30% Placca 3%",
+   "tidy": "**Quadro clinico**\n- Placca **30%**\n- Placca **3%**",
+   "tidyAfterDict": "**Quadro clinico**\n- Placca **30%**\n- Placca **3%**",
+   "asText": "Quadro clinico: Placca 30%; Placca 3%.",
+   "plain": "Quadro clinico\n• Placca 30%\n• Placca 3%",
+   "idem": true
+  },
+  {
+   "id": "V05",
+   "input": "tasche 5 mm zona 36 e 37 sanguinamento al sondaggio placca scarsa consigliato scovolino non usa il filo prossimo richiamo tra tre mesi",
+   "dictation": "Tasche 5 mm zona 36 e 37 sanguinamento al sondaggio placca scarsa consigliato scovolino non usa il filo prossimo richiamo tra tre mesi",
+   "tidy": "**Quadro clinico**\n- **Tasche** **5 mm** **zona 36 e 37**\n- **Sanguinamento** al sondaggio\n- Placca scarsa\n\n**Consigli al paziente**\n- Consigliato scovolino non usa il filo\n\n**Prossima volta**\n- Prossimo richiamo tra **3 mesi**",
+   "tidyAfterDict": "**Quadro clinico**\n- **Tasche** **5 mm** **zona 36 e 37**\n- **Sanguinamento** al sondaggio\n- Placca scarsa\n\n**Consigli al paziente**\n- Consigliato scovolino non usa il filo\n\n**Prossima volta**\n- Prossimo richiamo tra **3 mesi**",
+   "asText": "Quadro clinico: Tasche 5 mm zona 36 e 37; Sanguinamento al sondaggio; Placca scarsa. Consigli al paziente: Consigliato scovolino non usa il filo. Prossima volta: Prossimo richiamo tra 3 mesi.",
+   "plain": "Quadro clinico\n• Tasche 5 mm zona 36 e 37\n• Sanguinamento al sondaggio\n• Placca scarsa\n\nConsigli al paziente\n• Consigliato scovolino non usa il filo\n\nProssima volta\n• Prossimo richiamo tra 3 mesi",
+   "idem": true
+  },
+  {
+   "id": "T55",
+   "input": "Prestazioni: detartrasi e lucidatura. Consigliato spazzolino elettrico",
+   "dictation": "Prestazioni: detartrasi e lucidatura. Consigliato spazzolino elettrico",
+   "tidy": "**Trattamento eseguito**\n- Prestazioni: detartrasi e lucidatura\n\n**Consigli al paziente**\n- Consigliato spazzolino elettrico",
+   "tidyAfterDict": "**Trattamento eseguito**\n- Prestazioni: detartrasi e lucidatura\n\n**Consigli al paziente**\n- Consigliato spazzolino elettrico",
+   "asText": "Trattamento eseguito: Prestazioni: detartrasi e lucidatura. Consigli al paziente: Consigliato spazzolino elettrico.",
+   "plain": "Trattamento eseguito\n• Prestazioni: detartrasi e lucidatura\n\nConsigli al paziente\n• Consigliato spazzolino elettrico",
+   "idem": true
+  }
+ ]
+}
