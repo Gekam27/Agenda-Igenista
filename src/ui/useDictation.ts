@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { markActivity } from '../platform/activity'
+import { spokenPunctuation } from '../domain/spokenPunctuation'
 
 /**
  * Dettatura con la Web Speech API del browser (italiano).
@@ -76,16 +77,16 @@ export async function ensureLocalRecognition(C: SRCtor | undefined, onDownload?:
   return false
 }
 
-/** Punteggiatura detta a voce: "punto", "virgola", "a capo". */
+/**
+ * Punteggiatura detta a voce: "punto", "virgola", "due punti", "a capo". Le parole restano parole
+ * quando fanno parte della frase ("punto di contatto", "due punti di sanguinamento", "in punto"),
+ * e "quattro virgola cinque" diventa "4,5": stessa regola di "Sistema le note" (src/domain/spokenPunctuation).
+ */
 export function tidyDictation(text: string): string {
-  const t = text
-    .replace(/\s*\b(punto e virgola)\b/gi, ';')
-    .replace(/\s*\b(virgola)\b/gi, ',')
-    .replace(/\s*\b(due punti)\b/gi, ':')
-    .replace(/\s*\b(punto)\b/gi, '.')
-    .replace(/\s*\b(a capo|nuova riga)\b\s*/gi, '\n')
+  const t = spokenPunctuation(text)
     .replace(/\s+([.,;:])/g, '$1')
     .replace(/[ \t]+/g, ' ')
+    .replace(/ ?\n ?/g, '\n')
     .trim()
   return t.replace(/(^|[.\n]\s*)([a-zà-ù])/g, (_, p: string, c: string) => p + c.toUpperCase())
 }

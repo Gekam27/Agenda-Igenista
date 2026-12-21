@@ -7,7 +7,14 @@
  *   **Titolo sezione**
  *   - voce con **5 mm** in grassetto
  * Rieseguire la funzione sul suo stesso risultato non cambia niente.
+ *
+ * Integrità clinica (Fase 0): nessuna parola o numero si perde; si toglie una riga solo se è
+ * identica a una precedente; negazioni, incertezze e correzioni restano sulla riga di ciò che
+ * riguardano; i trattamenti non eseguiti o rimandati non finiscono in "Trattamento eseguito".
+ * I dubbi (contraddizioni, correzioni, numeri strani) diventano avvisi a parte (tidyNotesReport),
+ * mai scritti nelle note.
  */
+import { foldText as fold, NUMBER_WORDS, spokenPunctuation, UNIT_AFTER } from './spokenPunctuation'
 
 export type NoteSection = 'quadro' | 'trattamento' | 'consigli' | 'prossima' | 'altro'
 
@@ -21,50 +28,90 @@ export const SECTION_TITLES: Record<NoteSection, string> = {
 
 const ORDER: NoteSection[] = ['quadro', 'trattamento', 'consigli', 'prossima', 'altro']
 
+const FUTURE = /\b(prossim[aoie]|richiam|rivaluta|ricontroll|rivedere|da rivedere|controllo tra|tra \d+ (mesi|settimane|giorni)|appuntamento|fissat[oa]|programmat[oa])/
+
+/** Trattamento non fatto, rimandato o rifiutato (C4): mai in "Trattamento eseguito". */
+const NOT_DONE =
+  /(?<![a-z])(?:non (?:(?:ho|abbiamo|e|sono|viene|vengono) )?(?:(?:stat[oaie]) )?(?:fatt|eseguit|effettuat|applicat|somministrat)|non e stat|non sono stat|rimandat|rinviat|posticipat|sospes|da fare(?![a-z])|rifiut)/
+
 /** Regole in ordine di priorità: vince la prima che riconosce la frase. */
 const RULES: [NoteSection, RegExp][] = [
-  ['prossima', /\b(prossim[aoie]|richiam|rivaluta|ricontroll|rivedere|da rivedere|controllo tra|tra \d+ (mesi|settimane|giorni)|appuntamento|fissat[oa]|programmat[oa])/],
+  ['prossima', FUTURE],
   ['consigli', /\b(consigli|raccomandat|rimotiva|motivat|istruit|istruzion|spiegat|mostrat[oa] (la )?tecnica|insegnat|suggerit|evitare|smettere|ridurre)/],
   ['trattamento', /\b(eseguit|effettuat|fatt[oa] |applicat|somministrat|rimoss|ultrasuon|curett|air ?polish|air ?flow|glicina|eritritolo|levigatur|scaling|root planing|lucidatur|spazzolin[oa] professional|detartras|ablazion|profilassi|fluor|sigillatur|sbiancament|anestesi|irrigazion|clorexidina in tasca|gbt|desensibilizzant)/],
-  ['quadro', /\b(placca|tartaro|sangu|bop|tasch|sondaggio|pd\b|gengiv|infiamm|edem|recession|mobilit|ipersensib|sensibilit|pigment|macchi|discromi|carie|alitosi|forcazion|suppurazion|essudat|riassorbiment|abrasion|erosion|usura|bruxismo|afte|lesion|xerostomia|igiene (scarsa|discreta|buona|ottima|insufficiente|migliorat|peggiorat)|dolore|fastidio|lamenta|riferisce|paziente)/],
+  ['quadro', /\b(placca|tartaro|sangu|bop|tasch|tasca|sondaggio|pd\b|gengiv|infiamm|edem|eritem|recession|mobilit|ipersensib|sensibilit|pigment|macchi|discromi|carie|alitosi|forcazion|suppurazion|essudat|riassorbiment|abrasion|erosion|usura|bruxismo|afte|lesion|xerostomia|igiene (scarsa|discreta|buona|ottima|insufficiente|migliorat|peggiorat)|dolore|fastidio|lamenta|riferisce|paziente|presenta|si osserva|osservat|rilev|indice di)/],
+  // C8: un'abitudine riferita o negata ("non usa lo scovolino") è un'osservazione, non un consiglio.
+  ['quadro', /\b(?:non|mai) (?:(?:lo|la|il|li|le) )?(?:usa|utilizza|usare|utilizzare|adopera)\b/],
   ['consigli', /\b(scovolin|filo|spazzolin|collutori|dentifrici|idropulsor|igiene domiciliare|tecnica di spazzolamento)/],
 ]
 
 export function classify(line: string): NoteSection {
   const t = fold(line)
+  if (NOT_DONE.test(t)) return FUTURE.test(t) ? 'prossima' : 'altro'
   for (const [section, re] of RULES) if (re.test(t)) return section
   return 'altro'
 }
 
-/** Minuscole senza accenti, per confronti e riconoscimento. */
-function fold(s: string): string {
-  return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, "'")
+// ---------------------------------------------------------------- numeri (C7)
+
+/** Parole dopo cui un composto 11–99 è un dente ("sul trentasei"). */
+const TOOTH_KW = /(?:^|[^\p{L}])(?:dente|denti|elemento|elementi|il|sul|del|al|dal|zona)\s+$/iu
+/** Seguito di un elenco di numeri: "31 e quarantuno", "31, quarantuno". */
+const LIST_CONT = /\d\s*(?:,\s*|\s+e\s+)$/u
+
+/**
+ * Parole-numero → cifre solo quando non c'è dubbio: 0–10 solo davanti a un'unità
+ * ("cinque millimetri"); composti 11–99 davanti a un'unità, dopo una parola-dente o nel seguito
+ * di un elenco di numeri. "un/una" non si toccano mai (articoli). "uno sei" resta com'è.
+ */
+function spokenNumbers(line: string): string {
+  const parts = line.split(/(\p{L}+)/u)
+  let out = ''
+  for (let i = 0; i < parts.length; i++) {
+    const w = parts[i]
+    if (i % 2 === 0) { out += w; continue }
+    const f = fold(w)
+    const n = NUMBER_WORDS.get(f)
+    if (n === undefined || f === 'un' || f === 'una') { out += w; continue }
+    const after = parts.slice(i + 1).join('')
+    const unit = UNIT_AFTER.test(after)
+    const convert = n <= 10 ? unit : unit || TOOTH_KW.test(out) || LIST_CONT.test(out)
+    out += convert ? String(n) : w
+  }
+  return out
 }
 
-const NUMBERS: Record<string, string> = {
-  uno: '1', un: '1', una: '1', due: '2', tre: '3', quattro: '4', cinque: '5', sei: '6', sette: '7',
-  otto: '8', nove: '9', dieci: '10', undici: '11', dodici: '12', quindici: '15', venti: '20', trenta: '30',
-}
-const NUM_WORD = Object.keys(NUMBERS).join('|')
+/** Cifra singola preceduta da un'altra cifra singola ("1 8"): numero sospetto, non si tocca. */
+const NOT_AFTER_LONE_DIGIT = '(?<![\\d.,])(?<!(?<![\\d.,])\\d\\s+)'
 
-/** Sistema parole dettate: punteggiatura detta a voce, unità di misura, numeri in lettere. */
-function normalizeSpoken(text: string): string {
-  let t = text.replace(/\r\n?/g, '\n')
-  t = t.replace(/\s*\b(a capo|nuova riga|nuovo paragrafo)\b\s*/gi, '\n')
-  t = t.replace(/\s*\b(punto e virgola)\b\s*/gi, '; ')
-  t = t.replace(/\s*\bpunto\b(?!\s+(di|d'|bianco|nero|contatto))\s*/gi, '. ')
-  t = t.replace(/\s*\bvirgola\b\s*/gi, ', ')
-  t = t.replace(/\s*\bdue punti\b\s*/gi, ': ')
-  t = t.replace(new RegExp(`\\b(${NUM_WORD})\\s+(millimetri|mm|mesi|settimane|giorni|per ?cento)\\b`, 'gi'), (_, n: string, u: string) => `${NUMBERS[n.toLowerCase()]} ${u}`)
-  t = t.replace(/(\d+(?:[.,]\d+)?)\s*(millimetri|millimetro)\b/gi, '$1 mm')
-  t = t.replace(/(\d+(?:[.,]\d+)?)\s*(per ?cento)\b/gi, '$1%')
-  return t
+const UNIT_MM = new RegExp(`${NOT_AFTER_LONE_DIGIT}(\\d+(?:[.,]\\d+)?)\\s*(?:millimetri|millimetro)(?![\\p{L}])`, 'giu')
+const UNIT_PCT = new RegExp(`${NOT_AFTER_LONE_DIGIT}(\\d+(?:[.,]\\d+)?)\\s*(?:per ?cento)(?![\\p{L}])`, 'giu')
+
+/** Sistema parole dettate in una riga: numeri in lettere e unità di misura. */
+function normalizeLine(line: string): string {
+  return spokenNumbers(line).replace(/[ \t]+([.,;:])/g, '$1').replace(UNIT_MM, '$1 mm').replace(UNIT_PCT, '$1%')
 }
 
-const FILLER = /^(ehm+|ehi|allora|dunque|quindi|ok(ay)?|va bene|vabbè|vabbe|poi|e poi|inoltre|e|anche|ecco|niente|cioè|insomma)\b[\s,:]*/i
-const CONNECTOR_SPLIT = /\s*(?:,\s*)?\b(?:e poi|poi|inoltre|dopodich[eé]|dopo di che|successivamente)\b\s*/gi
+// ---------------------------------------------------------------- divisione in righe
+
+const FILLER = /^(ehm+|ehi|allora|dunque|quindi|ok(ay)?|va bene|vabbè|vabbe|poi|e poi|inoltre|e|ecco|cioè|insomma)(?![\p{L}])[\s,:]*/iu
+
+/** Negazioni e incertezze (C2) e correzioni (C5): dopo una di queste parole la frase non si spezza più. */
+const GUARD =
+  /(?<![\p{L}])(?:non|nessun|nessuna|nessuno|senza|assente|assenti|assenza|nega|negativ\p{L}*|mai|né|no|niente|forse|sembra|sembrerebbe|probabil\p{L}*|possibil\p{L}*|sospett\p{L}*|dubbi\p{L}*|da confermare|da valutare|anzi|aspetta|cioè|cioe|correggo|scusa|volevo dire)(?![\p{L}])/iu
+
+/** Una correzione detta ("anzi 4", "no aspetta, il 46") resta sulla riga del valore che corregge. */
+const CORRECTION_START = /^[\s,;:.]*(?:anzi|no,?\s+aspetta|aspetta|cioè|cioe|correggo|scusa|volevo dire)(?![\p{L}])/iu
+
+/** "ultrasuoni eseguiti, …": il participio dopo il nome si riferisce a quel nome, non apre una frase. */
+const TRAILING_PARTICIPLE = /^\s*(?:eseguit|effettuat|applicat|consigliat|raccomandat|fatt)\p{L}*\s*(?:[,.;:]|$)/iu
+
+/** "… e poi non sul 26": la negazione senza un nome suo riguarda quello di prima. */
+const ELLIPTIC_NEG = /^[\s,]*(?:non|no|né|mai)\s+(?:sul|sulla|sui|sugli|al|alla|ai|agli|a|in|nel|nella|nei|del|della|dal|dalla|per|su|\d)/iu
+
+const CONNECTOR_SPLIT = /\s*(?:,\s*)?(?<![\p{L}])(?:e poi|poi|inoltre|dopodich[eé]|dopo di che|successivamente)(?![\p{L}])\s*/giu
 /** Dopo "e" o una virgola, una parola che apre una frase nuova va su una riga sua. */
-const CUE_SPLIT = /(?:,\s*|\s+e\s+)(?=(?:consigliat|raccomandat|applicat|eseguit|effettuat|rimotivat|istruit|spiegat|prossim|richiam|fissat|sanguinament|placca|tartaro|tasch)\w*)/gi
+const CUE_SPLIT = /(?:,\s*|\s+e\s+)(?=(?:consigliat|raccomandat|applicat|eseguit|effettuat|rimotivat|istruit|spiegat|prossim|richiam|fissat|sanguinament|placca|tartaro|tasch)\p{L}*)/giu
 
 /**
  * Dettatura senza punteggiatura ("abbondante allora la paziente riferisce… consigliato scovolino prossimo richiamo"):
@@ -77,21 +124,74 @@ const SOFT_SPLIT = new RegExp(
   'giu',
 )
 
-function splitFragments(text: string): string[] {
-  return text
-    .split('\n')
-    .filter((l) => !isHeading(l))
-    .join('\n')
-    .split(/\n|(?<=[.;!?])\s+|(?<=[a-zàèéìòù%)])\.(?=[A-ZÀÈÉÌÒÙ])/)
-    .flatMap((p) => p.split(CONNECTOR_SPLIT))
-    .flatMap((p) => p.split(CUE_SPLIT))
-    .flatMap((p) => p.split(SOFT_SPLIT))
+type Cut = { start: number; end: number; connector: boolean }
+
+/**
+ * Divide una frase sui connettori e sulle parole che aprono una frase nuova, ma non:
+ * dopo una negazione/incertezza/correzione nella stessa frase (C2, C5), prima di una correzione,
+ * prima di una negazione ellittica ("e poi non sul 26"), fra "poi" e un numero.
+ */
+function splitClause(s: string): string[] {
+  const cuts: Cut[] = []
+  for (const [re, connector] of [[CONNECTOR_SPLIT, true], [CUE_SPLIT, false], [SOFT_SPLIT, false]] as const) {
+    for (const m of s.matchAll(re)) {
+      const start = m.index ?? 0
+      if (m[0].length) cuts.push({ start, end: start + m[0].length, connector })
+    }
+  }
+  cuts.sort((a, b) => a.start - b.start || b.end - a.end)
+  const out: string[] = []
+  let last = 0
+  let prevEnd = -1
+  for (const c of cuts) {
+    if (c.start < prevEnd) continue
+    prevEnd = c.end
+    const after = s.slice(c.end)
+    if (GUARD.test(s.slice(last, c.start))) continue
+    if (!/[\p{L}\d]/u.test(after)) continue
+    if (CORRECTION_START.test(after) || ELLIPTIC_NEG.test(after) || TRAILING_PARTICIPLE.test(after)) continue
+    if (c.connector && /^\s*\d/.test(after)) continue
+    out.push(s.slice(last, c.start))
+    last = c.end
+  }
+  out.push(s.slice(last))
+  return out
+}
+
+const SENTENCE_END = /(?<=[.;!?])\s+|(?<=[a-zàèéìòù%)])\.(?=[A-ZÀÈÉÌÒÙ])/g
+const BULLET = /^\s*(?:[-–—•·*]|\d+[.)])\s+/
+
+/**
+ * Frasi della nota: si va a capo, si divide sui punti; una frase che comincia con una correzione
+ * si riattacca alla precedente lasciando il testo in mezzo com'era.
+ */
+function sentences(text: string): string[] {
+  const out: string[] = []
+  for (const rawLine of spokenPunctuation(text).split('\n')) {
+    if (isHeading(rawLine)) continue
+    const line = normalizeLine(rawLine.replace(/\*\*/g, '').replace(BULLET, ''))
+    let last = 0
+    let sep = '\n'
+    const push = (piece: string, before: string) => {
+      if (out.length && CORRECTION_START.test(piece) && /[\p{L}\d]/u.test(out[out.length - 1])) {
+        out[out.length - 1] = out[out.length - 1].trimEnd() + (before === '\n' ? ' ' : before) + piece.trimStart()
+      } else out.push(piece)
+    }
+    for (const m of line.matchAll(SENTENCE_END)) {
+      const at = m.index ?? 0
+      push(line.slice(last, at), sep)
+      sep = m[0]
+      last = at + m[0].length
+    }
+    push(line.slice(last), sep)
+  }
+  return out
 }
 
 function cleanFragment(raw: string): string {
   let s = raw
     .replace(/\*\*/g, '')
-    .replace(/^\s*(?:[-–—•·*]|\d+[.)])\s+/, '')
+    .replace(BULLET, '')
     .replace(/\s+/g, ' ')
     .trim()
   for (let i = 0; i < 3; i++) s = s.replace(FILLER, '').trim()
@@ -101,58 +201,164 @@ function cleanFragment(raw: string): string {
 }
 
 function isHeading(line: string): boolean {
-  const t = fold(line.replace(/\*\*|:$/g, '').trim())
+  const t = fold(line.trim().replace(/\*\*/g, '').trim().replace(/:$/, '').trim())
   return Object.values(SECTION_TITLES).some((h) => fold(h) === t)
 }
+
+// ---------------------------------------------------------------- grassetto
+
+/** Negazione che, nella stessa frase, entra nel grassetto del termine clinico ("**Nessun sanguinamento**"). */
+const BOLD_NEG = /(?<![\p{L}])(?:non|nessun|nessuna|nessuno|senza|nega|assenza|niente|no)(?![\p{L}])/iu
 
 /** Le parole e i valori che saltano all'occhio vanno in grassetto. */
 function embolden(line: string): string {
   const marks: [number, number][] = []
+  const free = (start: number, end: number) => !marks.some(([a, b]) => start < b && end > a)
+  // segnali clinici importanti; se negati nella stessa frase, il grassetto parte dalla negazione
+  for (const m of line.matchAll(/\b(?:sanguinamento|suppurazione|mobilità|tasche?|allergi[ae]\w*|dolore|recessione|recessioni|forcazione|carie)\b/giu)) {
+    let start = m.index ?? 0
+    const end = start + m[0].length
+    const clauseStart = Math.max(...[',', ';', ':', '.', '?', '!'].map((p) => line.lastIndexOf(p, start - 1))) + 1
+    const neg = BOLD_NEG.exec(line.slice(clauseStart, start))
+    if (neg) start = clauseStart + neg.index
+    if (free(start, end)) marks.push([start, end])
+  }
   const add = (re: RegExp) => {
     for (const m of line.matchAll(re)) {
       const start = m.index ?? 0
       const end = start + m[0].length
-      if (!marks.some(([a, b]) => start < b && end > a)) marks.push([start, end])
+      if (free(start, end)) marks.push([start, end])
     }
   }
-  // valori: 5 mm, 30%, 6 mesi, 3-4 mm
-  add(/\d+(?:[.,]\d+)?(?:\s*[-–/]\s*\d+(?:[.,]\d+)?)?\s*(?:mm|%|mesi|mese|settimane|settimana|giorni)(?![\p{L}])/giu)
-  // denti: "dente 36", "zona 46-47", "elementi 31 e 41"
-  add(/\b(?:dente|denti|zona|elemento|elementi|sestante|quadrante)\s+\d{1,2}(?:\s*(?:[-–,]|e)\s*\d{1,2})*\b/giu)
-  // segnali clinici importanti
-  add(/\b(?:sanguinamento|suppurazione|mobilità|tasche?|allergi[ae]\w*|dolore|recessione|recessioni|forcazione|carie)\b/giu)
+  // valori: 5 mm, 30%, 6 mesi, 3-4 mm (non "1 8%": cifre staccate restano senza grassetto)
+  add(new RegExp(`${NOT_AFTER_LONE_DIGIT}\\d+(?:[.,]\\d+)?(?:\\s*[-–/]\\s*\\d+(?:[.,]\\d+)?)?\\s*(?:mm|%|mesi|mese|settimane|settimana|giorni)(?![\\p{L}])`, 'giu'))
+  // denti: "dente 36", "zona 46-47", "elementi 31 e 41" (non "dente 4 7")
+  add(/\b(?:dente|denti|zona|elemento|elementi|sestante|quadrante)\s+\d{1,2}(?:\s*(?:[-–,]|e)\s*\d{1,2})*(?!\d|\s+\d)\b/giu)
   marks.sort((a, b) => b[0] - a[0])
   let out = line
   for (const [a, b] of marks) out = `${out.slice(0, a)}**${out.slice(a, b)}**${out.slice(b)}`
   return out
 }
 
-/** Riordina le note. Restituisce '' se non c'è niente da sistemare. */
-export function tidyNotes(text: string): string {
-  if (!text.trim()) return ''
-  const seen: { key: string; line: string; section: NoteSection }[] = []
-  for (const frag of splitFragments(normalizeSpoken(text))) {
-    if (isHeading(frag)) continue
-    const line = cleanFragment(frag)
-    if (!line || !/[\p{L}\d]/u.test(line)) continue
-    const key = fold(line).replace(/[^a-z0-9%]+/g, ' ').trim()
-    // Doppioni (anche "placca" già contenuta in "placca interprossimale abbondante").
-    const dup = seen.findIndex((s) => s.key === key || (key.length >= 4 && s.key.includes(key)) || (s.key.length >= 4 && key.includes(s.key)))
-    if (dup >= 0) {
-      if (key.length > seen[dup].key.length) seen[dup] = { key, line, section: classify(line) }
-      continue
-    }
-    seen.push({ key, line, section: classify(line) })
+// ---------------------------------------------------------------- avvisi
+
+export type TidyWarningKind = 'contraddizione' | 'correzione' | 'numero-sospetto' | 'dente-ambiguo' | 'incertezza'
+/** Un dubbio da far controllare a chi scrive. Mai scritto nelle note. */
+export type TidyWarning = { kind: TidyWarningKind; lines: string[]; message: string }
+
+const W_CORRECTION = /(?<![a-z])(?:anzi|no,? aspetta|cioe|correggo|scusa|volevo dire)(?![a-z])/
+const W_UNCERTAIN = /(?<![a-z])(?:forse|sembra|sembrerebbe|probabil[a-z]*|possibil[a-z]*|sospett[a-z]*|dubbi[a-z]*|da confermare|da valutare)(?![a-z])/
+const W_LONE_DIGITS = /(?<![\d.,])\d\s+\d(?![\d.,])/
+const SMALL = '(?:uno|due|tre|quattro|cinque|sei|sette|otto|[1-8])'
+const W_TOOTH = new RegExp(`(?<![a-z])(?:dente|denti|elemento|elementi|il|sul|al|del|dal|zona)\\s+${SMALL}\\s+${SMALL}(?![a-z\\d])`)
+const C_NEG_BEFORE = /(?<![a-z])(?:non|nessun|nessuna|nessuno|senza|assenza|nega|niente|mai|no)(?![a-z])/
+const C_NEG_AFTER = /(?<![a-z])(?:assente|assenti|no|negativ[a-z]*)(?![a-z])/
+const TERMS: [string, RegExp][] = [
+  ['sanguinamento', /(?<![a-z])sanguin[a-z]*/g],
+  ['placca', /(?<![a-z])placca/g],
+  ['tartaro', /(?<![a-z])tartar[a-z]*/g],
+  ['carie', /(?<![a-z])carie/g],
+  ['dolore', /(?<![a-z])dolor[a-z]*/g],
+  ['tasca', /(?<![a-z])tasc(?:a|he)(?![a-z])/g],
+  ['mobilità', /(?<![a-z])mobilita/g],
+  ['suppurazione', /(?<![a-z])suppura[a-z]*/g],
+  ['sensibilità', /(?<![a-z])sensibilit[a-z]*/g],
+]
+const INDEX_AFTER = /(?<![a-z])(?:indice (?:di )?)?(placca|sanguinamento|bop)\s+(?:di\s+)?(\d+(?:,\d+)?)(?![\d,])/g
+const INDEX_BEFORE = /(?<![\d,])(\d+(?:,\d+)?)\s*%\s+indice (?:di )?(placca|sanguinamento|bop)/g
+
+function warningsFor(lines: string[]): TidyWarning[] {
+  const out: TidyWarning[] = []
+  const folded = lines.map(fold)
+  const each = (kind: TidyWarningKind, re: RegExp, message: string) => {
+    lines.forEach((l, i) => { if (re.test(folded[i])) out.push({ kind, lines: [l], message }) })
   }
-  if (!seen.length) return ''
+  each('correzione', W_CORRECTION, 'Qui c’è una correzione detta a voce: controlla quale valore è quello giusto e sistema il testo a mano.')
+  each('incertezza', W_UNCERTAIN, 'Qui c’è un dubbio (forse, sembra, da confermare…): resta scritto così com’è.')
+  each('numero-sospetto', W_LONE_DIGITS, 'Ci sono cifre staccate (per esempio “1 8”): controlla se il numero è giusto.')
+  each('dente-ambiguo', W_TOOTH, 'Il numero del dente è detto cifra per cifra: controlla quale dente è.')
+
+  for (const [name, re] of TERMS) {
+    const neg: number[] = []
+    const pos: number[] = []
+    folded.forEach((l, i) => {
+      for (const m of l.matchAll(re)) {
+        const at = m.index ?? 0
+        const from = Math.max(...[',', ';', ':', '.', '?', '!'].map((p) => l.lastIndexOf(p, at - 1))) + 1
+        const rest = l.slice(at + m[0].length)
+        const to = rest.search(/[,;:.?!]/)
+        const negated = C_NEG_BEFORE.test(l.slice(from, at)) || C_NEG_AFTER.test(to < 0 ? rest : rest.slice(0, to))
+        ;(negated ? neg : pos).push(i)
+      }
+    })
+    const a = pos.find((p) => neg.some((n) => n !== p))
+    if (a === undefined) continue
+    const b = neg.find((n) => n !== a)!
+    out.push({
+      kind: 'contraddizione',
+      lines: [lines[Math.min(a, b)], lines[Math.max(a, b)]],
+      message: `“${name}” compare sia presente sia assente: controlla quale delle due righe è giusta.`,
+    })
+  }
+
+  const values = new Map<string, Map<string, number>>()
+  folded.forEach((l, i) => {
+    const found: [string, string][] = [
+      ...[...l.matchAll(INDEX_AFTER)].map((m) => [m[1], m[2]] as [string, string]),
+      ...[...l.matchAll(INDEX_BEFORE)].map((m) => [m[2], m[1]] as [string, string]),
+    ]
+    for (const [name, v] of found) {
+      const byValue = values.get(name) ?? new Map<string, number>()
+      if (!byValue.has(v)) byValue.set(v, i)
+      values.set(name, byValue)
+    }
+  })
+  for (const [name, byValue] of values) {
+    const idx = [...new Set(byValue.values())]
+    if (byValue.size < 2 || idx.length < 2) continue
+    out.push({
+      kind: 'contraddizione',
+      lines: idx.sort((x, y) => x - y).map((i) => lines[i]),
+      message: `Ci sono valori diversi per “${name}”: controlla quale è giusto.`,
+    })
+  }
+  return out
+}
+
+// ---------------------------------------------------------------- riordino
+
+/** Riordina le note e segnala i dubbi. text è '' se non c'è niente da sistemare. */
+export function tidyNotesReport(text: string): { text: string; warnings: TidyWarning[] } {
+  if (!text.trim()) return { text: '', warnings: [] }
+  const seen: { key: string; line: string; section: NoteSection }[] = []
+  for (const sentence of sentences(text)) {
+    for (const frag of splitClause(sentence)) {
+      if (isHeading(frag)) continue
+      const line = cleanFragment(frag)
+      if (!line || !/[\p{L}\d]/u.test(line)) continue
+      // Si toglie solo un doppione identico (C1): stesse parole, stessi numeri, stessa domanda.
+      const key = fold(line).replace(/(\d)[.,](?=\d)/g, '$1d').replace(/[^a-z0-9%?]+/g, ' ').trim()
+      if (seen.some((s) => s.key === key)) continue
+      seen.push({ key, line, section: classify(line) })
+    }
+  }
+  if (!seen.length) return { text: '', warnings: [] }
   const blocks: string[] = []
+  const ordered: string[] = []
   for (const section of ORDER) {
     const lines = seen.filter((s) => s.section === section)
     if (!lines.length) continue
+    ordered.push(...lines.map((s) => s.line))
     blocks.push([`**${SECTION_TITLES[section]}**`, ...lines.map((s) => `- ${embolden(s.line)}`)].join('\n'))
   }
-  return blocks.join('\n\n')
+  return { text: blocks.join('\n\n'), warnings: warningsFor(ordered) }
 }
+
+/** Riordina le note. Restituisce '' se non c'è niente da sistemare. */
+export function tidyNotes(text: string): string {
+  return tidyNotesReport(text).text
+}
+
 
 /** Note senza i segni del grassetto/elenco, per PDF, voce e testi semplici. */
 export function plainNotes(text: string): string {

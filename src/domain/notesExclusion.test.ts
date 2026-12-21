@@ -1,3 +1,5 @@
+/// <reference types="vite/client" />
+// Fase0-impl: riferimento ai tipi di Vite per import.meta.glob (src/domain è compilato anche da tsconfig.sw.json, senza tipi Vite). Nessuna attesa cambiata.
 /**
  * Fase 0 — C6 protezione: la storia delle note (notesHistory, il testo prima di "Sistema le note")
  * resta solo nella visita cifrata. Non deve mai uscire: export per l'AI, giornale parlato, PDF del paziente

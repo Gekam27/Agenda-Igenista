@@ -1961,11 +1961,11 @@
    "origin": "nuovo",
    "expect": {
     "mustContain": [
-     "elementi 31",
+     "Elementi 31",
      "recessione"
     ]
    },
-   "note": "regola 7 ambigua su composti fuori da unità/parola-dente: si fissa solo \"elementi 31\""
+   "note": "regola 7 ambigua su composti fuori da unità/parola-dente: si fissa solo \"elementi 31\". // Fase0-impl: \"Elementi 31\" con la maiuscola (la riga comincia con la maiuscola per convenzione; mustContain distingue maiuscole)"
   },
   {
    "id": "E49",

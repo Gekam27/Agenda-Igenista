@@ -111,6 +111,21 @@ export interface Visit extends BaseRecord {
   nextTime?: string
   /** Prossimo richiamo consigliato, 'YYYY-MM'. */
   nextRecall?: string
+  /**
+   * Il testo delle note com'era prima di ogni "Sistema le note" (la voce più recente in fondo, al massimo 10).
+   * Sta nel payload cifrato come `notes`: non esce mai dall'app (PDF, link, export per l'AI, giornale, MCP).
+   */
+  notesHistory?: NotesHistoryEntry[]
+}
+
+export interface NotesHistoryEntry {
+  /** Le note prima del riordino, esattamente come erano. */
+  text: string
+  /** Quando è stato applicato il riordino (ISO). */
+  at: string
+  reason: 'prima-del-riordino'
+  /** Impronta delle note subito dopo il riordino: "Annulla" vale solo se le note sono ancora quelle. */
+  afterHash?: string
 }
 
 /**

@@ -132,7 +132,7 @@ export function VisitForm() {
           <span>Note cliniche</span>
           <textarea className="input" rows={looksTidy(form.notes ?? '') ? 10 : 5} value={form.notes ?? ''} onChange={(e) => upd({ notes: e.target.value })} placeholder="Cosa hai visto e fatto, consigli dati al paziente" autoFocus={!form.id} />
         </label>
-        <TidyNotesButton notes={form.notes ?? ''} onApply={(notes) => upd({ notes })} />
+        <TidyNotesButton notes={form.notes ?? ''} notesHistory={form.notesHistory} onApply={(next) => upd(next)} />
         <div className="grid-2">
           <label className="field">
             <span>Indice di placca (%)</span>
