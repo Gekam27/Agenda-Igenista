@@ -96,6 +96,13 @@ function normalizeLine(line: string): string {
 
 const FILLER = /^(ehm+|ehi|allora|dunque|quindi|ok(ay)?|va bene|vabbè|vabbe|poi|e poi|inoltre|e|ecco|cioè|insomma)(?![\p{L}])[\s,:]*/iu
 
+/** Toglie i riempitivi iniziali ("ehm allora …"), come fa la pulizia della riga. */
+function stripFillers(s: string): string {
+  let t = s.replace(/^[\s,;:.]+/, '')
+  for (let i = 0; i < 3; i++) t = t.replace(FILLER, '').replace(/^[\s,;:.]+/, '')
+  return t
+}
+
 /** Negazioni e incertezze (C2) e correzioni (C5): dopo una di queste parole la frase non si spezza più. */
 const GUARD =
   /(?<![\p{L}])(?:non|nessun|nessuna|nessuno|senza|assente|assenti|assenza|nega|negativ\p{L}*|mai|né|no|niente|forse|sembra|sembrerebbe|probabil\p{L}*|possibil\p{L}*|sospett\p{L}*|dubbi\p{L}*|da confermare|da valutare|anzi|aspetta|cioè|cioe|correggo|scusa|volevo dire)(?![\p{L}])/iu
@@ -105,6 +112,13 @@ const CORRECTION_START = /^[\s,;:.]*(?:anzi|no,?\s+aspetta|aspetta|cioè|cioe|co
 
 /** "ultrasuoni eseguiti, …": il participio dopo il nome si riferisce a quel nome, non apre una frase. */
 const TRAILING_PARTICIPLE = /^\s*(?:eseguit|effettuat|applicat|consigliat|raccomandat|fatt)\p{L}*\s*(?:[,.;:]|$)/iu
+
+function startsWithCorrection(s: string): boolean {
+  return CORRECTION_START.test(s) || CORRECTION_START.test(stripFillers(s))
+}
+
+/** "… e poi assente": la negazione dopo il nome riguarda il nome prima, non si separa. */
+const POSTFIX_NEG = /^[\s,]*(?:(?:assente|assenti)(?![\p{L}])|no\s*[.,;!?]?\s*$)/iu
 
 /** "… e poi non sul 26": la negazione senza un nome suo riguarda quello di prima. */
 const ELLIPTIC_NEG = /^[\s,]*(?:non|no|né|mai)\s+(?:sul|sulla|sui|sugli|al|alla|ai|agli|a|in|nel|nella|nei|del|della|dal|dalla|per|su|\d)/iu
@@ -147,9 +161,12 @@ function splitClause(s: string): string[] {
     if (c.start < prevEnd) continue
     prevEnd = c.end
     const after = s.slice(c.end)
-    if (GUARD.test(s.slice(last, c.start))) continue
+    const left = stripFillers(s.slice(last, c.start))
+    if (GUARD.test(left)) continue
+    // "36 tasche 5 mm", "1. placca": un numero da solo non si stacca dalla frase che segue.
+    if (!/\p{L}/u.test(left) && /\d/.test(left)) continue
     if (!/[\p{L}\d]/u.test(after)) continue
-    if (CORRECTION_START.test(after) || ELLIPTIC_NEG.test(after) || TRAILING_PARTICIPLE.test(after)) continue
+    if (startsWithCorrection(after) || ELLIPTIC_NEG.test(after) || POSTFIX_NEG.test(after) || TRAILING_PARTICIPLE.test(after)) continue
     if (c.connector && /^\s*\d/.test(after)) continue
     out.push(s.slice(last, c.start))
     last = c.end
@@ -159,26 +176,37 @@ function splitClause(s: string): string[] {
 }
 
 const SENTENCE_END = /(?<=[.;!?])\s+|(?<=[a-zàèéìòù%)])\.(?=[A-ZÀÈÉÌÒÙ])/g
-const BULLET = /^\s*(?:[-–—•·*]|\d+[.)])\s+/
+/** Segni di elenco ("- ", "• "). Un numero all'inizio ("1. …", "36. …") non si toglie mai: potrebbe essere un dente. */
+const BULLET = /^\s*(?:[-–—•·*]\s+)+/
+/** "1. Placca …": il numero d'elenco resta attaccato alla sua frase invece di finire da solo su una riga. */
+const LIST_NUMBER = /^\s*\d{1,3}[.)]$/
 
 /**
  * Frasi della nota: si va a capo, si divide sui punti; una frase che comincia con una correzione
- * si riattacca alla precedente lasciando il testo in mezzo com'era.
+ * si riattacca alla precedente lasciando il testo in mezzo com'era. Fra due righe si riattacca solo
+ * nel testo libero, non fra voci di un elenco ("- …"): così rifare il riordino non cambia niente.
  */
 function sentences(text: string): string[] {
   const out: string[] = []
+  let prevBullet = true
   for (const rawLine of spokenPunctuation(text).split('\n')) {
     if (isHeading(rawLine)) continue
+    if (!rawLine.trim()) continue
+    const bullet = BULLET.test(rawLine)
     const line = normalizeLine(rawLine.replace(/\*\*/g, '').replace(BULLET, ''))
     let last = 0
     let sep = '\n'
+    const crossLineOk = !bullet && !prevBullet
+    prevBullet = bullet
     const push = (piece: string, before: string) => {
-      if (out.length && CORRECTION_START.test(piece) && /[\p{L}\d]/u.test(out[out.length - 1])) {
+      const canJoin = before !== '\n' || crossLineOk
+      if (out.length && canJoin && startsWithCorrection(piece) && /[\p{L}\d]/u.test(stripFillers(out[out.length - 1]))) {
         out[out.length - 1] = out[out.length - 1].trimEnd() + (before === '\n' ? ' ' : before) + piece.trimStart()
       } else out.push(piece)
     }
     for (const m of line.matchAll(SENTENCE_END)) {
       const at = m.index ?? 0
+      if (last === 0 && LIST_NUMBER.test(line.slice(0, at))) continue
       push(line.slice(last, at), sep)
       sep = m[0]
       last = at + m[0].length
@@ -191,11 +219,14 @@ function sentences(text: string): string[] {
 function cleanFragment(raw: string): string {
   let s = raw
     .replace(/\*\*/g, '')
-    .replace(BULLET, '')
     .replace(/\s+/g, ' ')
+    .replace(/ ([.,;:])/g, '$1')
     .trim()
-  for (let i = 0; i < 3; i++) s = s.replace(FILLER, '').trim()
-  s = s.replace(/^[,;:.\s]+|[,;:.\s]+$/g, '').trim()
+  for (let i = 0, prev = ''; i < 8 && prev !== s; i++) {
+    prev = s
+    s = s.replace(BULLET, '').replace(FILLER, '').replace(/^[,;:.\s]+/, '')
+  }
+  s = s.replace(/[,;:.\s]+$/g, '').trim()
   if (!s) return ''
   return s.charAt(0).toLocaleUpperCase('it') + s.slice(1)
 }
