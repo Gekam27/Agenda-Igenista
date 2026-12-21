@@ -187,10 +187,9 @@ describe('file sostituiti in contemporanea e invii interrotti', () => {
 })
 
 describe('integrità tra record su più dispositivi', () => {
-  // DIFETTO CONFERMATO, NON ANCORA CORRETTO (serve una decisione: docs/CONSOLIDAMENTO-DATI.md, P2).
-  // A cancella un paziente; B, offline, gli registra una seduta. Dopo la sincronizzazione la
-  // seduta esiste ma il paziente no: i dati clinici nuovi non sono più raggiungibili dall'app.
-  it.fails('una seduta registrata offline su un paziente cancellato altrove resta raggiungibile', async () => {
+  // P2 (corretto): A cancella un paziente; B, offline, gli registra una seduta. Prima la seduta
+  // restava nel database ma il paziente no: i dati clinici nuovi non erano più raggiungibili.
+  it('una seduta registrata offline su un paziente cancellato altrove resta raggiungibile', async () => {
     const { store, passphrase } = await freshStore()
     const cloud = new FakeCloud()
     const a = createSyncEngine(store, { allowTestKdf: true })
