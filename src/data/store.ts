@@ -18,6 +18,7 @@ import type {
   Deadline,
   WorkDoc,
   WorkDocInput,
+  ConflictView,
 } from './types'
 
 /** Dati per creare o aggiornare un record: id/createdAt/updatedAt li gestisce lo store. */
@@ -133,6 +134,22 @@ export interface DataStore {
     thumb(id: string): Promise<Blob | undefined>
     save(input: WorkDocInput): Promise<WorkDoc>
     remove(id: string): Promise<void>
+  }
+  /**
+   * Versioni parallele conservate dalla sincronizzazione (nessuna modifica persa in
+   * silenzio). Da mostrare all'utente finché ce ne sono di aperte.
+   */
+  conflicts: {
+    /** Conflitti aperti (con includeResolved anche quelli già risolti), dal più recente. */
+    list(opts?: { includeResolved?: boolean }): Promise<ConflictView[]>
+    /** Quanti conflitti aperti ci sono. */
+    count(): Promise<number>
+    /**
+     * - 'keep-current': si tiene la versione attuale, il conflitto si chiude;
+     * - 'apply-lost': per `edit` la versione persa diventa la nuova versione attuale;
+     *   per `deleted-here`/`deleted-elsewhere` si conferma la cancellazione.
+     */
+    resolve(id: string, choice: 'keep-current' | 'apply-lost'): Promise<void>
   }
   settings: {
     get(): Promise<Settings>
