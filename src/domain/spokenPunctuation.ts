@@ -45,16 +45,26 @@ export const UNIT_AFTER = /^\s*(?:%|(?:mm|millimetri|millimetro|per ?cento|mesi|
 const NUM_TOKEN = `(?:\\d+|${L}+)`
 const DECIMAL = new RegExp(`(?<![${L}\\d,.])(${NUM_TOKEN})\\s+virgola\\s+(${NUM_TOKEN})(?![${L}\\d])`, 'giu')
 
+/** Parole dopo cui un numero è un dente ("sul 36", "dente 4"). */
+export const TOOTH_BEFORE = /(?:^|[^\p{L}])(?:dente|denti|elemento|elementi|il|sul|del|al|dal|zona)\s+$/iu
+/** Parte intera massima di una misura in mm: oltre, "16 virgola 5 mm" è un dente e una misura. */
+export const MAX_MM_INTEGER = 15
+const MM_AFTER = /^\s*(?:mm|millimetri|millimetro)(?![\p{L}])/iu
+
 /**
  * "quattro virgola cinque" → "4,5". Solo fra due numeri, e solo se la parte dopo la virgola è una
  * cifra sola oppure se segue un'unità: "16 virgola 26" (due denti) resta una virgola.
+ * Mai dopo una parola-dente ("sul trentasei virgola cinque millimetri" = dente 36, misura 5 mm) e mai in mm
+ * con parte intera oltre 15 ("tasca 16 virgola 5 mm"): nel dubbio restano separati e "Sistema le note" avvisa.
  */
 function spokenDecimals(text: string): string {
   return text.replace(DECIMAL, (whole, a: string, b: string, offset: number, str: string) => {
     const x = numberValue(a)
     const y = numberValue(b)
     if (x === undefined || y === undefined || x > 99) return whole
-    const after = str.slice(offset + whole.length)
+    const after = str.slice(offset + whole.length, offset + whole.length + 40)
+    if (TOOTH_BEFORE.test(str.slice(Math.max(0, offset - 40), offset))) return whole
+    if (x > MAX_MM_INTEGER && MM_AFTER.test(after)) return whole
     if (y > 9 && !UNIT_AFTER.test(after)) return whole
     if (/^\d+$/.test(b) && b.length > 1 && !UNIT_AFTER.test(after)) return whole
     return `${x},${/^\d+$/.test(b) ? b : y}`
@@ -64,13 +74,34 @@ function spokenDecimals(text: string): string {
 /** "punto" usato come parte della frase, non come comando. */
 const PUNTO_COMMAND = /(?<![\p{L}])(?<!(?<![\p{L}])(?:in|a)\s+)punto(?![\p{L}])(?!\s+(?:di(?![\p{L}])|d['’]|bianco(?![\p{L}])|nero(?![\p{L}])|contatto(?![\p{L}])|vista(?![\p{L}])|e\s+virgola(?![\p{L}])))/giu
 
+const NEW_LINE = /(?<![\p{L}])(?:a capo|nuova riga|nuovo paragrafo)(?![\p{L}])/giu
+const isBlank = (c: string) => c === ' ' || c === '\t'
+
+/**
+ * "a capo" → riga nuova, togliendo spazi e tab intorno. Senza regex con [ \t]* davanti: su lunghe file di
+ * spazi diventerebbero lente (tempo quadratico). Qui si scorre il testo una volta sola.
+ */
+function newLines(text: string): string {
+  let out = ''
+  let last = 0
+  for (const m of text.matchAll(NEW_LINE)) {
+    const at = m.index ?? 0
+    let end = at
+    while (end > last && isBlank(text[end - 1])) end--
+    out += text.slice(last, end) + '\n'
+    last = at + m[0].length
+    while (last < text.length && isBlank(text[last])) last++
+  }
+  return last === 0 ? text : out + text.slice(last)
+}
+
 /**
  * Trasforma i comandi detti in punteggiatura. Lascia gli spazi intorno com'erano
  * (li sistema chi chiama): "placca punto tartaro" → "placca . tartaro".
  */
 export function spokenPunctuation(text: string): string {
   let t = text.replace(/\r\n?/g, '\n')
-  t = t.replace(/[ \t]*(?<![\p{L}])(?:a capo|nuova riga|nuovo paragrafo)(?![\p{L}])[ \t]*/giu, '\n')
+  t = newLines(t)
   t = t.replace(/(?<![\p{L}])punto e virgola(?![\p{L}])/giu, ';')
   t = t.replace(/(?<![\p{L}])due punti(?![\p{L}])(?!\s+(?:di(?![\p{L}])|d['’]))/giu, ':')
   t = t.replace(PUNTO_COMMAND, '.')

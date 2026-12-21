@@ -5,13 +5,16 @@
  */
 import { describe, expect, it } from 'vitest'
 import { tidyNotes, tidyNotesReport } from './tidyNotes'
-import { canon, containsSeq, EXEMPT, negationSpans, numberUnits, sectionsOf, tokens } from './__fixtures__/caseTools'
+import { spokenPunctuation } from './spokenPunctuation'
+import { canonIn, canonOut, containsSeq, EXEMPT, missingTokens, negationSpans, numberUnits, sectionsOf, tokens } from './__fixtures__/caseTools'
 
 const WORDS = ['né', 'assente', 'sembra', 'non ho fatto', '16', 'quattro', 'tra', 'mesi', '!', '?', 'ventitré', 'indice di placca', 'presenza di',
   'la paziente', 'ho fatto', 'è stato applicato', 'punto di contatto', 'in punto', 'non', 'placca', 'punto', 'di', 'anzi', '4', '5', 'mm', 'sul',
   'trentasei', 'e poi', 'tasche', 'sanguinamento', ',', '.', 'a capo', 'nessun', 'consigliato', 'eseguito', 'rimandato', 'prossima', 'uno', 'sei',
   'cinque', 'millimetri', 'per cento', '**', '- ', '\n', 'cioè', 'dente', 'forse', '1', '8', 'zona', '36', 'fatto', 'scovolino', 'no aspetta', 'il',
-  'paziente', 'correggo', 'tartaro', 'richiamo', 'due punti']
+  'paziente', 'correggo', 'tartaro', 'richiamo', 'due punti',
+  // revisione indipendente: risposte brevi, correzioni dopo le voci, decimali e denti, elenchi "N)", trattamenti saltati
+  'virgola', ':', '1)', '2)', 'saltato', 'sì', 'non si è fatta', 'da verificare', '46', 'scusa', 'volevo dire', 'carie', 'presente', 'negativo']
 
 function* randomNotes(count: number, seed: number) {
   let s = seed
@@ -28,13 +31,12 @@ describe('Sistema le note — prove a caso', () => {
     for (const input of randomNotes(3000, 20261221)) {
       const out = tidyNotes(input)
       if (tidyNotes(out) !== out) bad.push(`idempotenza: ${JSON.stringify(input)}`)
-      const outTokens = new Set(tokens(canon(out)))
-      const missing = tokens(canon(input)).filter((t) => !EXEMPT.has(t) && !outTokens.has(t))
+      const missing = missingTokens(input, out)
       if (missing.length) bad.push(`perse ${missing.join(',')}: ${JSON.stringify(input)}`)
-      const units = numberUnits(canon(out))
+      const units = numberUnits(canonOut(out))
       // numero e unità su righe diverse non sono una coppia (UNIT_PAIR della fixture attraversa gli a capo)
-      if (!canon(input).includes('\n') && numberUnits(canon(input)).some((p) => !units.includes(p))) bad.push(`unità: ${JSON.stringify(input)}`)
-      const lines = out.split('\n').map((l) => tokens(canon(l)).filter((t) => !EXEMPT.has(t)))
+      if (!canonIn(input).includes('\n') && numberUnits(canonIn(input)).some((p) => !units.includes(p))) bad.push(`unità: ${JSON.stringify(input)}`)
+      const lines = out.split('\n').map((l) => tokens(canonOut(l)).filter((t) => !EXEMPT.has(t)))
       if (negationSpans(input).some((sp) => !lines.some((l) => containsSeq(l, sp)))) bad.push(`negazione: ${JSON.stringify(input)}`)
     }
     expect(bad.slice(0, 5)).toEqual([])
@@ -66,5 +68,24 @@ describe('Sistema le note — casi limite trovati in implementazione', () => {
   it('una lista a voci già sistemata non si riattacca con le correzioni fra una voce e l’altra', () => {
     const tidy = '**Quadro clinico**\n- Placca\n- Anzi tartaro'
     expect(tidyNotes(tidy)).toBe(tidy)
+  })
+})
+
+describe('Sistema le note — tempi lineari (revisione: 20 000 spazi richiedevano ~2 s)', () => {
+  const MIX = ' ,.?:;\t\na1-*eè)'
+  const inputs: [string, string][] = [
+    ['20 000 spazi', `placca${' '.repeat(20_000)}tartaro`],
+    ['20 000 spazi prima di "a capo"', `placca${' '.repeat(20_000)}x a capo y`],
+    ['20 000 spazi prima di punteggiatura', `placca${' '.repeat(20_000)}, e poi.`],
+    ['spazi e tab alternati', `a${' \t'.repeat(10_000)},`],
+    ['20 000 caratteri misti', Array.from({ length: 20_000 }, (_, i) => MIX[(i * 7919) % MIX.length]).join('')],
+    ['20 000 caratteri di parole dettate', [...randomNotes(400, 7)].join(' ').slice(0, 20_000)],
+    ['molte parole-numero', 'trentasei virgola cinque millimetri sul quarantasei '.repeat(400)],
+  ]
+  it.each(inputs)('%s: meno di 300 ms', (_name, input) => {
+    const t = performance.now()
+    tidyNotesReport(input)
+    spokenPunctuation(input)
+    expect(performance.now() - t).toBeLessThan(300)
   })
 })

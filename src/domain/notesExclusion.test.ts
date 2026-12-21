@@ -86,5 +86,13 @@ describe('notesHistory non esce dall’app', () => {
     expect(names.some((n) => n.includes('notifications/'))).toBe(true)
     expect(names.length).toBeGreaterThan(15)
     expect(names.filter((n) => sources[n].includes('notesHistory'))).toEqual([])
+    // Nessun percorso di uscita serializza una visita intera (porterebbe con sé notesHistory senza nominarla):
+    // niente JSON.stringify, Object.entries/values/keys o structuredClone di una visita.
+    const WHOLE_VISIT = /(?:JSON\.stringify|Object\.(?:entries|values|keys|assign)|structuredClone)\(\s*(?:\.\.\.)?(?:v|vv|visit|visits|last|lastVisit|prev|\w*[vV]isit\w*)\s*[,)]/
+    const offenders = names.filter((n) => WHOLE_VISIT.test(sources[n]))
+    expect(offenders).toEqual([])
+    // controllo del controllo: la regola riconosce davvero una serializzazione intera
+    expect(WHOLE_VISIT.test('const s = JSON.stringify(visit)')).toBe(true)
+    expect(WHOLE_VISIT.test('JSON.stringify(lastVisit, null, 2)')).toBe(true)
   })
 })

@@ -13,8 +13,8 @@
 import { describe, expect, it } from 'vitest'
 import { tidyNotes, tidyNotesReport, type NoteSection } from './tidyNotes'
 import {
-  allLines, BOLD_TERM, boldSpans, canon, CASES, containsSeq, EXEMPT, fold, KINDS, NEG_BEFORE, NEG_START, negationSpans,
-  numberUnits, ORDER, plainOf, SECTION_OF, sectionsOf, tokens,
+  allLines, BOLD_TERM, boldSpans, canonIn, canonOut, CASES, containsSeq, EXEMPT, fold, KINDS, missingTokens, NEG_AFTER_TERM, NEG_BEFORE,
+  NEG_START, negationSpans, numberUnits, ORDER, plainOf, SECTION_OF, sectionsOf, tokens,
 } from './__fixtures__/caseTools'
 
 // ---------------------------------------------------------------- 1. risultati espliciti
@@ -65,6 +65,9 @@ describe('Sistema le note — casi con risultato atteso esplicito', () => {
           for (const s of e.rawMustNotContain ?? []) expect(out).not.toContain(s)
         })
       }
+      if (e.partsSections) {
+        it('dettatura a pezzi: righe esatte per sezione (vedi tidyDictation.cases.test.ts)', () => expect(e.parts?.length).toBeGreaterThan(1))
+      }
       if (e.bold) it('grassetto esatto', () => expect(boldSpans(tidyNotes(c.input))).toEqual(e.bold))
     })
   }
@@ -104,19 +107,17 @@ describe('Sistema le note — invarianti su tutti i casi', () => {
     expect(idx).toEqual([...new Set(idx)].sort((a, b) => a - b))
   })
 
-  it.each(nonEmpty.map((c) => [c.id, c.input] as const))('%s: nessuna parola di contenuto persa', (_id, input) => {
-    const outTokens = new Set(tokens(canon(tidyNotes(input))))
-    const missing = tokens(canon(input)).filter((t) => !EXEMPT.has(t) && !outTokens.has(t))
-    expect(missing).toEqual([])
+  it.each(nonEmpty.map((c) => [c.id, c.input] as const))('%s: nessuna parola di contenuto persa (contate, non solo presenti)', (_id, input) => {
+    expect(missingTokens(input, tidyNotes(input))).toEqual([])
   })
 
   it.each(nonEmpty.map((c) => [c.id, c.input] as const))('%s: numeri con la loro unità conservati', (_id, input) => {
-    const out = numberUnits(canon(tidyNotes(input)))
-    for (const p of numberUnits(canon(input))) expect(out).toContain(p)
+    const out = numberUnits(canonOut(tidyNotes(input)))
+    for (const p of numberUnits(canonIn(input))) expect(out).toContain(p)
   })
 
   it.each(nonEmpty.map((c) => [c.id, c.input] as const))('%s: negazione e incertezza sulla stessa riga di ciò che governano', (_id, input) => {
-    const lines = tidyNotes(input).split('\n').map((l) => tokens(canon(l)).filter((t) => !EXEMPT.has(t)))
+    const lines = tidyNotes(input).split('\n').map((l) => tokens(canonOut(l)).filter((t) => !EXEMPT.has(t)))
     for (const span of negationSpans(input)) {
       expect(lines.some((l) => containsSeq(l, span)), `"${span.join(' ')}" spezzato`).toBe(true)
     }
@@ -147,6 +148,9 @@ describe('Sistema le note — invarianti su tutti i casi', () => {
         const before = fold(line.slice(0, m.index).replace(/\*\*/g, ''))
         const clause = before.split(/[,;:.?!]/).at(-1) ?? ''
         if (NEG_BEFORE.test(clause)) expect(span, line).toMatch(NEG_START)
+        // negazione subito dopo il termine: il grassetto la comprende ("**Sanguinamento: no**")
+        const after = fold(line.slice((m.index ?? 0) + m[0].length).replace(/\*\*/g, ''))
+        expect(NEG_AFTER_TERM.test(after), `${line}: negazione dopo il grassetto`).toBe(false)
       }
     }
   })

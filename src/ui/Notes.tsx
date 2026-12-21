@@ -55,7 +55,8 @@ export function TidyNotesButton({
   const open = () => {
     const report = tidyNotesReport(notes)
     if (!report.text) return toast('Non c’è niente da sistemare')
-    if (report.text === notes.trim()) return toast('Le note sono già in ordine')
+    // già in ordine ma con dubbi (contraddizioni, correzioni…): si mostrano comunque, nella stessa anteprima
+    if (report.text === notes.trim() && !report.warnings.length) return toast('Le note sono già in ordine')
     setPreview(report)
   }
 
@@ -93,8 +94,10 @@ export function TidyNotesButton({
               type="button"
               className="btn btn-primary"
               onClick={() => {
-                onApply(applyTidy(doc, preview.text, new Date()))
                 setPreview(undefined)
+                // testo invariato (anteprima aperta solo per gli avvisi): niente da salvare né da aggiungere alla storia
+                if (preview.text === notes.trim()) return toast('Le note sono già in ordine')
+                onApply(applyTidy(doc, preview.text, new Date()))
                 toast('Note sistemate')
               }}
             >

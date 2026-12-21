@@ -21,6 +21,9 @@ export interface Expect {
   dictatedMustContain?: string[]
   raw?: string
   empty?: boolean
+  /** risultati finali della dettatura, uniti come fa la pagina (spazio): tidyNotes(parti tidyDictation unite) */
+  parts?: string[]
+  partsSections?: Sections
 }
 export interface Case { id: string; input: string; origin: 'misurato' | 'nuovo'; expect: Expect; note?: string }
 
@@ -75,56 +78,130 @@ export const NUM_RE = new RegExp(`\\b(${[...NUM.keys()].sort((a, b) => b.length 
 
 export const HEADINGS = new Set(Object.values(SECTION_TITLES).map((h) => fold(h)))
 
+/** "né" piegato diventerebbe "ne" (pronome): lo si tiene distinto come "nee" su entrambi i lati. */
+const markNe = (s: string) => s.replace(/(?<![\p{L}])[nN][éè](?![\p{L}])/gu, 'nee')
+const dropHeadings = (t: string) =>
+  t.split('\n').filter((l) => !HEADINGS.has(l.replace(/[:\s]+$/g, '').replace(/^[\s-]+/, '').trim())).join('\n')
+const units = (t: string) => t.replace(/\bper ?cento\b/g, '%').replace(/\bmillimetr[io]\b/g, 'mm')
+
+const TOOTH_BEFORE = /(?:^|[^a-z])(?:dente|denti|elemento|elementi|il|sul|del|al|dal|zona)[ \t]+$/
+const UNIT_NEXT = /^[ \t]*(?:%|(?:mm|millimetri|millimetro|per ?cento|mesi|settimane|giorni|anni|volte)\b)/
+const MM_NEXT = /^[ \t]*(?:mm|millimetri|millimetro)\b/
+const numVal = (w: string) => (/^\d+$/.test(w) ? Number(w) : NUM.get(w))
+
 /**
- * Forma canonica per i confronti: minuscole senza accenti, niente markdown, comandi detti trasformati
- * (regola sicura del contratto §4), parole-numero in cifre, decimali detti, unità normalizzate,
- * righe-titolo tolte. Si applica uguale a ingresso e uscita.
+ * Forma canonica dell'INGRESSO: solo le conversioni che il contratto permette o chiede.
+ * Comandi detti secondo la regola sicura (§4); "X virgola Y" decimale solo fra due numeri, non dopo una
+ * parola-dente e non in mm con parte intera oltre 15 (revisione R01–R03); parole-numero in cifre solo
+ * dove il contratto lo chiede (§7: 0–10 davanti a un'unità, 11–99 davanti a un'unità o dopo una parola-dente).
+ * "un/una" non si convertono mai. Le altre parole-numero possono comparire in uscita come parola o come cifra
+ * (vedi missingTokens), mai come articolo.
  */
-export function canon(text: string): string {
-  let t = fold(text.replace(/\r\n?/g, '\n').replace(/\*\*/g, ''))
+export function canonIn(text: string): string {
+  let t = fold(markNe(text.replace(/\r\n?/g, '\n').replace(/\*\*/g, '')))
   t = t.replace(/\b(a capo|nuova riga|nuovo paragrafo)\b/g, '\n')
   t = t.replace(/\bpunto e virgola\b/g, ';')
   t = t.replace(/\bdue punti\b(?!\s+(di|d')\b)/g, ':')
   t = t.replace(/(?<!\b(?:in|a)\s)\bpunto\b(?!\s+(?:di\b|d'|bianco\b|nero\b|contatto\b|vista\b))/g, '.')
-  t = t.replace(NUM_RE, (w) => String(NUM.get(w)))
-  t = t.replace(/(\d+)\s+virgola\s+(\d+)/g, '$1,$2')
+  t = t.replace(/(?<![a-z\d,.])(\d+|[a-z]+)\s+virgola\s+(\d+|[a-z]+)(?![a-z\d])/g, (whole, a: string, b: string, off: number, str: string) => {
+    const x = numVal(a)
+    const y = numVal(b)
+    if (x === undefined || y === undefined || x > 99) return whole
+    const after = str.slice(off + whole.length)
+    if (TOOTH_BEFORE.test(str.slice(0, off))) return whole
+    if (MM_NEXT.test(after) && x > 15) return whole
+    if ((y > 9 || (/^\d+$/.test(b) && b.length > 1)) && !UNIT_NEXT.test(after)) return whole
+    return `${x},${/^\d+$/.test(b) ? b : y}`
+  })
+  t = t.replace(/\b[a-z]+\b/g, (w, off: number, str: string) => {
+    const n = NUM.get(w)
+    if (n === undefined || w === 'un' || w === 'una') return w
+    const unit = UNIT_NEXT.test(str.slice(off + w.length))
+    return (n <= 10 ? unit : unit || TOOTH_BEFORE.test(str.slice(0, off))) ? String(n) : w
+  })
   t = t.replace(/\bvirgola\b/g, ',')
-  t = t.replace(/\bper ?cento\b/g, '%').replace(/\bmillimetr[io]\b/g, 'mm')
-  return t
-    .split('\n')
-    .filter((l) => !HEADINGS.has(l.replace(/[:\s]+$/g, '').replace(/^[\s-]+/, '').trim()))
-    .join('\n')
+  return dropHeadings(units(t))
+}
+
+/** Forma canonica dell'USCITA: niente conversioni di parole (né numeri, né "punto"), solo markdown, titoli e unità. */
+export function canonOut(text: string): string {
+  return dropHeadings(units(fold(markNe(text.replace(/\r\n?/g, '\n').replace(/\*\*/g, '')))))
 }
 
 export const tokens = (s: string) => s.match(/\d+(?:,\d+)?|%|\p{L}+/gu) ?? []
 
-/** Parole che il contratto §2 permette di togliere (riempitivi iniziali e connettori di divisione). */
+/** Parole che il contratto §2 permette di togliere (riempitivi iniziali e connettori di divisione). Mai correzioni né negazioni. */
 export const EXEMPT = new Set(['ehm', 'ehmm', 'ehi', 'allora', 'dunque', 'quindi', 'ok', 'okay', 'vabbe', 'poi', 'inoltre', 'e', 'ecco', 'insomma',
-  'cioe', 'dopodiche', 'successivamente'])
+  'dopodiche', 'successivamente'])
+
+const countOf = (list: string[]) => {
+  const m = new Map<string, number>()
+  for (const t of list) m.set(t, (m.get(t) ?? 0) + 1)
+  return m
+}
+
+/**
+ * Parole di contenuto dell'ingresso che mancano nell'uscita, contate (multinsieme, non insieme).
+ * Una parola-numero non convertita dal contratto vale anche come cifra ("trentuno" o "31"), mai "un/una".
+ * Le sole mancanze ammesse sono righe identiche tolte (contratto §1): devono comporsi con copie intere
+ * di righe dell'uscita.
+ */
+export function missingTokens(input: string, output: string): string[] {
+  const need = tokens(canonIn(input)).filter((t) => !EXEMPT.has(t))
+  const have = countOf(tokens(canonOut(output)))
+  const take = (t: string) => {
+    const c = have.get(t) ?? 0
+    if (c > 0) have.set(t, c - 1)
+    return c > 0
+  }
+  const rest = need.filter((t) => !take(t))
+  const deficit = countOf(rest.filter((t) => {
+    const n = NUM.get(t)
+    return t === 'un' || t === 'una' || n === undefined || !take(String(n))
+  }))
+  const lines = output.split('\n').map((l) => tokens(canonOut(l)).filter((t) => !EXEMPT.has(t))).filter((l) => l.length)
+  lines.sort((a, b) => b.length - a.length)
+  for (const l of lines) {
+    const lc = countOf(l)
+    while ([...lc].every(([t, c]) => (deficit.get(t) ?? 0) >= c)) for (const [t, c] of lc) deficit.set(t, deficit.get(t)! - c)
+  }
+  return [...deficit].flatMap(([t, c]) => Array<string>(c).fill(t))
+}
 
 export const UNIT_PAIR = /(\d+(?:,\d+)?)\s*(%|(?:mm|mesi|settimane|giorni|anni|volte)\b)/g
 export const numberUnits = (c: string) => [...c.matchAll(UNIT_PAIR)].map((m) => `${m[1]} ${m[2]}`)
 
-export const NEG_PRE = /^(non|nessun|nessuna|nessuno|senza|assenza|nega|negativ\w*|mai|no|forse|sembra|sembrerebbe|probabil\w*|possibil\w*|sospett\w*|dubbi\w*)$/
-export const NEG_POST = /^(assente|assenti)$/
+export const NEG_PRE = /^(non|nessun|nessuna|nessuno|senza|assenza|nega|mai|no|nee|niente|forse|sembra|sembrerebbe|probabil\w*|possibil\w*|sospett\w*|dubbi\w*)$/
+export const NEG_POST = /^(assente|assenti|negativ\w*)$/
+const ANSWER = String.raw`(?:no|si|assente|assenti|presente|presenti|negativ[a-z]*|positiv[a-z]*|da verificare|da confermare|da valutare)`
+const ONE_WORD_NEG = /^(no|assente|assenti|negativ\w*)$/
 
-/** Per ogni frase con una negazione/incertezza: dalla negazione a fine frase deve stare su una sola riga (contratto §3). */
+/**
+ * Per ogni negazione/incertezza: dalla negazione a fine frase deve stare su una sola riga (contratto §3).
+ * Più negazioni nella stessa frase danno più tratti; una negazione dopo il termine ("assente", "negativo",
+ * ": no" in fondo) prende anche la parola prima. Una risposta breve dopo "?" resta nella frase della domanda;
+ * una frase di una sola parola negativa ("No.") va con l'ultima parola della frase prima, se non è una voce "- ".
+ */
 export function negationSpans(input: string): string[][] {
   const spans: string[][] = []
-  for (const clause of canon(input).split(/[.;!?\n]/)) {
-    const tk = tokens(clause).filter((t) => !EXEMPT.has(t))
-    for (let i = 0; i < tk.length; i++) {
-      const t = tk[i]
-      const da = t === 'da' && /^(confermare|valutare)$/.test(tk[i + 1] ?? '')
-      if (NEG_POST.test(t) || (t === 'no' && i === tk.length - 1)) {
-        spans.push(tk.slice(Math.max(0, i - 1)))
-        break
+  let prev: string[] = []
+  for (const rawLine of input.replace(/\r\n?/g, '\n').split('\n')) {
+    const bullet = /^\s*(?:[-–—•·*]\s+)+/.test(rawLine)
+    const canon = canonIn(rawLine)
+    if (!canon.trim()) continue
+    const clauses = canon.split(new RegExp(String.raw`(?<=[.;!])\s*|\?(?!\s*${ANSWER}\b)`)).flatMap((c) => c.split('\n'))
+    clauses.forEach((clause, k) => {
+      const tk = tokens(clause).filter((t) => !EXEMPT.has(t))
+      if (!tk.length) return
+      if (tk.length === 1 && ONE_WORD_NEG.test(tk[0]) && prev.length && !(bullet && k === 0)) spans.push([prev[prev.length - 1], tk[0]])
+      for (let i = 0; i < tk.length; i++) {
+        const t = tk[i]
+        const da = t === 'da' && /^(confermare|valutare|verificare)$/.test(tk[i + 1] ?? '')
+        if (NEG_POST.test(t) || (t === 'no' && i === tk.length - 1)) spans.push(tk.slice(Math.max(0, i - 1)))
+        else if (NEG_PRE.test(t) || da) spans.push(tk.slice(i))
       }
-      if (NEG_PRE.test(t) || da) {
-        spans.push(tk.slice(i))
-        break
-      }
-    }
+      prev = tk
+    })
   }
   return spans.filter((s) => s.length > 1)
 }
@@ -138,5 +215,7 @@ export const containsSeq = (hay: string[], needle: string[]) => {
 }
 
 export const BOLD_TERM = /\b(sanguinamento|suppurazione|mobilita|tasca|tasche|dolore|recessione|recessioni|forcazione|carie|allergia)\b/
-export const NEG_BEFORE = /\b(non|nessun|nessuna|nessuno|senza|nega|assenza|niente|no)\b/
-export const NEG_START = /^(non|nessun|nessuna|nessuno|senza|nega|assenza|niente|no)\b/
+export const NEG_BEFORE = /\b(non|nessun|nessuna|nessuno|senza|nega|assenza|niente|no|nee)\b/
+export const NEG_START = /^(non|nessun|nessuna|nessuno|senza|nega|assenza|niente|no|nee|ne)\b/
+/** Negazione subito dopo il termine in grassetto: "sanguinamento: no", "carie assente". */
+export const NEG_AFTER_TERM = /^\s*[:?]?\s*(no|assente|assenti|negativ[oaie]|non presenti?)\b(?!\s*,?\s*aspetta)/

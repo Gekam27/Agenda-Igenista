@@ -14,6 +14,8 @@ import { tidyNotes } from './tidyNotes'
 import type { Visit } from '../data/types'
 import { freshStore } from '../test/helpers'
 import { createDexieStore } from '../data/dexieStore'
+import { createSyncEngine } from '../sync/engine'
+import { FakeCloud } from '../sync/fakeRemote'
 
 type History = NonNullable<Visit['notesHistory']>
 type Doc = { notes: string; notesHistory?: History }
@@ -159,6 +161,35 @@ describe('persistenza nel livello dati (payload cifrato, nessuna modifica di sch
     const other = createDexieStore({ dbName: `nh-restore-${Date.now()}`, fastKdfForTests: true })
     await other.backup.importAll(JSON.parse(text), { passphrase })
     expect((await other.visits.get(v.id))?.notesHistory).toEqual(hist)
+  })
+
+  it('sincronizzazione cifrata: il cloud non legge la storia; l’altro telefono la riceve intatta, anche dopo una modifica', async () => {
+    const { store, passphrase } = await freshStore()
+    const cloud = new FakeCloud()
+    const a = createSyncEngine(store, { allowTestKdf: true })
+    const p = await store.patients.save({ firstName: 'Prova', lastName: 'Sintetica', studioIds: [] })
+    const hist: History = [{ text: `${MARK} nessun sanguinamento`, at: NOW.toISOString(), reason: 'prima-del-riordino', afterHash: 'x' }]
+    const v = await store.visits.save({ patientId: p.id, date: '2026-12-21', notes: 'Nessun sanguinamento', notesHistory: hist })
+    await a.link(cloud.remote())
+    const dump = JSON.stringify([...cloud.records.values(), cloud.vault])
+    expect(dump).not.toContain(MARK)
+    expect(dump).not.toContain('notesHistory')
+
+    const b = createDexieStore({ dbName: `nh-sync-b-${Date.now()}`, fastKdfForTests: true })
+    const bEngine = createSyncEngine(b, { allowTestKdf: true })
+    await bEngine.adoptRemoteVault(cloud.remote())
+    await b.vault.unlock(passphrase)
+    await bEngine.sync(cloud.remote())
+    expect((await b.visits.get(v.id))?.notesHistory).toEqual(hist)
+
+    // il secondo telefono riordina di nuovo: la storia nuova torna sul primo
+    const onB = (await b.visits.get(v.id))!
+    const next = applyTidy(onB, tidyNotes(onB.notes), later(5))
+    await b.visits.save({ ...onB, ...next })
+    await bEngine.sync(cloud.remote())
+    await a.sync(cloud.remote())
+    expect((await store.visits.get(v.id))?.notesHistory).toEqual(next.notesHistory)
+    expect(next.notesHistory).toHaveLength(2)
   })
 
   it('cancellare il paziente cancella anche la storia delle note', async () => {

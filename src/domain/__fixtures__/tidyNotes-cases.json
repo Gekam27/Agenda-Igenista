@@ -1081,15 +1081,15 @@
    "expect": {
     "sections": {
      "quadro": [
-      "Riferisce dolore?",
-      "No, non riferisce dolore"
+      "Riferisce dolore? no, non riferisce dolore"
      ]
     },
-    "warnings": [
-     "contraddizione"
+    "bold": [
+     "dolore? no",
+     "non riferisce dolore"
     ]
    },
-   "note": "\"?\" resta: la domanda non diventa affermazione"
+   "note": "\"?\" resta: la domanda non diventa affermazione. Revisione (punto 3): la risposta breve dopo \"?\" resta sulla riga della domanda; prima si attendevano due righe e un avviso di contraddizione nato solo dalla divisione."
   },
   {
    "id": "U21",
@@ -2290,6 +2290,620 @@
      "incertezza"
     ]
    }
+  },
+  {
+   "id": "R01",
+   "input": "tasca sul trentasei virgola cinque millimetri",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Tasca sul 36, 5 mm"
+     ]
+    },
+    "warnings": [
+     "numero-sospetto"
+    ],
+    "mustNotContain": [
+     "36,5"
+    ],
+    "dictation": "Tasca sul trentasei, cinque millimetri",
+    "dictatedMustContain": [
+     "sul 36, 5 mm"
+    ]
+   },
+   "note": "revisione indipendente: dopo una parola-dente non si forma un decimale: dente e misura restano separati"
+  },
+  {
+   "id": "R02",
+   "input": "sanguinamento sul 46 virgola 3 mm",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Sanguinamento sul 46, 3 mm"
+     ]
+    },
+    "warnings": [
+     "numero-sospetto"
+    ],
+    "mustNotContain": [
+     "46,3"
+    ],
+    "bold": [
+     "Sanguinamento",
+     "3 mm"
+    ]
+   },
+   "note": "revisione indipendente: dente e misura separati"
+  },
+  {
+   "id": "R03",
+   "input": "tasca 16 virgola 5 mm",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Tasca 16, 5 mm"
+     ]
+    },
+    "warnings": [
+     "numero-sospetto"
+    ],
+    "mustNotContain": [
+     "16,5"
+    ]
+   },
+   "note": "revisione indipendente: in mm la parte intera oltre 15 non è una misura: niente decimale"
+  },
+  {
+   "id": "R04",
+   "input": "tasca di quattro virgola cinque millimetri sul 36",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Tasca di 4,5 mm sul 36"
+     ]
+    },
+    "warningsNot": [
+     "numero-sospetto"
+    ]
+   },
+   "note": "controllo: il decimale vero resta"
+  },
+  {
+   "id": "R05",
+   "input": "indice di placca 18 virgola 5 per cento",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Indice di placca 18,5%"
+     ]
+    },
+    "warningsNot": [
+     "numero-sospetto"
+    ]
+   },
+   "note": "controllo: in percentuale 18,5 è un decimale"
+  },
+  {
+   "id": "R06",
+   "input": "**Quadro clinico**\n- Tasca 6 mm sul 36\ncioè sul 46",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Tasca 6 mm sul 36 cioè sul 46"
+     ]
+    },
+    "warnings": [
+     "correzione"
+    ]
+   },
+   "note": "revisione indipendente: correzione dopo una voce già sistemata: resta sulla voce, mai tolta"
+  },
+  {
+   "id": "R07",
+   "input": "cioè il paziente riferisce dolore",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Cioè il paziente riferisce dolore"
+     ]
+    },
+    "warnings": [
+     "correzione"
+    ]
+   },
+   "note": "revisione indipendente: \"cioè\" non è un riempitivo"
+  },
+  {
+   "id": "R08",
+   "input": "dolore? no",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Dolore? no"
+     ]
+    },
+    "bold": [
+     "Dolore? no"
+    ]
+   },
+   "note": "revisione indipendente: la risposta breve resta con la domanda"
+  },
+  {
+   "id": "R09",
+   "input": "allergico alla clorexidina? da verificare",
+   "origin": "nuovo",
+   "expect": {
+    "lines": [
+     "Allergico alla clorexidina? da verificare"
+    ],
+    "warnings": [
+     "incertezza"
+    ]
+   },
+   "note": "revisione indipendente: risposta breve dopo \"?\""
+  },
+  {
+   "id": "R10",
+   "input": "sanguinamento sì. sanguinamento? no",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Sanguinamento sì",
+      "Sanguinamento? no"
+     ]
+    },
+    "warnings": [
+     "contraddizione"
+    ]
+   },
+   "note": "revisione indipendente: il \"no\" non si perde e la contraddizione è segnalata"
+  },
+  {
+   "id": "R11",
+   "input": "non si è fatta la levigatura",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "altro": [
+      "Non si è fatta la levigatura"
+     ]
+    }
+   },
+   "note": "revisione indipendente: trattamento non fatto"
+  },
+  {
+   "id": "R12",
+   "input": "non sono riuscita a fare air flow",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "altro": [
+      "Non sono riuscita a fare air flow"
+     ]
+    }
+   },
+   "note": "revisione indipendente: trattamento non fatto"
+  },
+  {
+   "id": "R13",
+   "input": "air flow saltato per mancanza di tempo",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "altro": [
+      "Air flow saltato per mancanza di tempo"
+     ]
+    }
+   },
+   "note": "revisione indipendente: trattamento saltato"
+  },
+  {
+   "id": "R14",
+   "input": "air flow non tollerato dal paziente",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "altro": [
+      "Air flow non tollerato dal paziente"
+     ]
+    }
+   },
+   "note": "trattamento non tollerato"
+  },
+  {
+   "id": "R15",
+   "input": "levigatura omessa, la rifacciamo al prossimo richiamo",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "prossima": [
+      "Levigatura omessa, la rifacciamo al prossimo richiamo"
+     ]
+    }
+   },
+   "note": "omesso + richiamo -> Prossima volta"
+  },
+  {
+   "id": "R16",
+   "input": "glicina interrotta per dolore",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "altro": [
+      "Glicina interrotta per dolore"
+     ]
+    }
+   },
+   "note": "trattamento interrotto"
+  },
+  {
+   "id": "R17",
+   "input": "sanguinamento: no",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Sanguinamento: no"
+     ]
+    },
+    "bold": [
+     "Sanguinamento: no"
+    ]
+   },
+   "note": "revisione indipendente: negazione dopo il termine: il grassetto la comprende"
+  },
+  {
+   "id": "R18",
+   "input": "carie no",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Carie no"
+     ]
+    },
+    "bold": [
+     "Carie no"
+    ]
+   },
+   "note": "revisione indipendente: negazione dopo il termine"
+  },
+  {
+   "id": "R19",
+   "input": "Sanguinamento assente",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Sanguinamento assente"
+     ]
+    },
+    "bold": [
+     "Sanguinamento assente"
+    ]
+   },
+   "note": "revisione indipendente: negazione dopo il termine"
+  },
+  {
+   "id": "R20",
+   "input": "Suppurazione: assente",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Suppurazione: assente"
+     ]
+    },
+    "bold": [
+     "Suppurazione: assente"
+    ]
+   },
+   "note": "revisione indipendente: negazione dopo il termine"
+  },
+  {
+   "id": "R21",
+   "input": "Tartaro assente sanguinamento presente",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Tartaro assente sanguinamento presente"
+     ]
+    },
+    "bold": [
+     "sanguinamento"
+    ],
+    "warningsNot": [
+     "contraddizione"
+    ]
+   },
+   "note": "revisione indipendente: tartaro negato, sanguinamento presente: il grassetto non prende la negazione dell’altro termine"
+  },
+  {
+   "id": "R22",
+   "input": "Sanguinamento al sondaggio\nsanguinamento: no",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Sanguinamento al sondaggio",
+      "Sanguinamento: no"
+     ]
+    },
+    "warnings": [
+     "contraddizione"
+    ]
+   },
+   "note": "revisione indipendente: contraddizione con la negazione dopo i due punti"
+  },
+  {
+   "id": "R23",
+   "input": "sanguinamento: sì\nsanguinamento: no",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Sanguinamento: sì",
+      "Sanguinamento: no"
+     ]
+    },
+    "warnings": [
+     "contraddizione"
+    ]
+   },
+   "note": "revisione indipendente: "
+  },
+  {
+   "id": "R24",
+   "input": "placca: assente\nplacca abbondante",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Placca: assente",
+      "Placca abbondante"
+     ]
+    },
+    "warnings": [
+     "contraddizione"
+    ]
+   },
+   "note": "revisione indipendente: "
+  },
+  {
+   "id": "R25",
+   "input": "**Prossima volta**\n- Richiamo tra 3 mesi\nanzi tra quattro mesi",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "prossima": [
+      "Richiamo tra 3 mesi anzi tra 4 mesi"
+     ]
+    },
+    "warnings": [
+     "correzione"
+    ]
+   },
+   "note": "revisione indipendente: riordino, dettatura, riordino di nuovo: la correzione resta sulla voce"
+  },
+  {
+   "id": "R26",
+   "input": "**Quadro clinico**\n- Tasca 5 mm\nanzi 6 mm",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Tasca 5 mm anzi 6 mm"
+     ]
+    },
+    "warnings": [
+     "correzione"
+    ]
+   },
+   "note": "revisione indipendente: "
+  },
+  {
+   "id": "R27",
+   "input": "**Quadro clinico**\n- Sanguinamento sul 16\nscusa sul 26",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Sanguinamento sul 16 scusa sul 26"
+     ]
+    },
+    "warnings": [
+     "correzione"
+    ]
+   },
+   "note": "come R06 con \"scusa\""
+  },
+  {
+   "id": "R28",
+   "input": "**Quadro clinico**\n- Placca scarsa\nvolevo dire abbondante",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Placca scarsa volevo dire abbondante"
+     ]
+    },
+    "warnings": [
+     "correzione"
+    ]
+   },
+   "note": "come R06 con \"volevo dire\""
+  },
+  {
+   "id": "R29",
+   "input": "1) placca 2) tartaro",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "1) placca",
+      "2) tartaro"
+     ]
+    }
+   },
+   "note": "revisione indipendente: il segno d’elenco \"2)\" va con la sua voce"
+  },
+  {
+   "id": "R30",
+   "input": "Placca abbondante. No.",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Placca abbondante. No"
+     ]
+    }
+   },
+   "note": "una risposta di una sola parola non si stacca dalla frase prima"
+  },
+  {
+   "id": "R31",
+   "input": "tasca quattro virgola",
+   "origin": "nuovo",
+   "expect": {
+    "parts": [
+     "tasca quattro virgola",
+     "cinque millimetri"
+    ],
+    "partsSections": {
+     "quadro": [
+      "Tasca 4,5 mm"
+     ]
+    },
+    "dictation": "Tasca quattro virgola"
+   },
+   "note": "revisione indipendente: decimale diviso fra due risultati della dettatura"
+  },
+  {
+   "id": "R32",
+   "input": "virgola cinque millimetri",
+   "origin": "nuovo",
+   "expect": {
+    "parts": [
+     "tasca quattro",
+     "virgola cinque millimetri"
+    ],
+    "partsSections": {
+     "quadro": [
+      "Tasca 4,5 mm"
+     ]
+    },
+    "dictation": "virgola cinque millimetri"
+   },
+   "note": "come R31, divisione prima di \"virgola\""
+  },
+  {
+   "id": "R33",
+   "input": "placca abbondante virgola",
+   "origin": "nuovo",
+   "expect": {
+    "dictation": "Placca abbondante,",
+    "sections": {
+     "quadro": [
+      "Placca abbondante"
+     ]
+    }
+   },
+   "note": "controllo: \"virgola\" in fondo dopo una parola resta un comando"
+  },
+  {
+   "id": "R34",
+   "input": "dente 4 virgola 5 mm",
+   "origin": "nuovo",
+   "expect": {
+    "warnings": [
+     "numero-sospetto"
+    ],
+    "mustNotContain": [
+     "4,5"
+    ],
+    "lines": [
+     "Dente 4, 5 mm"
+    ]
+   },
+   "note": "dopo \"dente\" il numero è un dente"
+  },
+  {
+   "id": "R35",
+   "input": "non c’è sanguinamento né suppurazione",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Non c’è sanguinamento né suppurazione"
+     ]
+    },
+    "bold": [
+     "Non c’è sanguinamento",
+     "né suppurazione"
+    ]
+   },
+   "note": "né prima del termine entra nel grassetto"
+  },
+  {
+   "id": "R36",
+   "input": "una tasca di cinque millimetri sul trentasei",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Una tasca di 5 mm sul 36"
+     ]
+    },
+    "mustNotContain": [
+     "1 tasca"
+    ]
+   },
+   "note": "articolo \"una\" mai convertito (i controlli generali non lo normalizzano più)"
+  },
+  {
+   "id": "R37",
+   "input": "un punto di sanguinamento sul 16 punto",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Un punto di sanguinamento sul 16"
+     ]
+    },
+    "mustContain": [
+     "Un punto di sanguinamento"
+    ],
+    "mustNotContain": [
+     "1 punto",
+     "Un. di"
+    ]
+   },
+   "note": "\"punto di\" resta parola; \"punto\" in fondo è un comando"
+  },
+  {
+   "id": "R38",
+   "input": "sei collaborante, uno dei denti è sensibile",
+   "origin": "nuovo",
+   "expect": {
+    "lines": [
+     "Sei collaborante, uno dei denti è sensibile"
+    ],
+    "mustNotContain": [
+     "6 collaborante",
+     "1 dei"
+    ]
+   },
+   "note": "\"sei\" verbo e \"uno\" pronome: niente cifre senza unità"
   }
  ]
 }
