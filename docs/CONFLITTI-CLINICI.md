@@ -123,3 +123,19 @@ Requisiti:
 4. `resolve` può rifiutare con un messaggio in italiano (es. file non ancora arrivato): mostrarlo
    così com'è.
 5. Nessun dato della versione persa nelle notifiche push o nei testi fuori dall'app.
+
+## Ripristino "vince il backup" e conflitti cancellati nel cloud
+
+Se il backup contiene un conflitto che nel frattempo il cloud ha cancellato (per esempio perché il
+paziente è stato cancellato su un altro telefono), il conflitto viene rimandato con l'ora del
+ripristino, come ogni altro dato del backup. Prima restava solo su questo telefono: il server teneva
+la sua lapide più recente e lo scartava senza errore. Il telefono che aveva cancellato il paziente
+riceve inoltre un conflitto "cancellato qui" (test R3 in `final-review.test.ts`).
+
+## Telefono aggiornato dopo un ripristino fatto con l'app vecchia
+
+Un ripristino "vince il backup" fatto con un'app senza P1 metteva in coda come lapidi anche i conflitti
+del cloud (tabella che non conosceva) e portava il cursore alla fine. Aggiornata l'app, quelle lapidi
+avrebbero cancellato ovunque versioni perse ancora aperte. Ora le voci `conflicts` in coda senza
+versione e senza riga si tolgono e i conflitti si riscaricano una volta dall'inizio. Le cancellazioni
+di conflitti fatte dall'app nuova (con il paziente) hanno sempre una versione (test R5).
