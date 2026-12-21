@@ -17,6 +17,38 @@ import {
   NEG_START, negationSpans, numberUnits, ORDER, plainOf, SECTION_OF, sectionsOf, tokens,
 } from './__fixtures__/caseTools'
 
+/** Parole-ponte fra negazione e termine (stessa lista di tidyNotes, scritta qui a parte). */
+const BRIDGE = new Set(("di d' del della dello dei degli delle il lo la l' i gli le un una uno alcun alcuna alcuno al alla ai sul sulla " +
+  "c'è ci vi è sono si stato stata stati state sembra sembrano sembrerebbe sembrerebbero esserci essere appare appaiono risulta risultano " +
+  "segno segni traccia tracce evidenza evidenze osserva osservano osservo osservato osservata osservati osservate rileva rilevano rilevo " +
+  "rilevato rilevata rilevati rilevate presenta presentano presente presenti evidenzia evidenziano evidente evidenti riferisce riferiscono " +
+  "riferito riferita lamenta lamentano").split(' '))
+const NEG_W = /^(non|nessun|nessuna|nessuno|senza|nega|assenza|niente|no|né)$/
+const bridgeWords = (s: string) => (s.toLowerCase().replace(/’/g, "'").match(/\p{L}+(?:'\p{L}*)?/gu) ?? [])
+/**
+ * Parole fra negazione e termine (in avanti): solo parole-ponte, al massimo 4; oppure una coordinazione
+ * "… X e di …" ("assenza di placca e di sanguinamento") con al massimo tre parole libere prima di "e".
+ */
+const COORD = new Set(['di', "d'", 'del', 'della', 'dello', 'dei', 'degli', 'delle'])
+const STOP = new Set(['ma', 'però', 'pero', 'con', 'invece', 'mentre', 'anche', 'e', 'ed', 'o', 'oppure'])
+const bridged = (between: string[]) => {
+  const e = between.findIndex((w, i) => (w === 'e' || w === 'ed') && COORD.has(between[i + 1] ?? ''))
+  const plain = (ws: string[]) => ws.every((w) => BRIDGE.has(w))
+  if (plain(between)) return between.length <= 4
+  if (e < 0) return false
+  const before = between.slice(0, e)
+  let j = before.length
+  while (j > 0 && before.length - j < 3 && !BRIDGE.has(before[j - 1]) && !STOP.has(before[j - 1]) && !NEG_W.test(before[j - 1])) j--
+  const free = before.length - j
+  const rest = [...before.slice(0, j), ...between.slice(e + 1)]
+  return free > 0 && plain(rest) && rest.length <= 4
+}
+/** Parole della frase all'indietro: la negazione più vicina governa il termine? */
+const governs = (backwards: string[]) => {
+  const k = backwards.findIndex((w) => NEG_W.test(w))
+  return k >= 0 && bridged(backwards.slice(0, k).reverse())
+}
+
 // ---------------------------------------------------------------- 1. risultati espliciti
 
 describe('Sistema le note — casi con risultato atteso esplicito', () => {
@@ -145,9 +177,19 @@ describe('Sistema le note — invarianti su tutti i casi', () => {
       for (const m of line.matchAll(/\*\*([^*]+)\*\*/g)) {
         const span = fold(m[1])
         if (!BOLD_TERM.test(span)) continue
-        const before = fold(line.slice(0, m.index).replace(/\*\*/g, ''))
-        const clause = before.split(/[,;:.?!]/).at(-1) ?? ''
-        if (NEG_BEFORE.test(clause)) expect(span, line).toMatch(NEG_START)
+        // la negazione governa il termine solo se è vicina: fra le due solo parole-ponte ("non c'è", "assenza di",
+        // "non si osserva"), al massimo 4 (revisione 2: "non riferisce fastidio ma sanguinamento" → solo "sanguinamento").
+        // Il testo prima si guarda dalla fine del grassetto precedente ("**Sanguinamento: no** **tasche**").
+        const raw = line.slice(0, m.index)
+        const prev = raw.lastIndexOf('**')
+        const clause = (prev >= 0 ? raw.slice(prev + 2) : raw).replace(/\*\*/g, '').split(/[,;:.?!]/).at(-1) ?? ''
+        if (NEG_BEFORE.test(fold(clause)) && governs(bridgeWords(clause).reverse())) expect(span, line).toMatch(NEG_START)
+        // e al contrario: un grassetto che parte da una negazione arriva al termine solo attraverso parole-ponte
+        if (NEG_START.test(span)) {
+          const words = bridgeWords(m[1])
+          const k = words.findIndex((w) => BOLD_TERM.test(fold(w)))
+          if (k > 0) expect(bridged(words.slice(1, k)), `${line}: negazione lontana dal termine`).toBe(true)
+        }
         // negazione subito dopo il termine: il grassetto la comprende ("**Sanguinamento: no**")
         const after = fold(line.slice((m.index ?? 0) + m[0].length).replace(/\*\*/g, ''))
         expect(NEG_AFTER_TERM.test(after), `${line}: negazione dopo il grassetto`).toBe(false)

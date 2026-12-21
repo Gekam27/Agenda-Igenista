@@ -92,7 +92,8 @@ const numVal = (w: string) => (/^\d+$/.test(w) ? Number(w) : NUM.get(w))
 /**
  * Forma canonica dell'INGRESSO: solo le conversioni che il contratto permette o chiede.
  * Comandi detti secondo la regola sicura (§4); "X virgola Y" decimale solo fra due numeri, non dopo una
- * parola-dente e non in mm con parte intera oltre 15 (revisione R01–R03); parole-numero in cifre solo
+ * parola-dente con parte intera oltre 10, non in mm con parte intera oltre 15 (revisione R01–R03), non in un elenco
+ * "4 virgola 5 virgola 6" (revisione 2); parole-numero in cifre solo
  * dove il contratto lo chiede (§7: 0–10 davanti a un'unità, 11–99 davanti a un'unità o dopo una parola-dente).
  * "un/una" non si convertono mai. Le altre parole-numero possono comparire in uscita come parola o come cifra
  * (vedi missingTokens), mai come articolo.
@@ -108,7 +109,11 @@ export function canonIn(text: string): string {
     const y = numVal(b)
     if (x === undefined || y === undefined || x > 99) return whole
     const after = str.slice(off + whole.length)
-    if (TOOTH_BEFORE.test(str.slice(0, off))) return whole
+    // due "virgola" di fila fra numeri: un elenco, non decimali (revisione 2, S10–S12)
+    const chained = (m: RegExpExecArray | null) => !!m && numVal(m[1]) !== undefined
+    if (chained(/^\s+virgola\s+(\d+|[a-z]+)(?![a-z\d])/.exec(after)) || chained(/(?<![a-z\d])(\d+|[a-z]+)\s+virgola\s+$/.exec(str.slice(0, off)))) return whole
+    // nessun dente ha un numero da 0 a 10: dopo una parola-dente il decimale si forma solo con parte intera 0–10 (revisione 2, S08)
+    if (x > 10 && TOOTH_BEFORE.test(str.slice(0, off))) return whole
     if (MM_NEXT.test(after) && x > 15) return whole
     if ((y > 9 || (/^\d+$/.test(b) && b.length > 1)) && !UNIT_NEXT.test(after)) return whole
     return `${x},${/^\d+$/.test(b) ? b : y}`
@@ -175,6 +180,13 @@ export const NEG_PRE = /^(non|nessun|nessuna|nessuno|senza|assenza|nega|mai|no|n
 export const NEG_POST = /^(assente|assenti|negativ\w*)$/
 const ANSWER = String.raw`(?:no|si|assente|assenti|presente|presenti|negativ[a-z]*|positiv[a-z]*|da verificare|da confermare|da valutare)`
 const ONE_WORD_NEG = /^(no|assente|assenti|negativ\w*)$/
+/**
+ * "dolore? no, consigliato spazzolino" / "allergie? no ha fatto air flow": la risposta breve governa solo la domanda;
+ * dopo, una frase nuova (verbo o parola che apre una frase; dopo la virgola anche un termine clinico) è un'altra frase
+ * (revisione 2). Scritto qui a parte, sul testo piegato.
+ */
+const NEW_CLAUSE_V = String.raw`(?:(?:ho|ha|hanno|abbiamo|e|sono|viene|vengono)\s+(?:fatt|eseguit|effettuat|applicat|consigliat|spiegat|stat)|consigliat|raccomandat|applicat|eseguit|effettuat|rimotivat|istruit|spiegat|prossim[oa]\s|richiam|fissat|(?:la|il)\s+paziente|presenta|riferisce|lamenta)`
+const AFTER_ANSWER = new RegExp(String.raw`(?<=\?\s*${ANSWER})(?:\s*[,;]\s*(?=${NEW_CLAUSE_V}|sanguinament|placca|tartaro|tasch[ae]|tasca|recession|carie|gengiv|igiene)|\s+(?=${NEW_CLAUSE_V}))`)
 
 /**
  * Per ogni negazione/incertezza: dalla negazione a fine frase deve stare su una sola riga (contratto §3).
@@ -190,6 +202,7 @@ export function negationSpans(input: string): string[][] {
     const canon = canonIn(rawLine)
     if (!canon.trim()) continue
     const clauses = canon.split(new RegExp(String.raw`(?<=[.;!])\s*|\?(?!\s*${ANSWER}\b)`)).flatMap((c) => c.split('\n'))
+      .flatMap((c) => c.split(AFTER_ANSWER))
     clauses.forEach((clause, k) => {
       const tk = tokens(clause).filter((t) => !EXEMPT.has(t))
       if (!tk.length) return

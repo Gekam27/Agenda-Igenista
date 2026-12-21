@@ -14,7 +14,9 @@ const WORDS = ['né', 'assente', 'sembra', 'non ho fatto', '16', 'quattro', 'tra
   'cinque', 'millimetri', 'per cento', '**', '- ', '\n', 'cioè', 'dente', 'forse', '1', '8', 'zona', '36', 'fatto', 'scovolino', 'no aspetta', 'il',
   'paziente', 'correggo', 'tartaro', 'richiamo', 'due punti',
   // revisione indipendente: risposte brevi, correzioni dopo le voci, decimali e denti, elenchi "N)", trattamenti saltati
-  'virgola', ':', '1)', '2)', 'saltato', 'sì', 'non si è fatta', 'da verificare', '46', 'scusa', 'volevo dire', 'carie', 'presente', 'negativo']
+  'virgola', ':', '1)', '2)', 'saltato', 'sì', 'non si è fatta', 'da verificare', '46', 'scusa', 'volevo dire', 'carie', 'presente', 'negativo',
+  // revisione 2: negazione vicina nel grassetto, elenchi con "virgola", risposte brevi seguite da una frase
+  'ma', 'con', 'mobilità', 'ha fatto', 'si osserva', 'segni di', 'dolore', 'allergie', 'niente', "c'è"]
 
 function* randomNotes(count: number, seed: number) {
   let s = seed
@@ -87,5 +89,26 @@ describe('Sistema le note — tempi lineari (revisione: 20 000 spazi richiedevan
     tidyNotesReport(input)
     spokenPunctuation(input)
     expect(performance.now() - t).toBeLessThan(300)
+  })
+})
+
+describe('Sistema le note — tempi lineari su 220 000 caratteri (revisione 2: "dolore? no " ×20 000 richiedeva ~11 s)', () => {
+  const fill = (unit: string) => unit.repeat(Math.ceil(220_000 / unit.length)).slice(0, 220_000)
+  const inputs: [string, string][] = [
+    ['"dolore? no " ripetuto', fill('dolore? no ')],
+    ['"dente 1 " ripetuto', fill('dente 1 ')],
+    ['"non placca " ripetuto', fill('non placca ')],
+    ['"mobilità " ripetuto', fill('mobilità ')],
+    ['negazione lontana ripetuta', fill('non riferisce fastidio ma sanguinamento al 16 ')],
+    ['elenchi con "virgola"', fill('tasche quattro virgola cinque virgola sei millimetri ')],
+    ['risposte seguite da una frase', fill('dolore? no, consigliato spazzolino ')],
+    ['30 000 righe tutte diverse', Array.from({ length: 30_000 }, (_, i) => `placca ${i}. `).join('').slice(0, 220_000)],
+  ]
+  it.each(inputs)('%s: meno di 1 s', (_name, input) => {
+    expect(input.length).toBe(220_000)
+    const t = performance.now()
+    tidyNotesReport(input)
+    spokenPunctuation(input)
+    expect(performance.now() - t).toBeLessThan(1000)
   })
 })

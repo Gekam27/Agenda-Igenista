@@ -113,12 +113,24 @@ function stripFillers(s: string): string {
   return t
 }
 
+/** Parole-numero (non articoli), per riconoscere un valore detto a voce. */
+const NUM_WORD = [...NUMBER_WORDS.keys()].filter((w) => w !== 'un' && w !== 'una').sort((a, b) => b.length - a.length)
+  .map((w) => w.replace(/tre$/, 'tr[eé]')).join('|')
+/**
+ * "scusa" è una correzione solo se segue un valore breve ("scusa sul 26", "scusa, 4 mm", "scusa no", "scusa volevo dire"),
+ * non una frase intera ("Scusa, la paziente riferisce dolore al 26": resta una frase normale, parole comprese).
+ */
+const SCUSA = `scusa(?![\\p{L}])(?=[\\s,:]*(?:\\d|(?:${NUM_WORD}|no|volevo|anzi|cioè|cioe)(?![\\p{L}])|(?:dente|denti|elemento|elementi|il|sul|al|del|dal|zona|sulla|alla)\\s+(?:\\d|(?:${NUM_WORD})(?![\\p{L}]))|[\\p{L}\\d]+(?:[\\s,]+[\\p{L}\\d]+){0,1}\\s*(?:[.;!?\\n]|$)))`
+
 /** Negazioni e incertezze (C2) e correzioni (C5): dopo una di queste parole la frase non si spezza più. */
-const GUARD =
-  /(?<![\p{L}])(?:non|nessun|nessuna|nessuno|senza|assente|assenti|assenza|nega|negativ\p{L}*|mai|né|no|niente|forse|sembra|sembrerebbe|probabil\p{L}*|possibil\p{L}*|sospett\p{L}*|dubbi\p{L}*|da confermare|da valutare|da verificare|anzi|aspetta|cioè|cioe|correggo|scusa|volevo dire)(?![\p{L}])/iu
+const GUARD_WORDS =
+  /(?<![\p{L}])(?:non|nessun|nessuna|nessuno|senza|assente|assenti|assenza|nega|negativ\p{L}*|mai|né|no|niente|forse|sembra|sembrerebbe|probabil\p{L}*|possibil\p{L}*|sospett\p{L}*|dubbi\p{L}*|da confermare|da valutare|da verificare|anzi|aspetta|cioè|cioe|correggo|volevo dire)(?![\p{L}])/iu
+
+const GUARD_SCUSA = new RegExp(`(?<![\\p{L}])${SCUSA}`, 'iu')
+const GUARD = { test: (s: string) => GUARD_WORDS.test(s) || GUARD_SCUSA.test(s) }
 
 /** Una correzione detta ("anzi 4", "no aspetta, il 46") resta sulla riga del valore che corregge. */
-const CORRECTION_START = /^[\s,;:.]*(?:anzi|no,?\s+aspetta|aspetta|cioè|cioe|correggo|scusa|volevo dire)(?![\p{L}])/iu
+const CORRECTION_START = new RegExp(`^[\\s,;:.]*(?:(?:anzi|no,?\\s+aspetta|aspetta|cioè|cioe|correggo|volevo dire)(?![\\p{L}])|${SCUSA})`, 'iu')
 
 /** "ultrasuoni eseguiti, …": il participio dopo il nome si riferisce a quel nome, non apre una frase. */
 const TRAILING_PARTICIPLE = /^\s*(?:eseguit|effettuat|applicat|consigliat|raccomandat|fatt)\p{L}*\s*(?:[,.;:]|$)/iu
@@ -170,12 +182,16 @@ function splitClause(s: string): string[] {
   for (const c of cuts) {
     if (c.start < prevEnd) continue
     prevEnd = c.end
-    const after = s.slice(c.end)
+    // basta l'inizio di ciò che segue per i controlli sotto: niente tempo quadratico sulle note lunghe
+    const after = s.slice(c.end, c.end + 200)
     const left = stripFillers(s.slice(last, c.start))
-    if (GUARD.test(left)) continue
+    // il pezzo a sinistra cresce finché non si taglia: con una negazione dentro, nessun taglio dopo è possibile
+    if (GUARD.test(left)) break
+    // "Sì, eseguita levigatura": una risposta breve all'inizio resta con la frase che segue
+    if (ANSWER_ONLY.test(left) || /^scusa[\s,;:.!]*$/iu.test(left)) continue
     // "36 tasche 5 mm", "1. placca": un numero da solo non si stacca dalla frase che segue.
     if (!/\p{L}/u.test(left) && /\d/.test(left)) continue
-    if (!/[\p{L}\d]/u.test(after)) continue
+    if (!/[\p{L}\d]/u.test(s.slice(c.end))) continue
     if (startsWithCorrection(after) || ELLIPTIC_NEG.test(after) || POSTFIX_NEG.test(after) || TRAILING_PARTICIPLE.test(after)) continue
     if (c.connector && /^\s*\d/.test(after)) continue
     out.push(s.slice(last, c.start))
@@ -196,7 +212,14 @@ const ANSWER =
   '(?:no(?![\\p{L}])(?!\\s*,?\\s*aspetta)|sì(?![\\p{L}])|si(?=\\s*(?:[.,;:!?]|$))|assent[ei](?![\\p{L}])|present[ei](?![\\p{L}])|negativ\\p{L}*|positiv\\p{L}*|da (?:verificare|confermare|valutare)(?![\\p{L}]))'
 const ANSWER_START = new RegExp(`^\\s*${ANSWER}`, 'iu')
 /** Un pezzo fatto solo di una risposta ("No.", "Assente"): non sta in piedi da solo, va con la frase prima. */
-const ANSWER_ONLY = new RegExp(`^[\\s,;:.?!]*${ANSWER}[\\s.;:!?]*$`, 'iu')
+const ANSWER_ONLY = new RegExp(`^[\\s,;:.?!]*${ANSWER}[\\s.,;:!?]*$`, 'iu')
+
+/** Dopo una risposta breve senza virgola, una frase nuova: un verbo o una parola che apre di solito una frase. */
+const CLAUSE_AFTER_ANSWER =
+  /^\s+(?:(?:ho|ha|hanno|abbiamo|è|sono|viene|vengono)\s+(?:fatt|eseguit|effettuat|applicat|consigliat|spiegat|stat)|consigliat|raccomandat|applicat|eseguit|effettuat|rimotivat|istruit|spiegat|prossim[oa]\s|richiam|fissat|(?:la|il)\s+paziente|presenta|riferisce|lamenta)/iu
+
+/** Dopo "risposta," anche un termine clinico apre una frase nuova ("allergie? no, placca abbondante"); "sì, al 16" no. */
+const CLAUSE_AFTER_COMMA = new RegExp(`${CLAUSE_AFTER_ANSWER.source}|^\\s+(?:sanguinament|placca|tartaro|tasch[ae]|tasca|recession|carie|gengiv|igiene)`, 'iu')
 
 /** "1) placca 2) tartaro": con almeno due segni "N)" nella riga, ogni voce va su una riga sua. */
 const INLINE_MARK = /(?<![\p{L}\d])\d{1,2}\)/gu
@@ -239,7 +262,21 @@ function sentences(text: string): string[] {
       if (list && GUARD.test(stripFillers(line.slice(last, at)))) continue
       if (last === 0 && LIST_NUMBER.test(line.slice(0, at))) continue
       const punct = brk.trim() || line[at - 1]
-      if (punct === '?' && ANSWER_START.test(line.slice(at + brk.length))) continue
+      const answer = punct === '?' ? ANSWER_START.exec(line.slice(at + brk.length, at + brk.length + 40)) : null
+      if (answer) {
+        // "dolore? no" resta insieme; quello che segue la risposta, se è una frase sua, va su una riga sua
+        // ("dolore? no, consigliato spazzolino morbido", "allergie? no ha fatto air flow")
+        const end = at + brk.length + answer[0].length
+        const rest = line.slice(end, end + 200)
+        const comma = /^\s*[,;]\s*/.exec(rest)
+        const next = comma && CLAUSE_AFTER_COMMA.test(` ${rest.slice(comma[0].length)}`) ? comma : CLAUSE_AFTER_ANSWER.test(rest) ? /^\s*/.exec(rest) : null
+        const tail = next ? rest.slice(next[0].length) : ''
+        if (!next || !/[\p{L}\d]/u.test(tail) || startsWithCorrection(tail) || GUARD.test(tail.slice(0, 30).split(/[\s,]+/)[0] ?? '')) continue
+        push(line.slice(last, end), sep)
+        sep = next[0] || ' '
+        last = end + next[0].length
+        continue
+      }
       push(line.slice(last, at), sep)
       sep = brk
       last = at + brk.length
@@ -272,7 +309,63 @@ function isHeading(line: string): boolean {
 // ---------------------------------------------------------------- grassetto
 
 /** Negazione che, nella stessa frase, entra nel grassetto del termine clinico ("**Nessun sanguinamento**"). */
-const BOLD_NEG = /(?<![\p{L}])(?:non|nessun|nessuna|nessuno|senza|nega|assenza|niente|no|né)(?![\p{L}])/giu
+const NEG_WORD = /^(?:non|nessun|nessuna|nessuno|senza|nega|assenza|niente|no|né)$/u
+/**
+ * Parole che possono stare fra la negazione e il termine senza cambiarne il soggetto: "non c'è", "non si osserva",
+ * "assenza di", "non ci sono segni di", "non riferisce". Qualsiasi altra parola ("ma", "e", "con", "invece",
+ * un altro nome o verbo) chiude la negazione: "non riferisce fastidio ma sanguinamento" → solo "sanguinamento".
+ */
+const NEG_BRIDGE = new Set(("di d' del della dello dei degli delle il lo la l' i gli le un una uno alcun alcuna alcuno al alla ai sul sulla " +
+  "c'è ci vi è sono si stato stata stati state sembra sembrano sembrerebbe sembrerebbero esserci essere appare appaiono risulta risultano segno segni traccia tracce evidenza evidenze " +
+  "osserva osservano osservo osservato osservata osservati osservate rileva rilevano rilevo rilevato rilevata rilevati rilevate " +
+  "presenta presentano presente presenti evidenzia evidenziano evidente evidenti riferisce riferiscono riferito riferita lamenta lamentano").split(' '))
+const NEG_WINDOW = 4
+const COORD_PREP = new Set(['di', "d'", 'del', 'della', 'dello', 'dei', 'degli', 'delle'])
+const NEG_STOP = new Set(['ma', 'però', 'pero', 'con', 'invece', 'mentre', 'anche', 'e', 'ed', 'o', 'oppure'])
+
+/**
+ * Dove comincia la negazione che governa il termine che inizia in `end`, cercando all'indietro fino a `from`:
+ * al massimo NEG_WINDOW parole-ponte fra negazione e termine. -1 se il termine non è negato.
+ */
+export function negationStart(line: string, from: number, end: number, neg: RegExp = NEG_WORD): number {
+  // bastano le ultime parole prima del termine (al massimo NEG_WINDOW parole-ponte, tutte corte): niente tempo
+  // quadratico sulle righe lunghe. Una parola tagliata all'inizio del pezzo è oltre la finestra.
+  from = Math.max(from, end - 160)
+  const words = [...line.slice(from, end).matchAll(/[\p{L}]+(?:['’][\p{L}]*)?/gu)]
+  const low = (k: number) => words[k][0].toLowerCase().replace(/’/g, "'")
+  let bridges = 0
+  let coordinated = false
+  for (let k = words.length - 1; k >= 0; k--) {
+    const w = low(k)
+    if (neg.test(w)) return from + (words[k].index ?? 0)
+    // "assenza di placca e di sanguinamento": "e" + preposizione ripetuta coordina sotto la stessa negazione
+    // (una volta sola, al massimo tre parole in mezzo). "niente tartaro e sanguinamento" invece no.
+    if ((w === 'e' || w === 'ed') && !coordinated && k + 1 < words.length && COORD_PREP.has(low(k + 1))) {
+      coordinated = true
+      let skipped = 0
+      while (k - 1 >= 0 && skipped < 3 && !neg.test(low(k - 1)) && !NEG_BRIDGE.has(low(k - 1))) {
+        if (NEG_STOP.has(low(k - 1))) return -1
+        k--
+        skipped++
+      }
+      if (skipped === 0) return -1
+      continue
+    }
+    if (!NEG_BRIDGE.has(w) || ++bridges > NEG_WINDOW) return -1
+  }
+  return -1
+}
+
+/** Per ogni posizione, l'indice del primo carattere dopo l'ultima punteggiatura che chiude una frase prima di lì. */
+function clauseStarts(line: string): Int32Array {
+  const out = new Int32Array(line.length + 1)
+  let start = 0
+  for (let i = 0; i <= line.length; i++) {
+    out[i] = start
+    if (',;:.?!'.includes(line[i] ?? 'x')) start = i + 1
+  }
+  return out
+}
 /**
  * Negazione subito dopo il termine ("sanguinamento: no", "carie assente", "dolore? no"): entra anche lei nel
  * grassetto, così il termine evidenziato non sembra presente. Regola unica: il grassetto di un termine clinico
@@ -283,36 +376,49 @@ export const BOLD_NEG_AFTER = /^\s*[:?]?\s*(?:no(?!\s*,?\s*aspetta)|assente|asse
 /** Le parole e i valori che saltano all'occhio vanno in grassetto. */
 function embolden(line: string): string {
   const marks: [number, number][] = []
-  const free = (start: number, end: number) => !marks.some(([a, b]) => start < b && end > a)
-  // segnali clinici importanti; se negati nella stessa frase, il grassetto parte dalla negazione
-  // la negazione prima si cerca solo dopo il termine precedente: "non c'è sanguinamento né suppurazione"
+  // caratteri già in grassetto: controllo e segno in tempo lineare anche con migliaia di valori nella riga
+  const taken = new Uint8Array(line.length)
+  const free = (start: number, end: number) => !taken.subarray(start, end).includes(1)
+  const mark = (start: number, end: number) => {
+    taken.fill(1, start, end)
+    marks.push([start, end])
+  }
+  const clause = clauseStarts(line)
+  // segnali clinici importanti; se negati (negazione vicina, vedi negationStart), il grassetto parte dalla negazione.
+  // La negazione prima si cerca solo dopo il termine precedente (e la sua negazione dopo): "non c'è sanguinamento
+  // né suppurazione", "sanguinamento: no tasche 6 mm".
   let prevTermEnd = 0
-  for (const m of line.matchAll(/\b(?:sanguinamento|suppurazione|mobilità|tasche?|allergi[ae]\w*|dolore|recessione|recessioni|forcazione|carie)\b/giu)) {
+  // confini di parola Unicode: con \b "mobilità" (finisce con una lettera accentata) non veniva mai trovata
+  for (const m of line.matchAll(/(?<![\p{L}\d_])(?:sanguinamento|suppurazione|mobilità|tasche?|allergi[ae]\p{L}*|dolore|recessione|recessioni|forcazione|carie)(?![\p{L}\d_])/giu)) {
     let start = m.index ?? 0
     let end = start + m[0].length
-    const clauseStart = Math.max(prevTermEnd, ...[',', ';', ':', '.', '?', '!'].map((p) => line.lastIndexOf(p, start - 1) + 1))
-    prevTermEnd = end
-    const neg = [...line.slice(clauseStart, start).matchAll(BOLD_NEG)][0]
-    if (neg) start = clauseStart + (neg.index ?? 0)
+    const neg = negationStart(line, Math.max(prevTermEnd, clause[start]), start)
+    if (neg >= 0) start = neg
     const after = BOLD_NEG_AFTER.exec(line.slice(end, end + 30))
     if (after) end += after[0].length
-    if (free(start, end)) marks.push([start, end])
+    prevTermEnd = end
+    if (free(start, end)) mark(start, end)
   }
   const add = (re: RegExp) => {
     for (const m of line.matchAll(re)) {
       const start = m.index ?? 0
       const end = start + m[0].length
-      if (free(start, end)) marks.push([start, end])
+      if (free(start, end)) mark(start, end)
     }
   }
   // valori: 5 mm, 30%, 6 mesi, 3-4 mm (non "1 8%": cifre staccate restano senza grassetto)
   add(new RegExp(`${NOT_AFTER_LONE_DIGIT}\\d+(?:[.,]\\d+)?(?:\\s*[-–/]\\s*\\d+(?:[.,]\\d+)?)?\\s*(?:mm|%|mesi|mese|settimane|settimana|giorni)(?![\\p{L}])`, 'giu'))
   // denti: "dente 36", "zona 46-47", "elementi 31 e 41" (non "dente 4 7")
   add(/\b(?:dente|denti|zona|elemento|elementi|sestante|quadrante)\s+\d{1,2}(?:\s*(?:[-–,]|e)\s*\d{1,2})*(?!\d|\s+\d)\b/giu)
-  marks.sort((a, b) => b[0] - a[0])
-  let out = line
-  for (const [a, b] of marks) out = `${out.slice(0, a)}**${out.slice(a, b)}**${out.slice(b)}`
-  return out
+  marks.sort((a, b) => a[0] - b[0])
+  const out: string[] = []
+  let last = 0
+  for (const [a, b] of marks) {
+    out.push(line.slice(last, a), '**', line.slice(a, b), '**')
+    last = b
+  }
+  out.push(line.slice(last))
+  return out.join('')
 }
 
 // ---------------------------------------------------------------- avvisi
@@ -321,14 +427,16 @@ export type TidyWarningKind = 'contraddizione' | 'correzione' | 'numero-sospetto
 /** Un dubbio da far controllare a chi scrive. Mai scritto nelle note. */
 export type TidyWarning = { kind: TidyWarningKind; lines: string[]; message: string }
 
-const W_CORRECTION = /(?<![a-z])(?:anzi|no,? aspetta|cioe|correggo|scusa|volevo dire)(?![a-z])/
+const W_CORRECTION = new RegExp(`(?<![a-z])(?:anzi|no,? aspetta|cioe|correggo|volevo dire)(?![a-z])|(?<![\\p{L}])${SCUSA}`, 'iu')
 const W_UNCERTAIN = /(?<![a-z])(?:forse|sembra|sembrerebbe|probabil[a-z]*|possibil[a-z]*|sospett[a-z]*|dubbi[a-z]*|da confermare|da valutare|da verificare)(?![a-z])/
 /** "sul 36, 5 mm", "16, 5 mm": dente e misura rimasti separati, o un decimale? (R01–R03) */
-const W_SPLIT_DECIMAL = /(?<![\d.,])\d{1,2}, \d(?![\d.,])\s*(?:mm|%)/
+const W_SPLIT_DECIMAL = new RegExp(`(?<![\\d.,\\p{L}])(?:\\d{1,2}|${NUM_WORD}), (?:\\d|${NUM_WORD})(?![\\d.,\\p{L}])\\s*(?:mm|%)`, 'u')
+/** "dente 4,5 mm": un decimale subito dopo "dente/elemento" (nessun dente ha un numero da 0 a 10, ma meglio controllare). */
+const W_TOOTH_DECIMAL = /(?<![a-z])(?:dente|denti|elemento|elementi)\s+\d{1,2},\d/
 const W_LONE_DIGITS = /(?<![\d.,])\d\s+\d(?![\d.,])/
 const SMALL = '(?:uno|due|tre|quattro|cinque|sei|sette|otto|[1-8])'
 const W_TOOTH = new RegExp(`(?<![a-z])(?:dente|denti|elemento|elementi|il|sul|al|del|dal|zona)\\s+${SMALL}\\s+${SMALL}(?![a-z\\d])`)
-const C_NEG_BEFORE = /(?<![a-z])(?:non|nessun|nessuna|nessuno|senza|assenza|nega|niente|mai|no)(?![a-z])/
+const C_NEG_WORD = /^(?:non|nessun|nessuna|nessuno|senza|assenza|nega|niente|mai|no|né)$/u
 const C_NEG_AFTER = /(?<![a-z])(?:assente|assenti|no|negativ[a-z]*|non presenti?)(?![a-z])/
 /** Ogni termine controllato, per fermare la ricerca della negazione dopo un termine al termine seguente. */
 const ANY_TERM = /(?<![a-z])(?:sanguin|placca|tartar|carie|dolor|tasc[ah]|mobilita|suppura|sensibilit)/
@@ -356,23 +464,28 @@ function warningsFor(lines: string[]): TidyWarning[] {
   each('incertezza', W_UNCERTAIN, 'Qui c’è un dubbio (forse, sembra, da confermare…): resta scritto così com’è.')
   each('numero-sospetto', W_LONE_DIGITS, 'Ci sono cifre staccate (per esempio “1 8”): controlla se il numero è giusto.')
   each('numero-sospetto', W_SPLIT_DECIMAL, 'Un numero e una misura separati da una virgola (per esempio “36, 5 mm”): controlla se sono un dente e una misura o un numero con la virgola.')
+  each('numero-sospetto', W_TOOTH_DECIMAL, 'Un numero con la virgola subito dopo “dente” o “elemento”: controlla se è una misura o il numero del dente.')
   each('dente-ambiguo', W_TOOTH, 'Il numero del dente è detto cifra per cifra: controlla quale dente è.')
 
   for (const [name, re] of TERMS) {
     const neg: number[] = []
     const pos: number[] = []
     folded.forEach((l, i) => {
+      let clause: Int32Array | undefined
       for (const m of l.matchAll(re)) {
         const at = m.index ?? 0
-        const from = Math.max(...[',', ';', ':', '.', '?', '!'].map((p) => l.lastIndexOf(p, at - 1))) + 1
+        clause ??= clauseStarts(l)
+        const from = clause[at]
         // dopo il termine: fino alla punteggiatura o al termine seguente; ":" o "?" subito dopo non chiudono
         // ("sanguinamento: no", "dolore? no"). "Tartaro assente sanguinamento presente": l'assente è del tartaro.
-        let rest = l.slice(at + m[0].length).replace(/^\s*[:?]/, '')
+        let rest = l.slice(at + m[0].length, at + m[0].length + 200).replace(/^\s*[:?]/, '')
         const to = rest.search(/[,;:.?!]/)
         if (to >= 0) rest = rest.slice(0, to)
         const next = rest.search(ANY_TERM)
         if (next >= 0) rest = rest.slice(0, next)
-        const negated = C_NEG_BEFORE.test(l.slice(from, at)) || C_NEG_AFTER.test(rest)
+        // stessa negazione vicina del grassetto, sul testo con gli accenti ("non è", "non c'è") se le posizioni coincidono
+        const src = lines[i].length === l.length ? lines[i] : l
+        const negated = negationStart(src, from, at, C_NEG_WORD) >= 0 || C_NEG_AFTER.test(rest)
         ;(negated ? neg : pos).push(i)
       }
     })
@@ -416,6 +529,7 @@ function warningsFor(lines: string[]): TidyWarning[] {
 export function tidyNotesReport(text: string): { text: string; warnings: TidyWarning[] } {
   if (!text.trim()) return { text: '', warnings: [] }
   const seen: { key: string; line: string; section: NoteSection }[] = []
+  const keys = new Set<string>()
   for (const sentence of sentences(text)) {
     for (const frag of splitClause(sentence)) {
       if (isHeading(frag)) continue
@@ -423,7 +537,8 @@ export function tidyNotesReport(text: string): { text: string; warnings: TidyWar
       if (!line || !/[\p{L}\d]/u.test(line)) continue
       // Si toglie solo un doppione identico (C1): stesse parole, stessi numeri, stessa domanda.
       const key = fold(line).replace(/(\d)[.,](?=\d)/g, '$1d').replace(/[^a-z0-9%?]+/g, ' ').trim()
-      if (seen.some((s) => s.key === key)) continue
+      if (keys.has(key)) continue
+      keys.add(key)
       seen.push({ key, line, section: classify(line) })
     }
   }

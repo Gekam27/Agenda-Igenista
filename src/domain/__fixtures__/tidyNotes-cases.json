@@ -2829,13 +2829,13 @@
      "numero-sospetto"
     ],
     "mustNotContain": [
-     "4,5"
+     "4, 5"
     ],
     "lines": [
-     "Dente 4, 5 mm"
+     "Dente 4,5 mm"
     ]
    },
-   "note": "dopo \"dente\" il numero è un dente"
+   "note": "revisione 2: nessun dente FDI (permanente o da latte) ha un numero da 0 a 10, quindi \"4 virgola 5 mm\" è una misura anche dopo \"dente\" (prima: \"Dente 4, 5 mm\"); resta l'avviso numero-sospetto per il decimale subito dopo \"dente\""
   },
   {
    "id": "R35",
@@ -2904,6 +2904,429 @@
     ]
    },
    "note": "\"sei\" verbo e \"uno\" pronome: niente cifre senza unità"
+  },
+  {
+   "id": "S01",
+   "input": "non riferisce fastidio ma sanguinamento al 16",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Non riferisce fastidio ma sanguinamento al 16"
+     ]
+    },
+    "bold": [
+     "sanguinamento"
+    ]
+   },
+   "note": "revisione 2: \"ma\" chiude la negazione, il sanguinamento è presente e non deve sembrare negato"
+  },
+  {
+   "id": "S02",
+   "input": "paziente non collaborante con tasche 6 mm",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Paziente non collaborante con tasche 6 mm"
+     ]
+    },
+    "bold": [
+     "tasche",
+     "6 mm"
+    ]
+   },
+   "note": "revisione 2: \"con\" chiude la negazione"
+  },
+  {
+   "id": "S03",
+   "input": "riferisce di non usare il filo ma tasche 5 mm",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Riferisce di non usare il filo ma tasche 5 mm"
+     ]
+    },
+    "bold": [
+     "tasche",
+     "5 mm"
+    ]
+   },
+   "note": "revisione 2: la negazione riguarda l'uso del filo, non le tasche"
+  },
+  {
+   "id": "S04",
+   "input": "niente tartaro e sanguinamento al 16",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Niente tartaro e sanguinamento al 16"
+     ]
+    },
+    "bold": [
+     "sanguinamento"
+    ],
+    "warnings": []
+   },
+   "note": "revisione 2: \"e\" chiude la negazione; la riga resta intera (C2)"
+  },
+  {
+   "id": "S05",
+   "input": "sanguinamento: no tasche 6 mm",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Sanguinamento: no tasche 6 mm"
+     ]
+    },
+    "bold": [
+     "Sanguinamento: no",
+     "tasche",
+     "6 mm"
+    ]
+   },
+   "note": "revisione 2: il \"no\" dopo i due punti è del sanguinamento; le tasche restano in grassetto"
+  },
+  {
+   "id": "S06",
+   "input": "non si osserva sanguinamento. non ci sono segni di suppurazione",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Non si osserva sanguinamento",
+      "Non ci sono segni di suppurazione"
+     ]
+    },
+    "bold": [
+     "Non si osserva sanguinamento",
+     "Non ci sono segni di suppurazione"
+    ]
+   },
+   "note": "revisione 2: negazioni vicine con parole-ponte (si osserva, ci sono segni di) restano nel grassetto"
+  },
+  {
+   "id": "S07",
+   "input": "non c'è sanguinamento ma dolore al 26",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Non c'è sanguinamento ma dolore al 26"
+     ]
+    },
+    "bold": [
+     "Non c'è sanguinamento",
+     "dolore"
+    ]
+   },
+   "note": "revisione 2: dopo \"ma\" il dolore è presente"
+  },
+  {
+   "id": "S08",
+   "input": "sondaggio il quattro virgola cinque millimetri",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Sondaggio il 4,5 mm"
+     ]
+    },
+    "bold": [
+     "4,5 mm"
+    ],
+    "warningsNot": [
+     "numero-sospetto"
+    ]
+   },
+   "note": "revisione 2: nessun dente ha un numero da 0 a 10, il decimale si forma anche dopo \"il\""
+  },
+  {
+   "id": "S09",
+   "input": "zona tre virgola cinque millimetri",
+   "origin": "nuovo",
+   "expect": {
+    "lines": [
+     "Zona 3,5 mm"
+    ],
+    "bold": [
+     "3,5 mm"
+    ]
+   },
+   "note": "revisione 2: come S08 dopo \"zona\""
+  },
+  {
+   "id": "S10",
+   "input": "tasche quattro virgola cinque virgola sei millimetri",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Tasche quattro, cinque, 6 mm"
+     ]
+    },
+    "bold": [
+     "Tasche",
+     "6 mm"
+    ],
+    "warnings": [
+     "numero-sospetto"
+    ],
+    "mustNotContain": [
+     "4,5"
+    ]
+   },
+   "note": "revisione 2: due \"virgola\" di fila fra numeri sono un elenco, non un decimale; 0–10 senza unità restano parole (regola 7)"
+  },
+  {
+   "id": "S11",
+   "input": "recessioni due virgola tre virgola quattro millimetri",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Recessioni due, tre, 4 mm"
+     ]
+    },
+    "warnings": [
+     "numero-sospetto"
+    ],
+    "mustNotContain": [
+     "2,3"
+    ]
+   },
+   "note": "revisione 2: elenco, non decimale"
+  },
+  {
+   "id": "S12",
+   "input": "tasche 4 virgola 5 virgola 6 mm",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Tasche 4, 5, 6 mm"
+     ]
+    },
+    "bold": [
+     "Tasche",
+     "6 mm"
+    ],
+    "warnings": [
+     "numero-sospetto"
+    ]
+   },
+   "note": "revisione 2: elenco in cifre"
+  },
+  {
+   "id": "S13",
+   "input": "tasca sedici virgola cinque millimetri",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Tasca sedici, 5 mm"
+     ]
+    },
+    "warnings": [
+     "numero-sospetto"
+    ]
+   },
+   "note": "revisione 2: numero in lettere e misura rimasti separati da una virgola: avviso anche per le parole"
+  },
+  {
+   "id": "S14",
+   "input": "dolore? no, consigliato spazzolino morbido",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Dolore? no"
+     ],
+     "consigli": [
+      "Consigliato spazzolino morbido"
+     ]
+    },
+    "bold": [
+     "Dolore? no"
+    ]
+   },
+   "note": "revisione 2: alla domanda si unisce solo la risposta breve; il consiglio va nei consigli"
+  },
+  {
+   "id": "S15",
+   "input": "allergie? no ha fatto air flow",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "trattamento": [
+      "Ha fatto air flow"
+     ],
+     "altro": [
+      "Allergie? no"
+     ]
+    }
+   },
+   "note": "revisione 2: la risposta breve resta con la domanda, la frase nuova va su una riga sua"
+  },
+  {
+   "id": "S16",
+   "input": "Placca abbondante.\nScusa, la paziente riferisce dolore al 26.",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Placca abbondante",
+      "Scusa, la paziente riferisce dolore al 26"
+     ]
+    },
+    "warningsNot": [
+     "correzione"
+    ]
+   },
+   "note": "revisione 2: \"scusa\" davanti a una frase intera non è una correzione; la parola resta"
+  },
+  {
+   "id": "S17",
+   "input": "Tasca 5 mm sul 36.\nScusa, 4 mm.",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Tasca 5 mm sul 36. Scusa, 4 mm"
+     ]
+    },
+    "warnings": [
+     "correzione"
+    ]
+   },
+   "note": "revisione 2: \"scusa\" davanti a un valore breve resta una correzione sulla riga del valore"
+  },
+  {
+   "id": "S18",
+   "input": "Tartaro sopragengivale.\nSì, eseguita levigatura.",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Tartaro sopragengivale"
+     ],
+     "trattamento": [
+      "Sì, eseguita levigatura"
+     ]
+    }
+   },
+   "note": "revisione 2: \"Sì\" all'inizio resta con la sua frase, non da solo in Altre note"
+  },
+  {
+   "id": "S19",
+   "input": "riferisce dolore? no, non riferisce dolore. sanguinamento? sì, al 16",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Riferisce dolore? no, non riferisce dolore",
+      "Sanguinamento? sì, al 16"
+     ]
+    }
+   },
+   "note": "revisione 2: dopo la risposta resta insieme ciò che inizia con una negazione o non apre una frase nuova"
+  },
+  {
+   "id": "S20",
+   "input": "dente quattro virgola cinque millimetri",
+   "origin": "nuovo",
+   "expect": {
+    "lines": [
+     "Dente 4,5 mm"
+    ],
+    "warnings": [
+     "numero-sospetto"
+    ]
+   },
+   "note": "revisione 2: decimale dopo \"dente\" formato (nessun dente da 0 a 10) ma segnalato"
+  },
+  {
+   "id": "S21",
+   "input": "nessuna mobilità, dolore al 46 e nessun sanguinamento",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Nessuna mobilità, dolore al 46 e nessun sanguinamento"
+     ]
+    },
+    "bold": [
+     "Nessuna mobilità",
+     "dolore",
+     "nessun sanguinamento"
+    ]
+   },
+   "note": "revisione 2: ogni termine con la sua negazione vicina; il dolore resta presente"
+  },
+  {
+   "id": "S22",
+   "input": "assenza di placca e di sanguinamento",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Assenza di placca e di sanguinamento"
+     ]
+    },
+    "bold": [
+     "Assenza di placca e di sanguinamento"
+    ]
+   },
+   "note": "revisione 2: \"e di\" coordina sotto la stessa negazione: il sanguinamento non deve sembrare presente"
+  },
+  {
+   "id": "S23",
+   "input": "tartaro punto assente virgola",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Tartaro. assente"
+     ]
+    }
+   },
+   "note": "revisione 2 (prove a caso): una risposta breve seguita da una virgola dettata resta con la frase prima (C2)"
+  },
+  {
+   "id": "S24",
+   "input": "dolore? sì, la paziente riferisce sensibilità al 16",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Dolore? sì",
+      "La paziente riferisce sensibilità al 16"
+     ]
+    },
+    "bold": [
+     "Dolore"
+    ]
+   },
+   "note": "revisione 2: dopo \"sì,\" una frase con soggetto va su una riga sua"
+  },
+  {
+   "id": "S25",
+   "input": "nessuna mobilità",
+   "origin": "nuovo",
+   "expect": {
+    "sections": {
+     "quadro": [
+      "Nessuna mobilità"
+     ]
+    },
+    "bold": [
+     "Nessuna mobilità"
+    ]
+   },
+   "note": "revisione 2: \"mobilità\" (accento finale) ora va in grassetto con la sua negazione; prima non veniva mai trovata"
   }
  ]
 }

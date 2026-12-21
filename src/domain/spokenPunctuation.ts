@@ -51,11 +51,17 @@ export const TOOTH_BEFORE = /(?:^|[^\p{L}])(?:dente|denti|elemento|elementi|il|s
 export const MAX_MM_INTEGER = 15
 const MM_AFTER = /^\s*(?:mm|millimetri|millimetro)(?![\p{L}])/iu
 
+const LIST_NEXT = new RegExp(`^\\s+virgola\\s+(${NUM_TOKEN})(?![${L}\\d])`, 'iu')
+const LIST_PREV = new RegExp(`(?<![${L}\\d])(${NUM_TOKEN})\\s+virgola\\s+$`, 'iu')
+const chainedNumber = (m: RegExpExecArray | null) => !!m && numberValue(m[1]) !== undefined
+
 /**
  * "quattro virgola cinque" → "4,5". Solo fra due numeri, e solo se la parte dopo la virgola è una
  * cifra sola oppure se segue un'unità: "16 virgola 26" (due denti) resta una virgola.
- * Mai dopo una parola-dente ("sul trentasei virgola cinque millimetri" = dente 36, misura 5 mm) e mai in mm
- * con parte intera oltre 15 ("tasca 16 virgola 5 mm"): nel dubbio restano separati e "Sistema le note" avvisa.
+ * Dopo una parola-dente solo se la parte intera va da 0 a 10, perché nessun dente ha quel numero
+ * ("il quattro virgola cinque millimetri" = 4,5 mm; "sul trentasei virgola cinque millimetri" = dente 36, misura 5 mm);
+ * mai in mm con parte intera oltre 15 ("tasca 16 virgola 5 mm"); mai in un elenco ("4 virgola 5 virgola 6 mm"
+ * resta "4, 5, 6 mm"): nel dubbio restano separati e "Sistema le note" avvisa.
  */
 function spokenDecimals(text: string): string {
   return text.replace(DECIMAL, (whole, a: string, b: string, offset: number, str: string) => {
@@ -63,7 +69,11 @@ function spokenDecimals(text: string): string {
     const y = numberValue(b)
     if (x === undefined || y === undefined || x > 99) return whole
     const after = str.slice(offset + whole.length, offset + whole.length + 40)
-    if (TOOTH_BEFORE.test(str.slice(Math.max(0, offset - 40), offset))) return whole
+    const before = str.slice(Math.max(0, offset - 40), offset)
+    // "quattro virgola cinque virgola sei millimetri": due "virgola" di fila fra numeri sono un elenco, non decimali
+    if (chainedNumber(LIST_NEXT.exec(after)) || chainedNumber(LIST_PREV.exec(before))) return whole
+    // nessun dente (FDI, permanente o da latte) ha un numero da 0 a 10: "il quattro virgola cinque mm" è una misura
+    if (x > 10 && TOOTH_BEFORE.test(before)) return whole
     if (x > MAX_MM_INTEGER && MM_AFTER.test(after)) return whole
     if (y > 9 && !UNIT_AFTER.test(after)) return whole
     if (/^\d+$/.test(b) && b.length > 1 && !UNIT_AFTER.test(after)) return whole
