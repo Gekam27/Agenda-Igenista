@@ -85,8 +85,9 @@ export class FakeTransferServer {
 
   readonly now: () => number
 
-  constructor(now: () => number = () => Date.now()) {
-    this.now = now
+  /** `now` come funzione o `{ now }`. */
+  constructor(now: (() => number) | { now?: () => number } = () => Date.now()) {
+    this.now = typeof now === 'function' ? now : (now.now ?? (() => Date.now()))
   }
 
   /** Accesso diretto alle righe, come un amministratore del DB (prove e simulazioni di server compromesso). */
@@ -107,6 +108,16 @@ export class FakeTransferServer {
   /** Un `TransferRemote` visto da `user` (undefined = anonimo, come il PC). */
   client(user?: FakeUser): TransferRemote {
     return new FakeClient(this, user)
+  }
+
+  /** Il telefono di `userId` (aal2 se non detto altrimenti). */
+  phone(userId = 'utente-sintetico-1', aal: FakeUser['aal'] = 'aal2'): TransferRemote {
+    return this.client({ id: userId, aal })
+  }
+
+  /** Un PC anonimo (solo le RPC pc*). */
+  pc(): TransferRemote {
+    return this.client()
   }
 
   /** @internal */
@@ -303,4 +314,9 @@ export function createFakeRemote(opts: { now?: () => number; userId?: string } =
   const server = new FakeTransferServer(opts.now)
   const user: FakeUser = { id: opts.userId ?? 'utente-sintetico-1', aal: 'aal2' }
   return { server, remote: server.client(user), pc: server.client() }
+}
+
+/** Server finto (per gli adattatori): `server.phone(utente)`, `server.pc()`, `server.admin`. */
+export function createFakeServer(opts: { now?: () => number } = {}): FakeTransferServer {
+  return new FakeTransferServer(opts.now)
 }
