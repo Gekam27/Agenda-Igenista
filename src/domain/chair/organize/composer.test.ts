@@ -247,6 +247,45 @@ describe('modifiche manuali, versioni, annulla/ripristina', () => {
 })
 
 describe('approvazione: condizioni', () => {
+  it('normalizzazione approvata da Mario: 18%, 4 mesi, 5 mm con originale sempre conservato; incerti non interpretati', async () => {
+    const { manager, composer, visits } = setup()
+    await manager.start('v1', 'p1')
+    await dictate(manager, ['Indice di placca diciotto per cento.', 'Richiamo tra quattro mesi.', 'Tasca di cinque millimetri sul 46.', 'Sensibilità al freddo settore inferiore.'])
+    await dictate(manager, [`${PERSONAL} diciotto per cento di sconto`], 'personale')
+    const d = await composer.compose(ref)
+    const note = await composer.approve(ref, d.id, { applyFields: [] })
+    expect(note.text).toContain('Indice di placca 18%')
+    expect(note.text).toContain('Richiamo tra 4 mesi')
+    expect(note.text).toContain('5 mm')
+    const byLine = new Map((note.originals ?? []).map((o) => [o.line, o.original]))
+    expect(byLine.get('Indice di placca 18%')).toBe('Indice di placca diciotto per cento')
+    expect(byLine.get('Richiamo tra 4 mesi')).toBe('Richiamo tra quattro mesi')
+    expect([...byLine.values()].some((o) => o.includes('cinque millimetri'))).toBe(true)
+    // le righe non normalizzate non hanno un "originale" ridondante
+    expect([...byLine.keys()].some((l) => l.startsWith('Sensibilità'))).toBe(false)
+    // ogni originale corrisponde a una riga approvata; mai personali
+    for (const o of note.originals ?? []) {
+      expect(note.sections.find((s) => s.section === o.section)?.lines).toContain(o.line)
+      expect(o.original).not.toContain(PERSONAL)
+    }
+    expect(JSON.stringify(visits.map.get('v1')!.approvedNote)).not.toContain(PERSONAL)
+    expect(verifyApprovedNote(note)).toBe(true)
+    // l'originale fa parte dell'impronta: alterarlo invalida la nota
+    const tampered = { ...note, originals: [{ ...note.originals![0], original: 'altro' }] }
+    expect(verifyApprovedNote(tampered)).toBe(false)
+  })
+
+  it('valori incerti: cifre staccate non vengono normalizzate né interpretate, e restano da controllare', async () => {
+    const { manager, composer } = setup()
+    await manager.start('v1', 'p1')
+    await dictate(manager, ['Indice di placca 1 8 per cento.'])
+    const d = await composer.compose(ref)
+    const item = d.items[0]
+    expect(item.flags.some((f) => f.kind === 'ambiguo' || (f.kind === 'numero' && f.sospetto))).toBe(true)
+    expect(item.display ?? item.text).not.toContain('18%')
+    expect((await composer.fieldProposals(ref)).some((p) => p.field === 'plaqueIndex' && p.value === 18)).toBe(false)
+  })
+
   it('serve rivedere contraddizioni/correzioni/da classificare; bozza obsoleta; niente da approvare; paziente diverso', async () => {
     const { manager, composer } = setup()
     await manager.start('v1', 'p1')

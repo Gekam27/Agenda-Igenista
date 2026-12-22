@@ -12,7 +12,7 @@
 import type { ApprovedNote, ClinicalSection, ProposableField } from '../../../data/types'
 import type { Visibility } from '../types'
 
-export type { ApprovedNote, ApprovedNoteSources, AppliedField, ClinicalSection, ProposableField } from '../../../data/types'
+export type { ApprovedLineOriginal, ApprovedNote, ApprovedNoteSources, AppliedField, ClinicalSection, ProposableField } from '../../../data/types'
 
 /** Sezioni della bozza: le 8 cliniche + `personali` (solo appunti "Solo personale", mai verso terzi). */
 export type Section = ClinicalSection | 'personali'

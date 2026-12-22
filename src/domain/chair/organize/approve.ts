@@ -18,6 +18,7 @@ import {
   CLINICAL_SECTIONS,
   SECTION_TITLES,
   type ApprovalStatus,
+  type ApprovedLineOriginal,
   type ApprovedNote,
   type ApprovedNoteSources,
   type AppliedField,
@@ -42,6 +43,30 @@ export function clinicalLines(draft: Pick<ChairDraft, 'items'>): { section: Clin
   return out
 }
 
+/**
+ * Forma originale delle righe approvate scritte in forma normalizzata ("diciotto per cento" → "18%"). Decisione di
+ * Mario (2026-12-22): si normalizzano solo le espressioni numeriche inequivocabili e l'originale si conserva SEMPRE.
+ * Una riga compare qui solo se il testo approvato differisce da quello dettato. Mai `personali`.
+ */
+export function lineOriginals(draft: Pick<ChairDraft, 'items'>): ApprovedLineOriginal[] {
+  const out: ApprovedLineOriginal[] = []
+  const lines = clinicalLines(draft)
+  for (const { section, lines: approved } of lines) {
+    for (const it of draft.items) {
+      if (it.section !== section || it.excluded || it.visibility !== 'clinico') continue
+      if (it.flags.some((f) => f.kind === 'duplicato')) continue
+      const line = itemLine(it)
+      if (!approved.includes(line)) continue
+      const original = it.origin === 'utente' && it.originalText !== undefined ? it.originalText : it.text
+      const one = original.replace(/\s*\n+\s*/g, ' ').trim()
+      if (!one || one.toLocaleLowerCase('it') === line.toLocaleLowerCase('it')) continue
+      if (out.some((o) => o.section === section && o.line === line)) continue
+      out.push({ section, line, original: one })
+    }
+  }
+  return out
+}
+
 /** Testo markdown minimo della nota: "**Titolo**" e "- voce" per riga. */
 export function notesMarkdown(sections: readonly { section: ClinicalSection; lines: readonly string[] }[]): string {
   const out: string[] = []
@@ -53,8 +78,10 @@ export function notesMarkdown(sections: readonly { section: ClinicalSection; lin
 }
 
 /** SHA-256 di testo + sezioni: verifica l'immutabilità di una nota approvata. */
-export function approvedNoteHash(note: Pick<ApprovedNote, 'text' | 'sections'>): string {
-  return sha256Hex(JSON.stringify({ text: note.text, sections: note.sections }))
+export function approvedNoteHash(note: Pick<ApprovedNote, 'text' | 'sections' | 'originals'>): string {
+  // `originals` entra nell'impronta solo se presente: le note senza originali conservano lo stesso hash.
+  const base = { text: note.text, sections: note.sections }
+  return sha256Hex(JSON.stringify(note.originals?.length ? { ...base, originals: note.originals } : base))
 }
 
 /** true se l'hash della nota corrisponde al suo contenuto. */
@@ -112,6 +139,8 @@ export function buildApprovedNote(input: ApproveInput): ApprovedNote {
     engine: { level: 'L1', name: input.draft.engine.name, version: input.draft.engine.version },
     hash: '',
   }
+  const originals = lineOriginals(input.draft)
+  if (originals.length) note.originals = originals
   if (input.previous) {
     note.amends = input.previous.version
     note.amendsHash = input.previous.hash

@@ -355,3 +355,15 @@ cancellazione della visita).
 - Due schede sulla stessa bozza: `bozza-non-corrente` protegge i comandi della stessa istanza; tra istanze diverse
   vale l'ultima scrittura dell'archivio (come per le sedute, Fase 2).
 - Verificato solo in simulazione (Node, jsdom, fake-indexeddb): nessuna prova su dispositivi fisici.
+
+## Normalizzazione dei numeri (decisione di Mario, 2026-12-22)
+
+Mario ha approvato la normalizzazione delle sole espressioni numeriche inequivocabili ("diciotto per cento" → "18%",
+"quattro mesi" → "4 mesi", "cinque millimetri" → "5 mm"), a tre condizioni: l'originale si conserva sempre, le
+ambiguità si segnalano, i valori incerti non si interpretano mai in automatico.
+
+- `ApprovedNote.originals?: { section, line, original }[]`: per ogni riga approvata scritta in forma normalizzata,
+  il testo dettato da cui viene. Fa parte dell'impronta (`hash`) quando presente. Mai righe personali.
+- Valori incerti (cifre staccate "1 8", numeri fuori scala, denti non validi): `flags` `numero.sospetto` e `ambiguo`,
+  nessuna forma normalizzata, nessun campo strutturato proposto.
+- Codex: accanto a una riga presente in `originals` mostrare anche l'originale (invariante 9.2.5).

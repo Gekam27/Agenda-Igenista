@@ -166,6 +166,15 @@ export interface ApprovedNoteSources {
   segments: { segmentId: string; segmentVersion: number }[]
 }
 
+/** Riga approvata in forma normalizzata e la sua forma dettata ("Indice di placca 18%" ← "indice di placca diciotto per cento"). */
+export interface ApprovedLineOriginal {
+  section: ClinicalSection
+  /** La riga come compare in `sections[].lines`. */
+  line: string
+  /** Il testo dettato (o scritto) da cui viene, prima della normalizzazione. */
+  original: string
+}
+
 /**
  * Nota approvata (architettura §5.3, contratto Fasi 2–3 punto 6). Immutabile: una rettifica è una nuova
  * versione con `amends`. Contiene SOLO testo clinico approvato; nessun appunto personale, nessuna cronologia.
@@ -189,6 +198,11 @@ export interface ApprovedNote {
   segmentOrder: string[]
   /** Campi strutturati confermati e scritti nella visita. */
   appliedFields: AppliedField[]
+  /**
+   * Forma originale delle righe normalizzate (solo quelle che differiscono dal dettato). Decisione di Mario
+   * (2026-12-22): l'originale si conserva sempre. Assente nelle note senza normalizzazioni.
+   */
+  originals?: ApprovedLineOriginal[]
   /** Versione rettificata da questa. */
   amends?: number
   /** Hash della nota rettificata: identifica la precedente anche se due dispositivi hanno usato lo stesso numero. */
