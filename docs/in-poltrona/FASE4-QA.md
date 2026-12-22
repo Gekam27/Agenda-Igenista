@@ -1,0 +1,95 @@
+# In poltrona — Fase 4: piano QA del trasferimento telefono → PC (modalità A)
+
+Agente 3 (QA indipendente). Base vincolante: `docs/in-poltrona/FASE4-CONTRATTO.md`; modello delle minacce
+`docs/in-poltrona/agente3-trasferimento.md` §5–6 (branch `claude/in-poltrona-architettura`); domande aperte di Codex
+in `design/chair-contract.md` (branch `codex/oggi-concepts`, solo lettura). I test sono stati scritti **dal contratto,
+prima di leggere il codice** degli Agenti 1 e 2; l'unico punto di contatto con il codice è
+`src/transfer/__qa4__/adapter.ts`.
+
+Solo dati sintetici (paziente "Zelinda Quaglierini", righe marcate "sintetico", marcatore personale
+`MARCATORE-PERSONALE-ZX9`). Nessuna chiamata al Supabase di produzione.
+
+## Livelli di prova
+
+| Livello | Dove | Cosa simula | Cosa NON dimostra |
+|---|---|---|---|
+| Unità + integrazione logica | `src/transfer/__qa4__/*.qa.test.ts` (vitest, ambiente node) | Telefono e PC reali (`PhoneTransfer`, `PcReceiver`) contro il fake remoto con la semantica della SQL; orologio e timer finti; server malevolo, rete giù, risposta persa tramite un involucro del remoto | Rete vera, PostgREST, RLS reale, DOM |
+| Database | `supabase/tests/18_poltrona.sql` (Agente 2, job `database`) | SQL 0015 su Postgres locale con lo shim `auth` | Supabase ospitato (pg_cron, limiti piattaforma) |
+| Due browser | `e2e/poltrona-trasferimento.spec.ts` (Playwright, `E2E_POLTRONA_STACK=1`) | Due **processi** Chromium separati (PC = `pc.html`, telefono = app con vault e dati sintetici) contro Postgres + PostgREST locali, JWT aal2 firmato localmente | Safari/iPhone, fotocamera e scanner QR, rete dello studio, appunti di sistema reali |
+| Dispositivi fisici | manuale (istruzioni nel rapporto finale) | iPhone + MacBook reali | — |
+
+Niente di ciò che segue è verificato su dispositivi fisici, salvo dove indicato esplicitamente.
+
+## Scenari
+
+Sigle: C crittografia/QR, S codice di verifica, E cifratura, P payload, F flusso, R revoca/scadenze,
+A server malevolo, N rete/interruzioni, I isolamento, W due browser (e2e).
+
+### Invito QR (C)
+- C1 identità PC: prefisso `AIP1.`, UUID v4, `pcPub` P-256 non compressa (65 B), `H(segreto)` = primi 16 B di
+  SHA-256 ricalcolato in modo indipendente, segreto 20–30 caratteri (vincolo SQL), privata non esportabile.
+- C2 layout binario sessionId ‖ pcPub ‖ H ‖ etichetta; il segreto non è nel QR.
+- C3 identità indipendenti. C4 parse di un invito valido. C5 etichetta > 24 B troncata o rifiutata.
+- C6 inviti alterati → `qr-non-valido` (16 casi: prefisso, troncamenti, base64url, punto fuori curva, chiave
+  compressa/zero, etichetta lunga o UTF-8 non valida, testo enorme, non stringa).
+- C7 invito oltre 2 minuti → `qr-scaduto`.
+
+### Codice (S) e cifratura (E)
+- S1 6 cifre, uguale sulle due parti, formula del contratto ricalcolata; S2 chiave del telefono sostituita →
+  codice diverso; S3 zeri iniziali; S4 chiavi nuove per abbinamento.
+- E1 andata e ritorno, nessun testo in chiaro nel cifrato; E2 cifrature non deterministiche.
+- E3 → `decifratura-fallita`: seq, transferId, sessionId diversi (AAD), chiave telefono sostituita, PC sbagliato,
+  bit cambiati, troncato, vuoto, non base64url, cifrato per altro destinatario, mittente intruso.
+- E4 payload decifrato non conforme → rifiutato. E5 oltre 64 KB → `troppo-grande`.
+
+### Payload (P)
+- P1 forma esatta; P2 paziente solo iniziali + nascita; P3 niente personali/nextTime/notesHistory/probing/originali.
+- P4/P5 nota approvata **corrotta** con sezione `personali` (hash coerente) o selezione `personali` esplicita:
+  marcatore mai nel payload. P6 senza nota → `nota-non-approvata`; P7 hash incoerente → `nota-non-approvata`;
+  P8 `Visit.notes` modificate → `nota-cambiata`; P9 solo sezioni intere; P10 selezione vuota → `nessuna-sezione`;
+  P11 nessun alias con gli oggetti del chiamante.
+
+### Flusso (F), revoca e scadenze (R)
+- F1 andata e ritorno; F2 il server vede solo cifrato (log di tutte le chiamate); F3/F4 conferma obbligatoria e
+  codice esatto; F5 secondo invio → `gia-inviata`; F6 anteprima = inviato; F7 nota cambiata; F8 nota corrotta;
+  F9 Mostra solo con nota pronta; F10/F11 cancellazione 5 minuti dopo l'arrivo; F12 troppo grande;
+  F13 "Ho finito"; F14 rigenerazione dell'invito ogni 2 minuti; F15 polling ~2 s.
+- R1 revoca prima del ritiro → PC `revocata`, riga cancellata; R2 revoca prima dell'invio; R3 revoca dopo il
+  ritiro (comportamento registrato: la sessione è già chiusa dal PC); R4 scadenza della sessione; R5 inviata mai
+  ritirata → scaduta; R6 5 segreti sbagliati → revoca; R7 id inesistente → waiting; R8 doppio ritiro → used;
+  R9 > 3 postazioni → `troppe-postazioni`; R10 dispose del telefono.
+
+### Server malevolo (A), rete (N), isolamento (I)
+- A1 `phone_pub` sostituita → codici diversi, conferma rifiutata; A2 utente distratto che conferma comunque → il PC
+  non mostra nulla; A3 cifrato di un'altra sessione; A4 seq cambiato; A5 transferId cambiato; A6 un solo ritiro in
+  modalità A; A7 QR di un altro PC → il PC davanti non mostra codici.
+- N1/N2 rete giù o risposta persa all'abbinamento; N3/N4 all'invio (mai due trasferimenti); N5 polling;
+  N6/N7 ritiro; N8/N9 pagina PC chiusa a metà; N10 app del telefono chiusa dopo l'abbinamento; N11 revoca con rete giù.
+- I1 due PC e due telefoni; I2 segreto di un altro PC; I3/I4 altro utente (RLS owner); I5 stesso QR riletto.
+
+### Due browser (W) — `e2e/poltrona-trasferimento.spec.ts`
+- W1 PC (processo Chromium A) mostra il QR/invito; telefono (processo B) incolla l'invito, stesso codice di 6 cifre
+  su entrambi, conferma, anteprima, invio. PC: "Nota ricevuta", testo **assente dal DOM** prima di "Mostra nota";
+  dopo il clic testo = sezioni approvate; nessun `input`/`textarea` per la nota; `spellcheck=false`; telefono
+  "ritirata", mai "letta". Marcatore personale assente da DOM e corpi di rete di **entrambi** i lati; il server
+  riceve solo cifrato; la pagina PC non chiama `/auth/v1`, non usa storage, non registra service worker.
+- W2 revoca dal telefono prima del ritiro → il PC torna senza nota.
+- W3 scadenza (orologio controllato) se fattibile.
+
+## Cosa resta da provare su dispositivi fisici
+- Scanner QR dell'iPhone (fotocamera, distanza, luce), Safari iOS (WebCrypto P-256/HKDF, @hpke/core), standby
+  dell'app durante l'abbinamento, rete dello studio/proxy, appunti di sistema reali (Universal Clipboard, Win+V),
+  rendering e leggibilità del QR, confronto reale del codice da parte di una persona.
+
+## Adattatore e ambiguità del contratto
+Vedi le assunzioni A1–A6 in testa a `adapter.ts`. Ambiguità annotate durante la scrittura:
+1. **Scadenza dell'invito**: il layout binario non ha un campo scadenza, ma `parseInvite(text, now)` deve dare
+   `qr-scaduto` (C7).
+2. **sessionId nel SAS**: 16 byte o testo UUID (S1 accetta entrambi).
+3. **Dove scatta `troppo-grande`**: in `sealPayload` o in `send` (E5/F12).
+4. **Revoca dopo il ritiro** (R3): il PC ha già chiuso la sessione; la revoca non può raggiungerlo.
+5. **Risposta persa al ritiro** (N7): la riga è cancellata ma il PC non ha il testo; la nota è persa.
+6. **Invito rigenerato**: il contratto non dice come la UI legge l'invito nuovo (A6).
+
+## Esiti
+Vedi la sezione "Esiti" aggiornata a ogni integrazione.

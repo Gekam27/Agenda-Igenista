@@ -83,6 +83,13 @@ export class TransferError extends Error {
 
 export const isTransferError = (e: unknown): e is TransferError => e instanceof TransferError
 
+/** Converte un errore qualsiasi in TransferError (rete → rete-assente, il resto → errore-server). */
+export function asTransferError(e: unknown): TransferError {
+  if (e instanceof TransferError) return e
+  if (e instanceof TypeError || (e instanceof Error && /fetch|network|offline/i.test(e.message))) return new TransferError('rete-assente')
+  return new TransferError('errore-server')
+}
+
 /** Testo in chiaro che viene cifrato. Costruito SOLO da Visit.approvedNote (mai da sedute, bozze, appunti). */
 export interface TransferPayload {
   v: 1
