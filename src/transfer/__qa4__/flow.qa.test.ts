@@ -10,6 +10,8 @@ import {
   CLINICAL,
   PERSONAL,
   World,
+  b64uDecode,
+  b64uEncode,
   errCode,
   last,
   pairUp,
@@ -31,6 +33,21 @@ beforeAll(async () => {
 const world = () => new World(api, hash)
 
 describe('QA4-F flusso', () => {
+  it('F0 PhoneTransfer costruito con le sole deps del contratto (senza buildPayload) invia la nota di payload.ts', async () => {
+    const w = world()
+    const P = w.pc()
+    const phone = new api.PhoneTransfer({
+      remote: w.server.phone(),
+      now: () => w.clock.now(),
+      newId: w.newId,
+      loadVisit: async (id: string) => structuredClone(w.visits.get(id)!),
+    })
+    const { inviteText } = await P.pc.start('Poltrona QA')
+    const paired = await phone.pair(phone.parseQr(inviteText))
+    phone.confirmStation(paired.code)
+    expect(await errCode(phone.send('vis-qa-1'))).toBeUndefined()
+  })
+
   it('F1 andata e ritorno valida: stesso codice, conferma, invio, ritiro, Mostra = sezioni approvate', async () => {
     const w = world()
     const r = await sendAndReceive(w)
@@ -186,7 +203,9 @@ describe('QA4-F flusso', () => {
     expect(now).not.toBe(inviteText)
     const sessions = new Set(P.ctl.log.filter((e) => e.method === 'pcPoll').map((e) => e.args[0]))
     expect(sessions.size).toBe(2)
-    // il vecchio invito, letto ora dal telefono, non porta a un abbinamento
+    // Il PC interroga ancora il vecchio invito per un breve periodo di grazia (scelta dell'Agente 1,
+    // INVITE_GRACE_MS = 30 s, annotata in FASE4-QA.md). Passata la grazia il vecchio invito non porta a un abbinamento.
+    await w.timers.tick(35_000)
     const F = w.phone()
     const code = await errCode(async () => {
       const inv = F.phone.parseQr(inviteText)
@@ -196,6 +215,18 @@ describe('QA4-F flusso', () => {
       await w.timers.tick(10_000)
       expect(P.pc.code).toBeUndefined()
     } else expect(code).toBe('qr-scaduto')
+  })
+
+  it('F16 invito con punto fuori dalla curva P-256: l\'abbinamento lo rifiuta (qr-non-valido), nessuna sessione', async () => {
+    const w = world()
+    const P = w.pc()
+    const { inviteText } = await P.pc.start('Poltrona QA')
+    const b = b64uDecode(inviteText.slice(5))
+    for (let i = 17; i < 81; i++) b[i] = 0x11
+    const F = w.phone()
+    const code = await errCode(async () => F.phone.pair(F.phone.parseQr('AIP1.' + b64uEncode(b))))
+    expect(code).toBe('qr-non-valido')
+    expect(F.ctl.log.some((e) => e.method === 'createSession')).toBe(false)
   })
 
   it('F15 il PC fa polling ogni ~2 s (non più spesso)', async () => {

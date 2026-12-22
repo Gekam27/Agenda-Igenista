@@ -236,6 +236,10 @@ export class World {
         if (!v) throw new Error('visita inesistente')
         return structuredClone(v)
       },
+      // Deps del contratto: remote, now, newId, loadVisit. PhoneTransfer accetta anche `buildPayload`; il banco passa
+      // quello REALE di payload.ts (o, se manca, un costruttore provvisorio). Che il predefinito senza `buildPayload`
+      // sia payload.ts lo verifica a parte F0 (flow.qa.test.ts).
+      buildPayload: this.api.hasPayload ? this.api.buildTransferPayload : interimBuilder(this.api, this.hash),
     })
     const states: string[] = []
     const errors: unknown[] = []
@@ -270,6 +274,30 @@ export class World {
       await settle()
     }
     return pred()
+  }
+}
+
+/** Costruttore provvisorio con la semantica del contratto (solo per provare il flusso prima di payload.ts). */
+function interimBuilder(api: QaApi, hash: Hasher) {
+  return ({ visit, patient, sections, now }: Obj): Obj => {
+    const err = (c: string) => new api.T.TransferError(c)
+    const n = visit.approvedNote
+    if (!n || hash(n) !== n.hash) throw err('nota-non-approvata')
+    if (visit.notes !== n.text) throw err('nota-cambiata')
+    const chosen = (n.sections as { section: string; lines: string[] }[])
+      .filter((s) => s.section !== 'personali' && (!sections || sections.includes(s.section)))
+      .map((s) => ({ section: s.section, title: TITLES[s.section], lines: [...s.lines] }))
+    if (!chosen.length) throw err('nessuna-sezione')
+    return {
+      v: 1,
+      kind: 'nota-approvata',
+      patient: { initials: `${patient.firstName[0]}.${patient.lastName[0]}.`, birthDate: patient.birthDate },
+      visitDate: visit.date,
+      noteVersion: n.version,
+      noteHash: n.hash,
+      sections: chosen,
+      sentAt: now.toISOString(),
+    }
   }
 }
 
