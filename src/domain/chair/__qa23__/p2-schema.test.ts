@@ -13,7 +13,7 @@ const qa = new Qa(import.meta.glob(['../*.ts', '../organize/**/*.ts', '../../../
 
 afterEach(() => vi.restoreAllMocks())
 
-const SESSION_PLAIN = ['id', 'patientId', 'status', 'updatedAt', 'owner', 'createdAt', 'payload']
+const SESSION_PLAIN = ['id', 'patientId', 'status', 'updatedAt', 'owner', 'createdAt', 'payload', 'rev'] // rev: contatore di revisione (concorrenza tra schede), nessun dato clinico
 const DRAFT_PLAIN = ['id', 'visitId', 'patientId', 'version', 'status', 'owner', 'createdAt', 'updatedAt', 'payload', 'head']
 
 describe('Fase 2 · schema v8', () => {
