@@ -12,7 +12,7 @@
  *   non ha bisogno di esportarle.
  */
 import { Aes256Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256 } from '@hpke/core'
-import { CLINICAL_SECTIONS, SECTION_TITLES } from '../domain/chair/organize/types'
+import { validateTransferPayload } from './payloadShape'
 import { bytesToUuid, concatBytes, fromB64, isUuidV4, toB64Url, uuidToBytes } from './encoding'
 import {
   INVITE_PREFIX,
@@ -20,7 +20,6 @@ import {
   MAX_CIPHERTEXT,
   MAX_LABEL_BYTES,
   TransferError,
-  type ClinicalSection,
   type PcInvite,
   type TransferPayload,
 } from './types'
@@ -106,6 +105,7 @@ export async function generatePcIdentity(
  * L'invito non porta l'ora: `expiresAt` = lettura + INVITE_TTL_MS.
  */
 export function parseInvite(text: string, now: number): PcInvite {
+  if (typeof text !== 'string' || text.length > 1024) throw new TransferError('qr-non-valido')
   const t = text.trim()
   if (!t.startsWith(INVITE_PREFIX)) throw new TransferError('qr-non-valido')
   let raw: Uint8Array
@@ -196,36 +196,10 @@ export async function openPayload(
   }
 }
 
-const isStr = (v: unknown): v is string => typeof v === 'string'
-
 /**
- * Controllo rigido della forma della nota ricevuta: solo i campi previsti, solo sezioni cliniche (mai `personali`),
- * righe di testo. Lancia se qualcosa non torna (il PC non mostra nulla).
+ * Controllo rigido della forma della nota ricevuta (payloadShape.ts): solo i campi previsti, solo sezioni cliniche
+ * (mai `personali`), titoli fissi. Lancia TransferError decifratura-fallita se qualcosa non torna.
  */
 export function checkPayload(v: unknown): TransferPayload {
-  const o = v as Record<string, unknown>
-  if (!o || typeof o !== 'object' || o.v !== 1 || o.kind !== 'nota-approvata') throw new Error('forma')
-  const pat = o.patient as Record<string, unknown>
-  if (!pat || typeof pat !== 'object' || !isStr(pat.initials) || (pat.birthDate !== undefined && !isStr(pat.birthDate))) throw new Error('paziente')
-  if (!isStr(o.visitDate) || !isStr(o.noteHash) || !isStr(o.sentAt) || !Number.isInteger(o.noteVersion)) throw new Error('campi')
-  if (!Array.isArray(o.sections) || !o.sections.length) throw new Error('sezioni')
-  const seen = new Set<string>()
-  const sections = o.sections.map((s: Record<string, unknown>) => {
-    if (!s || typeof s !== 'object' || !(CLINICAL_SECTIONS as readonly unknown[]).includes(s.section)) throw new Error('sezione')
-    const section = s.section as ClinicalSection
-    if (seen.has(section)) throw new Error('sezione doppia')
-    seen.add(section)
-    if (!Array.isArray(s.lines) || !s.lines.every(isStr)) throw new Error('righe')
-    return { section, title: SECTION_TITLES[section], lines: [...(s.lines as string[])] }
-  })
-  return {
-    v: 1,
-    kind: 'nota-approvata',
-    patient: pat.birthDate !== undefined ? { initials: pat.initials, birthDate: pat.birthDate as string } : { initials: pat.initials },
-    visitDate: o.visitDate,
-    noteVersion: o.noteVersion as number,
-    noteHash: o.noteHash,
-    sections,
-    sentAt: o.sentAt,
-  }
+  return validateTransferPayload(v, 'decifratura-fallita')
 }

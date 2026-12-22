@@ -145,6 +145,7 @@ describe('cifratura HPKE auth', () => {
     expect(() => checkPayload({ ...payload, kind: 'seduta' })).toThrow()
     expect(() => checkPayload({ ...payload, sections: [] })).toThrow()
     expect(() => checkPayload({ ...payload, sections: [payload.sections[0], payload.sections[0]] })).toThrow()
-    expect(checkPayload({ ...payload, extra: 1 })).toEqual(payload)
+    expect(() => checkPayload({ ...payload, extra: 1 })).toThrow()
+    expect(checkPayload(payload)).toEqual(payload)
   })
 })
