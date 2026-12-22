@@ -11,7 +11,14 @@
  * il progetto compila lo stesso (tsc -b) e gli scenari falliscono con un messaggio chiaro "modulo assente".
  * Dopo l'unione si possono sostituire con import statici per avere il controllo dei tipi sulle firme vere.
  *
- * ASSUNZIONI (da verificare dopo l'unione, una per riga, A = appunti, D = dettatura):
+ * GIRO 2 (dopo l'unione, 22/12/2026): adattatore allineato alle firme vere; differenze elencate in
+ * docs/in-poltrona/FASE1-QA.md, "Giro 2: allineamento". In breve: pausa/ripresa/chiusura/annulla/ripristina
+ * ricevono il SessionRef; createSession(visitId, patientId, now); editSegment(…, { text }, …); controller con
+ * start({ runId, engine }), handleHidden(), stato e intermedi da getSnapshot/subscribe, riconoscitore creato
+ * dall'adattatore reale createWebSpeechRecognizer; detect() legge l'ambiente con readDictationEnv su una finta
+ * window e restituisce Object.values(engines); il ripiego manuale è 'tastiera'.
+ *
+ * ASSUNZIONI ORIGINALI (scritte prima del codice, A = appunti, D = dettatura):
  *  A1  manager.ts esporta `ChairSessionManager` (classe o funzione fabbrica) e un repo in memoria
  *      (`InMemoryChairRepository` o simile); il costruttore accetta un oggetto `{ repo, now, newId }`.
  *      Se non accetta `now`, gli scenari usano comunque vi.setSystemTime / l'orologio reale: nessuna prova
@@ -214,7 +221,7 @@ export async function createQaManager(deps: ManagerDeps = {}): Promise<QaManager
     repo = undefined // il manager crea da sé il repo in memoria
   }
   const M = pick(mod, ['ChairSessionManager', 'createChairSessionManager', 'createChairManager'], 'ChairSessionManager')
-  const m = make(M, { repo, repository: repo, now: deps.now, newId })
+  const m = make(M, { repo, now: deps.now, newId })
 
   const deliver = async (result: DictationResult): Promise<DeliverOutcome> => {
     let out: unknown
@@ -251,11 +258,12 @@ export async function createQaManager(deps: ManagerDeps = {}): Promise<QaManager
     remove: async (r, id) => call(m, 'segments.remove', r, id),
     restore: async (r, id) => call(m, 'segments.restore', r, id),
     reorder: async (r, ids) => call(m, 'segments.reorder', r, ids),
-    pause: async (r) => call(m, 'pause', r.visitId),
-    resume: async (r) => call(m, 'resume', r.visitId),
-    close: async (r) => call(m, 'close', r.visitId),
-    undo: async (r) => call(m, 'undo', r.visitId),
-    redo: async (r) => call(m, 'redo', r.visitId),
+    // Giro 2: i comandi di seduta ricevono il SessionRef completo (contratto, "Agente 1" punto 1).
+    pause: async (r) => call(m, 'pause', r),
+    resume: async (r) => call(m, 'resume', r),
+    close: async (r) => call(m, 'close', r),
+    undo: async (r) => call(m, 'undo', r),
+    redo: async (r) => call(m, 'redo', r),
     joinedText: async (v) => String(await call(m, 'joinedText', v)),
     subscribe: (v, l) => call(m, 'subscribe', v, l) as () => void,
     beginDictation: async (r) => String(await call(m, 'beginDictation', r.visitId, r.patientId)),
@@ -292,6 +300,8 @@ export interface QaPure {
   activeSegments(s: QaSession): QaSegment[]
 }
 
+const selfRef = (s: QaSession): Ref => ({ visitId: s?.visitId, patientId: s?.patientId })
+
 export async function loadPure(): Promise<QaPure> {
   const mod = await load('session')
   const f = (name: string) => {
@@ -300,18 +310,21 @@ export async function loadPure(): Promise<QaPure> {
     return fn as AnyFn
   }
   return {
-    createSession: (ref, now) => f('createSession')(ref, now) as QaSession,
+    // Giro 2: createSession(visitId, patientId, now); pausa/ripresa/chiusura/annulla/ripristina ricevono anche il
+    // SessionRef (contratto, "Agente 1" punto 1). La facciata usa il ref della seduta stessa; editSegment
+    // riceve { text } (EditSegmentInput).
+    createSession: (ref, now) => f('createSession')(ref.visitId, ref.patientId, now) as QaSession,
     addSegment: (s, ref, input, now) => f('addSegment')(s, ref, input, now) as QaSession,
-    editSegment: (s, ref, id, text, now) => f('editSegment')(s, ref, id, text, now) as QaSession,
+    editSegment: (s, ref, id, text, now) => f('editSegment')(s, ref, id, { text }, now) as QaSession,
     redictateSegment: (s, ref, id, input, now) => f('redictateSegment')(s, ref, id, input, now) as QaSession,
     removeSegment: (s, ref, id, now) => f('removeSegment')(s, ref, id, now) as QaSession,
     restoreSegment: (s, ref, id, now) => f('restoreSegment')(s, ref, id, now) as QaSession,
     reorderSegments: (s, ref, ids, now) => f('reorderSegments')(s, ref, ids, now) as QaSession,
-    pauseSession: (s, now) => f('pauseSession')(s, now) as QaSession,
-    resumeSession: (s, now) => f('resumeSession')(s, now) as QaSession,
-    closeSession: (s, now) => f('closeSession')(s, now) as QaSession,
-    undo: (s, now) => f('undo')(s, now) as QaSession,
-    redo: (s, now) => f('redo')(s, now) as QaSession,
+    pauseSession: (s, now) => f('pauseSession')(s, selfRef(s), now) as QaSession,
+    resumeSession: (s, now) => f('resumeSession')(s, selfRef(s), now) as QaSession,
+    closeSession: (s, now) => f('closeSession')(s, selfRef(s), now) as QaSession,
+    undo: (s, now) => f('undo')(s, selfRef(s), now) as QaSession,
+    redo: (s, now) => f('redo')(s, selfRef(s), now) as QaSession,
     joinedText: (s) => String(f('joinedText')(s)),
     activeSegments: (s) => f('activeSegments')(s) as QaSegment[],
   }
@@ -350,56 +363,68 @@ export interface ControllerHooks {
 
 export async function createQaController(h: ControllerHooks): Promise<QaController> {
   const mod = await load('dictation')
-  const C = pick(mod, ['DictationController', 'createDictationController'], 'DictationController')
+  const web = await loadWebSpeech()
+  const C = pick(mod, ['DictationController'], 'DictationController')
   const engine = h.engine ?? 'webspeech-local'
-  const processing = h.processing ?? 'dichiarato-dal-browser'
+  // Giro 2 (D1): il riconoscitore passa dall'adattatore VERO (createWebSpeechRecognizer di
+  // src/ui/dictation/webSpeech.ts), come in produzione: è lui a chiedere processLocally (C10), lang, continuous...
+  // Il costruttore finto restituisce il FakeRecognizer della prova (new su una funzione che restituisce un oggetto).
+  const createWeb = web.createWebSpeechRecognizer as (ctor: unknown, engine: EngineId) => unknown
+  const ctorFromHook = function QaCtor() {
+    return h.createRecognizer()
+  } as unknown
+  // Nessun `prepare`: available()/install() sono provati in capabilities/useDictation; qui l'ascolto parte subito.
   const c = make(C, {
-    createRecognizer: h.createRecognizer,
-    recognizer: h.createRecognizer,
-    engine,
-    processing,
-    lang: 'it-IT',
+    createRecognizer: (e: EngineId) => createWeb(ctorFromHook, e),
     onResult: h.onFinal,
-    onFinal: h.onFinal,
-    onInterim: h.onInterim ?? (() => {}),
-    onStateChange: h.onState ?? (() => {}),
-    onState: h.onState ?? (() => {}),
     isVisible: h.isVisible ?? (() => true),
-    now: h.now,
+    ...(h.now ? { timers: { now: h.now, setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms), clearTimeout: (x: unknown) => clearTimeout(x as ReturnType<typeof setTimeout>) } } : {}),
   })
-  const readState = (): ControllerState => {
-    const s = typeof c.getState === 'function' ? (c.getState as AnyFn)() : c.state
-    return (typeof s === 'object' && s ? (s as AnyObj).status ?? (s as AnyObj).state : s) as ControllerState
-  }
+  type Snap = { state: ControllerState; interim: string; error?: { code: string; message: string } }
+  const snap = () => (c.getSnapshot as () => Snap)()
+  // D1/D2: intermedi e stato si leggono dall'istantanea (subscribe), non da callback dedicate.
+  let lastInterim = ''
+  let lastState = snap().state
+  ;(c.subscribe as (l: (s: Snap) => void) => () => void)((x) => {
+    if (x.interim !== lastInterim) {
+      lastInterim = x.interim
+      if (x.interim) h.onInterim?.(x.interim)
+    }
+    if (x.state !== lastState) {
+      lastState = x.state
+      h.onState?.(x.state)
+    }
+  })
   return {
     raw: c,
+    // Giro 2: start({ runId, engine }) (contratto, "Agente 2" API).
     start: async (runId) => {
-      await call(c, 'start', runId)
+      await call(c, 'start', { runId, engine })
     },
     pause: async () => {
       await call(c, 'pause')
     },
     resume: async () => {
-      await call(c, 'resume')
+      call(c, 'resume')
     },
     stop: async () => {
       await call(c, 'stop')
     },
+    // Giro 2 (D4): handleHidden().
     hide: async () => {
-      for (const name of ['suspend', 'onHidden', 'handleVisibility', 'interrupt']) {
-        if (typeof c[name] === 'function') {
-          await call(c, name, false)
-          return
-        }
-      }
-      await call(c, 'stop')
+      await call(c, 'handleHidden')
     },
-    state: readState,
-    error: () => {
-      const e = (c.error ?? c.lastError) as { code: string; message: string } | undefined
-      return typeof e === 'function' ? (e as AnyFn).call(c) as never : e
-    },
+    state: () => snap().state,
+    error: () => snap().error,
   }
+}
+
+const webLoaders = import.meta.glob(['../../../ui/dictation/webSpeech.ts']) as Record<string, () => Promise<Record<string, unknown>>>
+/** L'adattatore reale (DOM): caricato in modo pigro, così src/domain non dipende dai tipi DOM in tsc. */
+async function loadWebSpeech(): Promise<AnyObj> {
+  const l = webLoaders['../../../ui/dictation/webSpeech.ts']
+  if (!l) throw new Error('QA: src/ui/dictation/webSpeech.ts assente')
+  return l()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -427,41 +452,28 @@ export interface QaCapability {
   reason?: string
 }
 
-export function buildEnv(spec: EnvSpec): AnyObj {
-  const ua = USER_AGENTS[spec.browser]
-  const ctor = spec.ctor
-  return {
-    SpeechRecognition: spec.prefixed ? undefined : ctor,
-    webkitSpeechRecognition: spec.prefixed ? ctor : undefined,
-    recognition: ctor,
-    ctor,
-    userAgent: ua,
-    vendor: VENDORS[spec.browser],
-    navigator: { userAgent: ua, vendor: VENDORS[spec.browser], onLine: spec.online ?? true, maxTouchPoints: /iPhone|iPad|Android/.test(ua) ? 5 : 0 },
-    onlineConsent: !!spec.onlineConsent,
-    consent: !!spec.onlineConsent,
-    hasOnlineConsent: () => !!spec.onlineConsent,
-    standalone: !!spec.standalone,
-    online: spec.online ?? true,
-    lang: 'it-IT',
-  }
-}
-
 export async function detect(spec: EnvSpec): Promise<QaCapability[]> {
   const mod = await load('dictation')
+  const web = await loadWebSpeech()
   const fn = pick(mod, ['detectCapabilities'], 'detectCapabilities') as AnyFn
-  const out = (await fn(buildEnv(spec))) as unknown
-  const list = Array.isArray(out)
-    ? (out as QaCapability[])
-    : Array.isArray((out as AnyObj)?.engines)
-      ? ((out as AnyObj).engines as QaCapability[])
-      : Object.entries(out as AnyObj).map(([id, v]) => ({ id, ...(v as object) }) as QaCapability)
-  return list
+  // Giro 2 (D5): detectCapabilities riceve un DictationEnv già letto. Lo si legge con l'adattatore VERO
+  // (readDictationEnv su una finta `window`), poi si imposta il consenso (che in produzione sta in localStorage).
+  const ua = USER_AGENTS[spec.browser]
+  const fakeWindow = {
+    SpeechRecognition: spec.prefixed ? undefined : spec.ctor,
+    webkitSpeechRecognition: spec.prefixed ? spec.ctor : undefined,
+    navigator: { userAgent: ua, vendor: VENDORS[spec.browser], maxTouchPoints: /iPhone|iPad|Android/.test(ua) ? 5 : 0, standalone: spec.standalone ? true : undefined },
+    matchMedia: () => ({ matches: !!spec.standalone }),
+  }
+  const env = (await (web.readDictationEnv as AnyFn)(fakeWindow)) as AnyObj
+  const out = (await fn({ ...env, consentOnline: !!spec.onlineConsent })) as AnyObj
+  return Object.values(out.engines as Record<string, QaCapability>)
 }
 
 export function capById(caps: QaCapability[], id: EngineId): QaCapability | undefined {
   return caps.find((c) => c.id === id)
 }
 export function manualCap(caps: QaCapability[]): QaCapability | undefined {
-  return caps.find((c) => c.id !== 'webspeech-local' && c.id !== 'safari-online')
+  // Giro 2: il ripiego manuale è la voce 'tastiera'.
+  return caps.find((c) => c.id === 'tastiera')
 }

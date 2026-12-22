@@ -199,7 +199,12 @@ async function modelRun(m: QaManager, sessions: ModelSession[], rng: Rng, steps:
           const id = s.st.order[rng.int(0, n - 1)]
           const text = `${kind === 'update' ? 'Modificato' : 'Ridettato'} ${++uniq}`
           if (kind === 'update') await m.update(s.ref, id, text)
-          else await m.redictate(s.ref, id, { text, source: 'voce-locale', engine: 'webspeech-local', processing: 'dichiarato-dal-browser' })
+          else if (s.status === 'in-pausa') {
+            // Giro 2: la ridettatura è dettatura, rifiutata in pausa (contratto, "Agente 1" punto 8).
+            expectedCode = 'seduta-in-pausa'
+            await m.redictate(s.ref, id, { text, source: 'voce-locale', engine: 'webspeech-local', processing: 'dichiarato-dal-browser' })
+            fail(step, 'ridettatura accettata in pausa')
+          } else await m.redictate(s.ref, id, { text, source: 'voce-locale', engine: 'webspeech-local', processing: 'dichiarato-dal-browser' })
           const next = clone(s.st)
           next.text[id] = text
           commit(s, next)
