@@ -380,3 +380,28 @@ describe('volume', () => {
     expect(ms).toBeLessThan(3000)
   })
 })
+
+describe('fuzz (seme fisso): testi casuali, il motore produce sempre una bozza valida', () => {
+  const VOCAB = ('non nessun senza assente no forse sembra ? anzi cioè no aspetta scusa placca tartaro sanguinamento tasca tasche ' +
+    'sul il dente elemento zona tra e poi e , . ; ! : punto a capo virgola 36 4 7 18 1 8 2,5 4.5 % mm millimetri per cento ' +
+    'diciotto trentasei uno sei quattro virgola cinque mesi settimane un mese richiamo controllare consigliato eseguita ' +
+    'detartrasi riferisce dolore paziente ** - • 1. 2) carie gengivite ehm allora sì Prestazioni: x').split(' ')
+  it('500 testi', () => {
+    const r = rng(7)
+    const bad: string[] = []
+    for (let k = 0; k < 500; k++) {
+      const segs: OrganizeSegment[] = []
+      const nSeg = 1 + Math.floor(r() * 4)
+      for (let s = 0; s < nSeg; s++) {
+        const len = 1 + Math.floor(r() * 25)
+        const words = Array.from({ length: len }, () => VOCAB[Math.floor(r() * VOCAB.length)])
+        const text = words.join(r() < 0.1 ? '  ' : ' ').trim()
+        if (text) segs.push(seg(`f${k}-${s}`, text, r() < 0.3 ? 'personale' : 'clinico'))
+      }
+      const items = run(segs)
+      const v = validateDraft(segs, items)
+      if (!v.ok) bad.push(`${JSON.stringify(segs.map((s) => s.text))}: ${v.errors.join(' | ')}`)
+    }
+    expect(bad.slice(0, 5)).toEqual([])
+  })
+})

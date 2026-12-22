@@ -299,7 +299,7 @@ await chair.discard(ref)                              // cancella le versioni di
 ### Test
 `organize/engine.test.ts` (esempi di Mario come uno o cinque appunti, casi difficili dell'architettura, FDI con
 decidui, numeri, 216 casi della Fase 0 come appunti con invarianti di copertura/numeri/negazioni, gli stessi spezzati
-a caso in più appunti con visibilità casuale ×3 con seme fisso, il validatore che rifiuta 11 manomissioni, SHA-256,
+a caso in più appunti con visibilità casuale ×3 con seme fisso, il validatore che rifiuta 10 manomissioni, SHA-256,
 50 appunti lunghi), `organize/composer.test.ts` (percorso completo, modifiche manuali, annulla/ripristina,
 ricomposizione con `fonte-cambiata`, approvazione con revisione, bozza obsoleta, errori di salvataggio, quota,
 invalidazione per modifica/nuovo/visibilità/cestino/ordine, riapprovazione e rettifica, nota di un altro dispositivo,
