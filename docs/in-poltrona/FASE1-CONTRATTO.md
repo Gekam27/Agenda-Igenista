@@ -99,3 +99,34 @@ Differenze rispetto al §9.1 del documento di architettura e alle note di questo
    - `start` su una seduta chiusa la restituisce chiusa (nessuna riapertura in Fase 1).
    - I tempi della seduta non scendono mai, anche se l'orologio del telefono torna indietro.
    - `InMemoryChairRepository` congela in profondità le sedute salvate: una mutazione accidentale dalla UI lancia un errore.
+
+## Agente 2
+
+### API (per Codex e per l'Agente 1)
+- `src/domain/chair/dictation.ts` (puro): `detectCapabilities(env)`, `processingOf`, `processingLabel`, `dictationError`/`errorMessage`, `KEYBOARD_HINT`, `DictationController` (`start({ runId, engine })`, `pause()`, `resume()`, `stop(): Promise<void>`, `handleHidden()`, `clearError()`, `setResultHandler()`, `subscribe`/`getSnapshot` adatti a `useSyncExternalStore`). Riconoscitore, preparazione, timer e visibilità sono iniettati.
+- `src/ui/dictation/webSpeech.ts`: `readDictationEnv`/`syncDictationEnv`, `platformOf`, `isStandalone`, `ensureLocalRecognition`, `probeAvailability`, `createWebSpeechRecognizer`, `watchPageVisibility`, `pageVisible`, consenso Safari (`ONLINE_KEY`, `onlineDictationAllowed`, `setOnlineDictation`).
+- `src/ui/useDictation.ts`: stessa forma di prima (`listening, interim, error, preparing, start, stop, supported, onlinePossible`) più `state, pause, resume, capabilities, processing`; `browserController(onResult)` per legare la dettatura a `ChairSessionManager` (`runId` = `beginDictation(...)`, `onResult` → `deliverDictation`).
+- Finti per test e QA: `src/domain/chair/testing/fakeRecognizer.ts` (`FakeRecognizer`, `FakeClock`), `src/ui/dictation/testing/fakeWebSpeech.ts` (`fakeCtor`, `UA`).
+
+### Compatibilità dispositivi
+| Piattaforma | Motore dell'app | Verificato dai test (finti riconoscitori, jsdom) | Da provare su dispositivo fisico |
+|---|---|---|---|
+| iPhone/iPad Safari, scheda | nessuno senza consenso → tastiera; `safari-online` (`server`) solo col consenso | rilevamento (anche iPadOS che si presenta come Mac, Chrome/Firefox per iOS = WebKit), avvio sincrono dentro il tocco, consenso mai acceso da solo, messaggio "senza internet" | che `start()` parta davvero dal tocco; comportamento di `continuous`, risultati definitivi che Safari a volte non manda (coperti dall'intermedio salvato come incompleto); `onend` all'uscita in background; permesso microfono ripetuto |
+| iPhone/iPad web app sulla Home | come la scheda | `standalone` riconosciuto, stesse regole | permesso microfono a ogni avvio (bug WebKit 215884/327237); sospensione in background; Wake Lock |
+| Android Chrome (e Samsung, Firefox Android) | nessuno → tastiera | riconoscimento solo online = non disponibile, mai il foglio "Safari/Apple" (prima compariva), `supported` falso dopo la sonda di `available()` → Chair apre la tastiera | che Chrome Android esponga o no `available()` e cosa risponda; apertura della tastiera e microfono di Gboard |
+| Chrome/Edge desktop 139+ | `webspeech-local` (`dichiarato-dal-browser`) | `available()`/`install()` con `processLocally: true`, scaricamento (`preparing`), italiano non disponibile → tastiera | che `it-IT` sia davvero scaricabile; tempi di `onend` dopo `stop()`; riavvii dopo il silenzio |
+| Firefox desktop | 161+: locale come Chrome; prima: nessuno | rilevamento dei due casi | comportamento reale della 161 |
+| Browser senza Web Speech | nessuno → tastiera | sì | — |
+
+Verificato dai test (tutti con dati sintetici): ogni transizione di stato; C9 (definitivo dopo `stop()`, intermedio salvato come `incomplete: true`, tempo massimo 1,5 s, smontaggio, `pagehide`/pagina nascosta, pagina tipo Chair che salva dopo `await stop()`); C10 (nessun controllo finto, trattamento sempre `dichiarato-dal-browser`/`server`, nessun testo che affermi "sul telefono"); tutti i codici d'errore; microfono perso a metà frase; doppie pressioni; risultati in ritardo; limite di 5 riavvii in 10 s; nessun `getUserMedia`/`MediaRecorder`/`AudioContext`/`fetch(` nel codice di dettatura.
+Non verificabile senza dispositivi: dove avviene davvero il riconoscimento (l'app non può saperlo), i tempi e l'ordine reali degli eventi dei browser, il rumore dello studio.
+
+### Modifiche al contratto (Agente 2)
+1. `tidyDictation` spostato in `src/domain/tidyDictation.ts` (puro, serve al controller); `src/ui/useDictation.ts` lo riesporta.
+2. `src/domain/chair/types.ts` non è cambiato.
+3. Codici d'errore: oltre a quelli del contratto, `bad-grammar`, `phrases-not-supported` (del browser) e dell'app `locale-non-disponibile`, `avvio-fallito`, `troppi-riavvii`, `sconosciuto` (con il codice originale in `raw`). `no-speech` e `aborted` non sono errori: segue `onend` e il riavvio.
+4. Eventi arrivati **dopo** il tempo massimo di `stop()` vengono ignorati (contati in `ignoredLate`): l'intermedio è già stato consegnato come incompleto e un definitivo tardivo creerebbe un doppione.
+5. `useDictation`: `stop()` ora restituisce `Promise<void>`, `start()` `Promise<boolean>`; `onText(text, result)` riceve anche il `DictationResult` (Chair usa solo il testo). `onlineDictationPossible()`/`onlinePossible` valgono solo su WebKit e mai su Android; `supported` dopo la sonda di `available()` diventa falso se l'italiano locale non è disponibile né scaricabile.
+6. `src/pages/Chair.tsx`, solo per C9 e senza cambi visivi: "Fine" ed "Esci" fanno `await dict.stop()` e salvano lo stato più recente (`latest.current`) invece di quello catturato prima dello stop.
+7. Safari online è `preferred` solo se il consenso è già stato dato (scelta esplicita dell'utente); senza consenso non si usa mai.
+8. Limite noto: se la pagina viene chiusa dal sistema mentre l'ultima frase è ancora in corso, quella frase si perde finché la Fase 2 non salva i risultati su disco; i definitivi già arrivati sono nelle note e Chair li salva quando la pagina va in background.

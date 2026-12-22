@@ -179,16 +179,17 @@ export function Chair() {
 
   const finish = useAsyncAction(async () => {
     if (!form) return
-    dict.stop()
-    await persist(form)
+    await dict.stop() // C9: gli ultimi risultati della dettatura arrivano nelle note prima di salvare
+    await persist(latest.current.form ?? form)
     if (form.appointmentId) await store.appointments.setStatus(form.appointmentId, 'fatto')
     toast('Seduta salvata')
     navigate(-1)
   })
 
   const exit = async () => {
-    dict.stop()
-    if (form && dirty) await persist(form)
+    await dict.stop() // C9: come sopra
+    const { form: f, dirty: d } = latest.current
+    if (f && d) await persist(f)
     navigate(-1)
   }
 
