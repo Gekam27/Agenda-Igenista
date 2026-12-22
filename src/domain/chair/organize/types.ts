@@ -264,11 +264,16 @@ export interface ApprovalStatus {
   /** Sezioni interessate dai cambiamenti (solo per 'da-riapprovare'; può essere vuoto se cambia solo l'ordine tra sezioni). */
   sections: ClinicalSection[]
   /** Perché va riapprovata. */
-  reasons: ('appunto-modificato' | 'appunto-nuovo' | 'appunto-rimosso' | 'visibilita' | 'ordine')[]
+  reasons: ('appunto-modificato' | 'appunto-nuovo' | 'appunto-rimosso' | 'visibilita' | 'ordine' | 'note-modificate')[]
   /** false = la seduta non è su questo dispositivo (nota approvata altrove o seduta cancellata): stato non verificabile. */
   sessionAvailable: boolean
   /** true se la bozza corrente è diversa dalla nota approvata (modifiche non ancora approvate). */
   draftChanged: boolean
+  /**
+   * true se `Visit.notes` non è più il testo approvato (modificato a mano in VisitForm/"Sistema le note", da un client
+   * vecchio o da un conflitto vinto). Motivo 'note-modificate', stato 'da-riapprovare'. Vedi "Testo di riferimento".
+   */
+  notesDivergent: boolean
 }
 
 /** Proposta di campo strutturato calcolata per una visita (con la data della visita per il richiamo). */
@@ -314,6 +319,14 @@ export interface NordicOutputs {
   /** Versione e impronta della nota approvata di origine. */
   fromApprovedVersion: number
   hash: string
+  /**
+   * true se `Visit.notes` è diverso dal testo approvato: gli output qui sopra seguono SEMPRE la nota approvata
+   * (testo di riferimento per In poltrona), mentre PDF/AI/MCP leggono `Visit.notes`. La UI DEVE mostrare l'avviso e
+   * proporre "Riapprova" o "Importa le modifiche" (le aggiunge come appunto clinico, poi ricompone).
+   */
+  notesDivergent: boolean
+  /** Solo se `notesDivergent`: il testo attuale di `Visit.notes`, per mostrare la differenza o importarlo. */
+  visitNotes?: string
 }
 
 /** Proprietà comuni a un'ApprovedNote, per i test. */

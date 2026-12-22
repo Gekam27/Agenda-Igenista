@@ -481,3 +481,56 @@ describe('isolamento dei promemoria personali (randomizzato, seme fisso)', () =>
     }
   })
 })
+
+describe('revisione trasversale: note modificate fuori, rete di sicurezza, numeri di versione', () => {
+  async function approvedEnv() {
+    const env = setup('Testo di prima.')
+    await env.manager.start('v1', 'p1')
+    await dictate(env.manager, MARIO)
+    const d = await env.composer.compose(ref)
+    const note = await env.composer.approve(ref, d.id, { applyFields: ['plaqueIndex'] })
+    return { ...env, note }
+  }
+
+  it('I-1: Visit.notes modificato a mano dopo l\'approvazione → da-riapprovare (note-modificate); output mai divergenti in silenzio', async () => {
+    const { composer, visits, note } = await approvedEnv()
+    const v = visits.map.get('v1')!
+    visits.map.set('v1', { ...v, notes: `${v.notes}\n- Aggiunta a mano X` })
+    const st = await composer.approvalStatus(ref)
+    expect(st).toMatchObject({ state: 'da-riapprovare', reasons: ['note-modificate'], notesDivergent: true })
+    const out = (await composer.outputs(ref))!
+    expect(out.notesDivergent).toBe(true)
+    expect(out.visitNotes).toContain('Aggiunta a mano X')
+    expect(out.notaStudio.text).not.toContain('Aggiunta a mano X') // riferimento: la nota approvata
+    // la doppia pressione NON vale quando le note sono divergenti: riapprovare riscrive Visit.notes
+    const again = await composer.approve(ref, (await composer.current(ref))!.id)
+    expect(again.version).toBe(2)
+    expect(visits.map.get('v1')!.notes).toBe(note.text)
+    expect(visits.map.get('v1')!.notesHistory!.at(-1)!.text).toContain('Aggiunta a mano X')
+    expect((await composer.approvalStatus(ref)).notesDivergent).toBe(false)
+    // spazi in coda non contano
+    visits.map.set('v1', { ...visits.map.get('v1')!, notes: `${note.text}  \n` })
+    expect((await composer.approvalStatus(ref)).state).toBe('approvata')
+  })
+
+  it('numero di versione mai riusato: supera le note approvate nelle copie dei conflitti; amendsHash', async () => {
+    const env = setup()
+    const conflicts = {
+      list: async () => [
+        { id: 'c1', tbl: 'visits', recordId: 'v1', kind: 'edit' as const, status: 'resolved' as const, lostAt: 'x', lost: { approvedNote: { version: 4 } } },
+        { id: 'c2', tbl: 'visits', recordId: 'altra', kind: 'edit' as const, status: 'open' as const, lostAt: 'x', lost: { approvedNote: { version: 9 } } },
+      ],
+    }
+    const c = new ChairComposer({ sessions: env.manager, drafts: env.drafts, visits: env.visits, conflicts })
+    await env.manager.start('v1', 'p1')
+    await dictate(env.manager, MARIO)
+    const d = await c.compose(ref)
+    const n1 = await c.approve(ref, d.id)
+    expect(n1.version).toBe(5)
+    expect(n1.amends).toBeUndefined()
+    await env.manager.segments.add(ref, { text: 'Placca scarsa.', source: 'tastiera' })
+    const d2 = await c.compose(ref)
+    const n2 = await c.approve(ref, d2.id)
+    expect(n2).toMatchObject({ version: 6, amends: 5, amendsHash: n1.hash })
+  })
+})

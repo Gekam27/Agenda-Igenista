@@ -1,3 +1,4 @@
+import { mergeVisitAfterChair } from '../domain/approvedNoteMerge'
 import Dexie, { type Table } from 'dexie'
 import type { DataStore, Draft } from './store'
 import {
@@ -885,7 +886,16 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       async range(from, to) {
         return decodeAll<Visit>('visits', await db.visits.where('date').between(from, to, true, true).toArray())
       },
-      save: (d) => saveIn<Visit>('visits', d),
+      async save(d) {
+        // Fase 3: una visita caricata prima dell'approvazione In poltrona non cancella né fa tornare indietro la nota
+        // approvata (src/domain/approvedNoteMerge.ts).
+        if (d.id) {
+          const row = await db.visits.get(d.id)
+          const stored = row ? await decode<Visit>('visits', row) : undefined
+          if (stored?.approvedNote) d = mergeVisitAfterChair(d, stored)
+        }
+        return saveIn<Visit>('visits', d)
+      },
       async remove(id) {
         // Come removeIn, più la seduta In poltrona e le bozze della visita (Fase 2), nella stessa transazione.
         await db.transaction('rw', db.visits, db.outbox, db.chairSessions, db.chairDrafts, async () => {

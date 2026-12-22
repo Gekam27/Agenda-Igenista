@@ -81,4 +81,24 @@ describe('Fase 3 con la persistenza della Fase 2', () => {
     expect(await store.db.chairDrafts.where('visitId').equals(ref.visitId).count()).toBe(0)
     await expect(composer.approvalStatus(ref)).rejects.toBeInstanceOf(DraftError)
   })
+
+  it('rete di sicurezza: un modulo caricato prima dell\'approvazione e salvato dopo non cancella la nota (Chair.tsx/VisitForm)', async () => {
+    const { store, ref, composer } = await env()
+    const form = (await store.visits.get(ref.visitId))! // caricato all'apertura della pagina
+    const d = await composer.compose(ref)
+    const note = await composer.approve(ref, d.id, { applyFields: ['plaqueIndex'] })
+    await store.visits.save({ ...form }) // autosalvataggio del modulo vecchio
+    let v = (await store.visits.get(ref.visitId))!
+    expect(v.approvedNote?.hash).toBe(note.hash)
+    expect(v.notes).toBe(note.text)
+    expect(v.plaqueIndex).toBe(18)
+    expect((await composer.approvalStatus(ref)).state).toBe('approvata')
+    // modifica a mano sul modulo vecchio: resta, la nota resta, lo stato lo segnala
+    await store.visits.save({ ...form, notes: 'Testo di prima. E una riga nuova.' })
+    v = (await store.visits.get(ref.visitId))!
+    expect(v.notes).toBe('Testo di prima. E una riga nuova.')
+    expect(v.approvedNote?.hash).toBe(note.hash)
+    expect(await composer.approvalStatus(ref)).toMatchObject({ state: 'da-riapprovare', reasons: ['note-modificate'] })
+    expect((await composer.outputs(ref))!.notesDivergent).toBe(true)
+  })
 })

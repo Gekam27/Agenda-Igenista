@@ -16,10 +16,10 @@
  *
  * Nessun tipo DOM: compila con tsconfig.sw.
  */
-import type { Visit } from '../../../data/types'
+import type { ConflictView, Visit } from '../../../data/types'
 import type { ChairDraftRepository, ChairDraftVersion } from '../drafts'
 import type { ChairSession, SessionRef } from '../session'
-import { clinicalLines, buildApprovedNote, computeApprovalStatus, visitWithApproval } from './approve'
+import { clinicalLines, buildApprovedNote, computeApprovalStatus, notesDiverge, visitWithApproval } from './approve'
 import {
   addItem,
   clinicalFingerprint,
@@ -70,6 +70,11 @@ export interface ChairComposerDeps {
   /** Archivio delle versioni di bozza della Fase 2 (`openChairPersistence(store).drafts`, o in memoria nei test). */
   drafts: ChairDraftRepository
   visits: VisitWriter
+  /**
+   * Facoltativo (DataStore.conflicts): le copie dei conflitti sulla visita servono a dare a una nuova approvazione un
+   * numero di versione mai usato (anche da una nota approvata su un altro dispositivo e persa in un conflitto).
+   */
+  conflicts?: { list(opts?: { includeResolved?: boolean }): Promise<ConflictView[]> }
   /** Predefinito Date.now. */
   now?: () => number
   /** Predefinito crypto.randomUUID. */
@@ -104,6 +109,7 @@ export class ChairComposer {
   private readonly sessions: ChairSessionSource
   private readonly drafts: ChairDraftRepository
   private readonly visits: VisitWriter
+  private readonly conflicts: ChairComposerDeps['conflicts']
   private readonly now: () => number
   private readonly newId: () => string
   private readonly queues = new Map<string, Promise<unknown>>()
@@ -112,6 +118,7 @@ export class ChairComposer {
     this.sessions = deps.sessions
     this.drafts = deps.drafts
     this.visits = deps.visits
+    this.conflicts = deps.conflicts
     this.now = deps.now ?? (() => Date.now())
     this.newId = deps.newId ?? defaultNewId
   }
@@ -350,6 +357,7 @@ export class ChairComposer {
       prev &&
       !opts.reason &&
       prev.sourceFingerprint === clinicalFingerprint(segs) &&
+      !notesDiverge(prev, visit.notes ?? '') &&
       JSON.stringify(prev.sections) === JSON.stringify(clinicalLines(head)) &&
       applied.every((a) => prev.appliedFields.some((f) => f.field === a.field && String(f.value) === String(a.value)))
     ) {
@@ -360,6 +368,7 @@ export class ChairComposer {
     const savedDraft = await this.save(ref, approvedDraft, head.id)
     const note = buildApprovedNote({
       draft: savedDraft,
+      knownVersions: await this.knownVersions(ref.visitId),
       segs,
       previous: visit.approvedNote,
       approvedAt: at,
@@ -374,6 +383,23 @@ export class ChairComposer {
       throw e
     }
     return note
+  }
+
+  /** Versioni di nota approvata viste nelle copie dei conflitti della visita (mai riusate). */
+  private async knownVersions(visitId: string): Promise<number[]> {
+    if (!this.conflicts) return []
+    try {
+      const list = await this.conflicts.list({ includeResolved: true })
+      const out: number[] = []
+      for (const c of list) {
+        if (c.tbl !== 'visits' || c.recordId !== visitId) continue
+        const v = (c.lost as { approvedNote?: { version?: unknown } } | undefined)?.approvedNote?.version
+        if (typeof v === 'number' && Number.isFinite(v)) out.push(v)
+      }
+      return out
+    } catch {
+      return []
+    }
   }
 
   /**
@@ -407,7 +433,7 @@ export class ChairComposer {
       const v = await this.visit(ref)
       const segs = await this.optionalSegs(ref)
       const head = await this.head(ref)
-      return computeApprovalStatus(v.approvedNote, segs, head)
+      return computeApprovalStatus(v.approvedNote, segs, head, v.notes ?? '')
     })
   }
 
@@ -420,7 +446,7 @@ export class ChairComposer {
       const v = await this.visit(ref)
       if (!v.approvedNote) return undefined
       const row = await this.drafts.get(ref, v.approvedNote.fromDraftId)
-      return nordicOutputs(v.approvedNote, row ? toDraft(row) : undefined)
+      return nordicOutputs(v.approvedNote, row ? toDraft(row) : undefined, v.notes ?? '')
     })
   }
 
@@ -436,8 +462,8 @@ export class ChairComposer {
  */
 export function openChairComposer(
   cp: { manager: ChairSessionSource; drafts: ChairDraftRepository },
-  store: { visits: VisitWriter },
+  store: { visits: VisitWriter; conflicts?: ChairComposerDeps['conflicts'] },
   deps: Pick<ChairComposerDeps, 'now' | 'newId'> = {},
 ): ChairComposer {
-  return new ChairComposer({ sessions: cp.manager, drafts: cp.drafts, visits: store.visits, ...deps })
+  return new ChairComposer({ sessions: cp.manager, drafts: cp.drafts, visits: store.visits, ...(store.conflicts ? { conflicts: store.conflicts } : {}), ...deps })
 }

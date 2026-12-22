@@ -250,6 +250,28 @@ manuali con fonte cambiata), appunti clinici mai nei personali per le voci del m
 - Errore nel salvataggio della visita → nessuna nota, la versione 'approvata' della bozza diventa 'scartata', si
   può riprovare. `spazio-insufficiente` dell'archivio bozze passa invariato (niente scritto).
 
+### Testo di riferimento e modifiche fuori da In poltrona (revisione trasversale)
+- **Riferimento per In poltrona = `Visit.approvedNote`** (immutabile, con hash). `Visit.notes` è la sua copia per
+  PDF/giornale/AI/MCP. Se `Visit.notes` viene cambiato fuori (VisitForm, "Sistema le note", client vecchio, conflitto
+  vinto) `approvalStatus` diventa `da-riapprovare` con motivo `note-modificate` e `notesDivergent: true`; gli output
+  restano quelli della nota approvata ma portano `notesDivergent: true` e `visitNotes` (il testo attuale): mai una
+  divergenza silenziosa. La UI DEVE mostrare l'avviso e proporre "Riapprova" (riscrive `Visit.notes`, il testo
+  modificato va in `notesHistory`) oppure "Importa le modifiche" (la UI aggiunge il testo come appunto clinico con
+  `cp.manager.segments.add`, poi `compose` e approva). Confronto a meno degli spazi in coda.
+- **Rete di sicurezza in `store.visits.save`** (`src/domain/approvedNoteMerge.ts`, `mergeVisitAfterChair`): un salvataggio
+  senza `approvedNote`, con una versione più bassa o con lo stesso numero e hash diverso NON cancella né fa tornare
+  indietro la nota salvata; se `notes` è un testo vecchio (quello della nota che il modulo aveva o quello di prima
+  dell'approvazione) resta il testo approvato; un testo nuovo scritto a mano resta (→ `note-modificate`); i campi
+  applicati dalla nota salvata e ignoti al modulo restano. "Applica versione persa" dei conflitti non passa di qui
+  (scelta esplicita).
+- **Regola obbligatoria per Codex**: dopo `approve`, `amend` e `applyField` ricaricare la visita
+  (`store.visits.get(visitId)`) nel modulo aperto (Chair.tsx/VisitForm autosalvano `{...form}`): la rete di
+  sicurezza evita la perdita, ma un modulo non ricaricato mostra dati vecchi e una sua modifica a `notes` crea una
+  divergenza.
+- **Numeri di versione**: una nuova approvazione prende `max(versione salvata, versioni delle note nelle copie dei
+  conflitti della visita) + 1` (`openChairComposer(cp, store)` passa `store.conflicts`); `amendsHash` = hash della
+  nota rettificata, così la catena resta univoca anche dopo un conflitto tra dispositivi.
+
 ### Output per Nordic Clinical (`outputs(ref)` / `nordicOutputs(note, approvedDraft?)`)
 `notaStudio` (tutte le sezioni cliniche approvate in ordine), `riepilogoPaziente` (solo `domiciliari` + `richiamo`,
 testo approvato), `daMonitorare`, `campiStrutturati` (applicati), `promemoriaPersonali` (dalla bozza APPROVATA
@@ -281,7 +303,8 @@ const props = await chair.fieldProposals(ref)         // [{ field, value, origin
 d = await chair.draft.confirmField(ref, d.id, 'plaqueIndex')   // conferma esplicita per ciascun campo
 if (await chair.isStale(ref)) d = await chair.compose(ref)    // appunti cambiati dopo la composizione
 const note = await chair.approve(ref, d.id, { applyFields: ['nextRecall'] })   // azione esplicita e separata
-const st = await chair.approvalStatus(ref)            // { state, sections, reasons, version, sessionAvailable, draftChanged }
+const st = await chair.approvalStatus(ref)            // { state, sections, reasons, version, sessionAvailable, draftChanged, notesDivergent }
+form = await store.visits.get(visitId)               // OBBLIGATORIO dopo approve/amend/applyField (modulo aperto)
 const n2 = await chair.amend(ref, d.id, 'motivo')     // rettifica dopo modifiche alla bozza
 await chair.applyField(ref, 'nextTime')               // dopo l'approvazione, uno per volta
 const out = await chair.outputs(ref)                  // NordicOutputs | undefined

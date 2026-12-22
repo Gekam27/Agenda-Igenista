@@ -90,6 +90,8 @@ export interface ApproveInput {
   approvedAt: string
   appliedFields: AppliedField[]
   amendReason?: string
+  /** Numeri di versione già visti per questa visita (es. nelle copie dei conflitti): la nuova versione li supera tutti. */
+  knownVersions?: readonly number[]
 }
 
 /** Costruisce l'ApprovedNote (solo cliniche) dalla bozza. */
@@ -97,7 +99,7 @@ export function buildApprovedNote(input: ApproveInput): ApprovedNote {
   const sections = clinicalLines(input.draft)
   const text = notesMarkdown(sections)
   const note: ApprovedNote = {
-    version: (input.previous?.version ?? 0) + 1,
+    version: Math.max(input.previous?.version ?? 0, ...(input.knownVersions ?? [])) + 1,
     text,
     sections,
     approvedAt: input.approvedAt,
@@ -112,6 +114,7 @@ export function buildApprovedNote(input: ApproveInput): ApprovedNote {
   }
   if (input.previous) {
     note.amends = input.previous.version
+    note.amendsHash = input.previous.hash
     if (input.amendReason) note.amendReason = input.amendReason
   }
   note.hash = approvedNoteHash(note)
@@ -138,16 +141,34 @@ export function visitWithApproval(visit: Visit, note: ApprovedNote, fields: read
 }
 
 /**
+ * true se `Visit.notes` non è il testo approvato (modifica a mano dopo l'approvazione, client vecchio, conflitto).
+ * Confronto esatto a meno degli spazi in coda alle righe e in fondo. `visitNotes` undefined = non verificabile.
+ */
+export function notesDiverge(note: Pick<ApprovedNote, 'text'>, visitNotes: string | undefined): boolean {
+  if (visitNotes === undefined) return false
+  const norm = (t: string) => t.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trimEnd()).join('\n').trim()
+  return norm(visitNotes) !== norm(note.text)
+}
+
+/**
  * Stato dell'approvazione rispetto agli appunti attuali (`segs` = appunti attivi della seduta, undefined se la
  * seduta non è su questo dispositivo). Sezioni interessate calcolate voce per voce dove possibile.
  */
-export function computeApprovalStatus(note: ApprovedNote | undefined, segs: readonly OrganizeSegment[] | undefined, head?: Pick<ChairDraft, 'items'>): ApprovalStatus {
-  if (!note) return { state: 'non-approvata', sections: [], reasons: [], sessionAvailable: !!segs, draftChanged: false }
+export function computeApprovalStatus(
+  note: ApprovedNote | undefined,
+  segs: readonly OrganizeSegment[] | undefined,
+  head?: Pick<ChairDraft, 'items'>,
+  visitNotes?: string,
+): ApprovalStatus {
+  if (!note) return { state: 'non-approvata', sections: [], reasons: [], sessionAvailable: !!segs, draftChanged: false, notesDivergent: false }
   const draftChanged = !!head && JSON.stringify(clinicalLines(head)) !== JSON.stringify(note.sections)
-  if (!segs) return { state: 'approvata', version: note.version, sections: [], reasons: [], sessionAvailable: false, draftChanged }
-  if (clinicalFingerprint(segs) === note.sourceFingerprint) {
-    return { state: 'approvata', version: note.version, sections: [], reasons: [], sessionAvailable: true, draftChanged }
-  }
+  const notesDivergent = notesDiverge(note, visitNotes)
+  const onlyNotes = (sessionAvailable: boolean): ApprovalStatus =>
+    notesDivergent
+      ? { state: 'da-riapprovare', version: note.version, sections: [], reasons: ['note-modificate'], sessionAvailable, draftChanged, notesDivergent }
+      : { state: 'approvata', version: note.version, sections: [], reasons: [], sessionAvailable, draftChanged, notesDivergent }
+  if (!segs) return onlyNotes(false)
+  if (clinicalFingerprint(segs) === note.sourceFingerprint) return onlyNotes(true)
   const all = new Map(segs.map((s) => [s.id, s]))
   const clinicalNow = segs.filter((s) => s.visibility === 'clinico')
   const clinicalIds = new Set(clinicalNow.map((s) => s.id))
@@ -205,8 +226,12 @@ export function computeApprovalStatus(note: ApprovedNote | undefined, segs: read
     state: 'da-riapprovare',
     version: note.version,
     sections: CLINICAL_SECTIONS.filter((s) => sections.has(s)),
-    reasons: (['appunto-modificato', 'appunto-nuovo', 'appunto-rimosso', 'visibilita', 'ordine'] as const).filter((r) => reasons.has(r)),
+    reasons: [
+      ...(['appunto-modificato', 'appunto-nuovo', 'appunto-rimosso', 'visibilita', 'ordine'] as const).filter((r) => reasons.has(r)),
+      ...(notesDivergent ? (['note-modificate'] as const) : []),
+    ],
     sessionAvailable: true,
     draftChanged,
+    notesDivergent,
   }
 }

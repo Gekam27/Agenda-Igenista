@@ -191,6 +191,8 @@ export interface ApprovedNote {
   appliedFields: AppliedField[]
   /** Versione rettificata da questa. */
   amends?: number
+  /** Hash della nota rettificata: identifica la precedente anche se due dispositivi hanno usato lo stesso numero. */
+  amendsHash?: string
   amendReason?: string
   engine: { level: 'L1'; name: string; version: string }
   /** SHA-256 (hex) di text + sections. */

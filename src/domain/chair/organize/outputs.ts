@@ -6,6 +6,7 @@
  * `promemoriaPersonali` viene dalla bozza APPROVATA locale ed è solo per l'igienista: mai esportata, stampata,
  * inviata al PC, a MCP o in un link.
  */
+import { notesDiverge } from './approve'
 import { itemLine } from './fields'
 import {
   CLINICAL_SECTIONS,
@@ -68,12 +69,16 @@ export function promemoriaPersonali(draft: Pick<ChairDraft, 'items'> | undefined
 }
 
 /**
- * Tutti gli output di una nota approvata. `approvedDraft` = la versione di bozza da cui viene la nota
+ * Tutti gli output di una nota approvata. Testo di riferimento: la nota APPROVATA (mai `Visit.notes`); se
+ * `visitNotes` (= Visit.notes) è diverso, `notesDivergent` lo dice e `visitNotes` lo riporta, mai in silenzio. `approvedDraft` = la versione di bozza da cui viene la nota
  * (`note.fromDraftId`), se ancora sul dispositivo: serve solo per i promemoria personali.
  */
-export function nordicOutputs(note: ApprovedNote, approvedDraft?: Pick<ChairDraft, 'id' | 'items'>): NordicOutputs {
+export function nordicOutputs(note: ApprovedNote, approvedDraft?: Pick<ChairDraft, 'id' | 'items'>, visitNotes?: string): NordicOutputs {
   const draft = approvedDraft && approvedDraft.id === note.fromDraftId ? approvedDraft : undefined
+  const notesDivergent = notesDiverge(note, visitNotes)
   return {
+    notesDivergent,
+    ...(notesDivergent && visitNotes !== undefined ? { visitNotes } : {}),
     notaStudio: notaStudio(note),
     riepilogoPaziente: riepilogoPaziente(note),
     promemoriaPersonali: promemoriaPersonali(draft),
