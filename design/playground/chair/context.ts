@@ -17,6 +17,7 @@ export type Context = {
   theme?: 'dark' | 'light'
   date?: string
   appointment?: string
+  visitId?: string
 }
 export function localDate(iso: string) {
   return iso.split('-').reverse().join('/')

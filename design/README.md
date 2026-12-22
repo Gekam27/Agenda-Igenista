@@ -4,6 +4,8 @@
 
 Apri la radice del repository che contiene questo laboratorio in una nuova sessione Codex o Claude Code. Controlla che l’agente riconosca la skill di progetto `nordic-clinical`. Le istruzioni in [AGENTS.md](../AGENTS.md) e [CLAUDE.md](../CLAUDE.md) rimandano allo stesso metodo anche quando la skill non è disponibile.
 
+[In poltrona · revisione, ergonomia e consegna](chair-refinement.md)
+
 ## Avvio
 
 Dalla radice del progetto usa npm e Node.js 22 aggiornato (almeno 22.22.2) o 24.15+. Su una copia nuova ripristina le dipendenze del lockfile con `npm ci`. Se sono già presenti, basta eseguire il comando seguente.

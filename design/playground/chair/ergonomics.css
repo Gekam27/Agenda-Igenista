@@ -1,0 +1,69 @@
+.sc-person > div:has(h1) {
+  flex: 1;
+}
+.sc-person > div:has(h1) p {
+  overflow-wrap: anywhere;
+}
+.sc-wrap .sc-latest {
+  font-weight: 550;
+  min-width: 52px;
+}
+.sc-wrap .sc-hold {
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.sc-sheet:has(.sc-fast) {
+  position: fixed;
+  inset: auto 0 8vh;
+  margin: 0 auto;
+}
+.sc-sheet:has(.sc-fast)::backdrop {
+  background: rgba(14, 32, 31, 0.18);
+}
+.sc-fast textarea {
+  margin-block: 12px;
+  font-size: 19px;
+}
+.sc-fast summary {
+  color: var(--petrol);
+  cursor: pointer;
+  padding-bottom: 8px;
+}
+.sc-fast .sc-main {
+  min-height: 48px;
+  min-width: 110px;
+}
+.sc-loghead [aria-label='Annulla ultimo'] {
+  min-width: 44px;
+}
+.sc-wrap .sc-denial {
+  font-weight: 600;
+}
+@media (max-width: 900px) {
+  .sc-loghead .sc-undo-text {
+    display: none;
+  }
+  .sc-person {
+    gap: 9px;
+  }
+}
+@media (max-width: 740px) {
+  .sc-sheet:has(.sc-fast) {
+    bottom: 0;
+  }
+  .sc-wrap .sc-hold {
+    padding: 8px 10px;
+    font-size: 18px;
+  }
+}
+
+.sc-sheet label.sc-remember {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 0;
+}
+.sc-sheet .sc-return {
+  padding: 10px 0;
+}

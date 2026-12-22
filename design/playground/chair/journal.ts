@@ -54,3 +54,41 @@ export function problems(rows: Entry[], row: Entry) {
   if (rows.some((x) => x.id !== row.id && x.text === row.text)) issues.push('Possibile ripetizione')
   return issues.join(' · ')
 }
+
+// Scenario di carico sintetico. Le verifiche sono scritte nel copione, non dedotte da un modello.
+export function busy(start: string): Entry[] {
+  const script: [string, Group, string?, string?][] = [
+    ['Riferisce sensibilità al freddo nel settore inferiore.', 'Riferito dal paziente'],
+    ['Nessun dolore spontaneo riferito.', 'Riferito dal paziente'],
+    examples[2],
+    ['Usa lo spazzolino elettrico.', 'Riferito dal paziente'],
+    examples[5],
+    ['Fotografie iniziali acquisite.', 'Prestazioni effettuate', undefined, 'Testo'],
+    ['Depositi nel settore anteriore inferiore.', 'Osservazioni'],
+    examples[3],
+    ['Preferisce pause brevi.', 'Solo personale', undefined, 'Testo'],
+    ['Contatti interprossimali stretti nel settore superiore.', 'Osservazioni'],
+    ['Foto di controllo acquisite.', 'Prestazioni effettuate'],
+    ['Sanguinamento 9%.', 'Indici e misure', undefined, 'Misura'],
+    ['Igiene professionale eseguita.', 'Prestazioni effettuate'],
+    ['Riferisce fastidio solo al passaggio del filo.', 'Riferito dal paziente', undefined, 'Voce online'],
+    examples[6],
+    [
+      'Correzione: il secondo valore era della volta scorsa.',
+      'Osservazioni',
+      'Correzione proposta · verifica a quale valore si riferisce.',
+    ],
+    ['Dimostrato l’uso dello scovolino.', 'Indicazioni fornite'],
+    ['Ripetuta insieme la tecnica con il filo.', 'Indicazioni fornite'],
+    ['Forse fastidio anche a destra.', 'Osservazioni'],
+    ['Non riferisce fastidio al termine della seduta.', 'Riferito dal paziente'],
+    ['Confrontare le fotografie alla prossima visita.', 'Prossima seduta'],
+    ['Preferisce essere contattata nel pomeriggio.', 'Solo personale', undefined, 'Testo'],
+    ['Foto di controllo acquisite.', 'Prestazioni effettuate'],
+    examples[4],
+    ['Rivedere la tecnica domiciliare nella prossima seduta.', 'Prossima seduta'],
+  ]
+  return script.map(([text, group, flag, source], i) =>
+    entry(text, group, source ?? 'Voce', atTime(start, i * 110), flag),
+  )
+}

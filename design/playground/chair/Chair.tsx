@@ -2,14 +2,22 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { palette } from '../specimens'
 import { Icon } from '../oggi/Icon'
 import { contexts, type Context } from './context'
-import { entry, examples, atTime, groups, sample, problems, type Entry, type Group } from './journal'
+import { entry, examples, atTime, groups, sample, busy, problems, type Entry, type Group } from './journal'
 import { activeShift, revokeShift } from './lease'
-import { Review } from './Review'
+import { Portrait } from './Portrait'
+import { Review, type ReviewDraft } from './Review'
 import { Sample } from '../patients/Files'
 import { practices, treatments } from '../patients/data'
 import './chair.css'
-const drafts = new Map<string, { rows: Entry[]; elapsed: number; step: number }>()
-const keyOf = (p: Context) => JSON.stringify([p.id, p.appointment, p.birth, p.date, p.time, p.studio])
+import './ergonomics.css'
+const drafts = new Map<
+  string,
+  { context: Context; rows: Entry[]; elapsed: number; step: number; draft?: ReviewDraft }
+>()
+const keyOf = (p: Context) =>
+  JSON.stringify([p.id, p.visitId, p.appointment, p.birth, p.date, p.time, p.studio])
+let method: 'manual' | 'ai' | '' = ''
+let nextWalkIn = 0
 const params = new URLSearchParams(location.search)
 let phrases = [
   'Pausa richiesta dal paziente.',
@@ -79,17 +87,23 @@ export function Chair({
 }) {
   const key = keyOf(p)
   const saved = drafts.get(key)
+  const [draft, setDraft] = useState<ReviewDraft | undefined>(saved?.draft)
+  const [hold, enableHold] = useState(false)
+  const [hint, hintHold] = useState('')
+  const press = useRef<{ id: number; timer: number; started: boolean } | undefined>(undefined)
   const [dark, toggle] = useState(p.theme ? p.theme === 'dark' : params.get('theme') === 'dark')
   const [rows, set] = useState<Entry[]>(
     () =>
       saved?.rows ??
-      (seed && params.has('esempio') && p.id === 'p0' && p.appointment === 'next'
-        ? sample(p.time).reverse()
+      (seed && (params.has('intensa') || params.has('esempio')) && p.id === 'p0' && p.appointment === 'next'
+        ? (params.has('intensa') ? busy : sample)(p.time).reverse()
         : []),
   )
   const [step, advance] = useState(saved?.step ?? (rows.length ? 5 : 0))
-  const [elapsed, tick] = useState(saved?.elapsed ?? (rows.length ? 600 : 0))
+  const [elapsed, tick] = useState(saved?.elapsed ?? (rows.length === 25 ? 2700 : rows.length ? 600 : 0))
   const [timer, time] = useState(false)
+  const [remember, rememberMethod] = useState(false)
+  const [preferred, prefer] = useState(method)
   const [menu, open] = useState(
     p.id === 'unknown'
       ? 'Cambia paziente'
@@ -147,7 +161,7 @@ export function Chair({
     open('')
     write('')
     pick(undefined)
-    requestAnimationFrame(() => feed.current?.scrollTo(0, 0))
+    if (menu !== 'Ultimo appunto') requestAnimationFrame(() => feed.current?.scrollTo(0, 0))
   }
   function add(text: string, group: Group, source = 'Testo', issue?: string) {
     if (text.trim()) commit([entry(text.trim(), group, source, clock, issue), ...rows])
@@ -158,7 +172,21 @@ export function Chair({
     assign(r?.group ?? g)
     open(r ? 'Correggi appunto' : 'Scrivi appunto')
   }
+  function cancelPress() {
+    if (!press.current) return
+    window.clearTimeout(press.current.timer)
+    hintHold('')
+    if (press.current.started) record('pause')
+    press.current = undefined
+  }
+  useEffect(
+    () => () => {
+      if (press.current) window.clearTimeout(press.current.timer)
+    },
+    [],
+  )
   function speak() {
+    hintHold('')
     if (!active) {
       if (scenario === 'Microfono assente') {
         open('Microfono non disponibile')
@@ -180,6 +208,7 @@ export function Chair({
     if (active) {
       record('pause')
     }
+    cancelPress()
     open('Uscire dalla seduta?')
   }
   function close() {
@@ -188,19 +217,19 @@ export function Chair({
     write('')
   }
   function keep() {
-    if (rows.length) drafts.set(key, { rows, elapsed, step })
+    if (rows.length) drafts.set(key, { context: p, rows, elapsed, step, draft })
     else drafts.delete(key)
     mark(false)
   }
   useEffect(() => {
     if (!dirty || finished) return
     const id = setTimeout(() => {
-      if (rows.length) drafts.set(key, { rows, elapsed, step })
+      if (rows.length) drafts.set(key, { context: p, rows, elapsed, step, draft })
       else drafts.delete(key)
       mark(false)
     }, 220)
     return () => clearTimeout(id)
-  }, [dirty, key, rows, elapsed, step, finished])
+  }, [dirty, key, rows, elapsed, step, finished, draft, p])
   useEffect(() => {
     if (paused || mode || finished || menu === 'Riprendi bozza') return
     const id = setInterval(() => tick((v) => v + 1), 1000)
@@ -217,7 +246,10 @@ export function Chair({
   }, [voice])
   useEffect(() => {
     function hide() {
-      if (document.hidden && active) record('pause')
+      if (document.hidden) {
+        cancelPress()
+        if (active) record('pause')
+      }
     }
     function guard(e: BeforeUnloadEvent) {
       if (!finished && (rows.length || active || writing)) {
@@ -247,6 +279,11 @@ export function Chair({
         e.preventDefault()
         exit()
       }
+      if (press.current) return
+      if (!active && e.altKey && e.code === 'KeyU' && rows.length) {
+        e.preventDefault()
+        quick()
+      }
       if (e.altKey && e.code === 'KeyD') {
         e.preventDefault()
         speak()
@@ -260,11 +297,15 @@ export function Chair({
         open('Rilevazioni')
       }
     }
+    window.addEventListener('blur', cancelPress)
+    if (menu || paused || mode || finished) cancelPress()
     window.addEventListener('beforeunload', guard)
     document.addEventListener('visibilitychange', hide)
     const el = document.getElementById('seatDialog')!
+    if (!menu && document.activeElement === document.body) el.focus({ preventScroll: true })
     el.addEventListener('keydown', keys)
     return () => {
+      window.removeEventListener('blur', cancelPress)
       window.removeEventListener('beforeunload', guard)
       document.removeEventListener('visibilitychange', hide)
       el.removeEventListener('keydown', keys)
@@ -281,9 +322,29 @@ export function Chair({
       Revoca Riunito 02
     </button>
   )
+  function quick() {
+    pick(rows[0])
+    write(rows[0].text)
+    open('Ultimo appunto')
+  }
   const options = (
     <>
       {endShift}
+      <label>
+        Revisione in questa pagina
+        <select
+          value={preferred}
+          onChange={(e) => {
+            method = e.target.value as typeof method
+            prefer(method)
+            rememberMethod(false)
+          }}
+        >
+          <option value="">Chiedi ogni volta</option>
+          <option value="manual">Manuale</option>
+          <option value="ai">Riordino simulato</option>
+        </select>
+      </label>
       <label>
         Dettatura dimostrativa
         <select value={scenario} onChange={(e) => scenarioSet(e.target.value)}>
@@ -292,6 +353,26 @@ export function Chair({
           ))}
         </select>
       </label>
+      <button
+        aria-pressed={hold}
+        onClick={() => {
+          enableHold(!hold)
+          hintHold('')
+        }}
+      >
+        {hold ? '✓ ' : ''}Tieni premuto per dettare
+      </button>
+      {hold && <small>Premi per 350 ms e rilascia per inserire. Trascina fuori per sospendere.</small>}
+      {rows.length > 0 && (
+        <button
+          onClick={() => {
+            keep()
+            change({ ...p, theme: dark ? 'dark' : 'light' })
+          }}
+        >
+          Simula chiusura accidentale
+        </button>
+      )}
       <button onClick={() => time(!timer)}>{timer ? 'Nascondi' : 'Mostra'} durata</button>
       <button onClick={() => toggle(!dark)}>{dark ? 'Tema chiaro' : 'Tema scuro'}</button>
       <button onClick={() => disconnect(!offline)}>
@@ -299,7 +380,7 @@ export function Chair({
       </button>
       <button onClick={() => open('Cambia paziente')}>Cambia paziente</button>
       <button onClick={() => open('Senza appuntamento')}>Senza appuntamento</button>
-      <small>⌥ / Alt + D dettatura · N scrittura · R rilevazioni</small>
+      <small>⌥ / Alt + D dettatura · N scrittura · R rilevazioni · U ultimo appunto</small>
       <p>Simulazione con dati inventati. Nessun audio, invio o salvataggio persistente.</p>
     </>
   )
@@ -329,6 +410,7 @@ export function Chair({
   )
   const self = (
     <div className="sc-person">
+      <Portrait patient={p} />
       <div>
         <h1>{p.name}</h1>
         <p>
@@ -416,6 +498,9 @@ export function Chair({
             </header>
             {mode ? (
               <Review
+                patient={p}
+                draft={draft}
+                onDraft={setDraft}
                 offline={offline}
                 reconnect={() => disconnect(false)}
                 rows={[...rows].reverse()}
@@ -438,6 +523,11 @@ export function Chair({
                     <h2>
                       Appunti <small>{rows.length || ''}</small>
                     </h2>
+                    {rows.length > 0 && (
+                      <button className="sc-latest" disabled={active} onClick={quick}>
+                        Ultimo
+                      </button>
+                    )}
                     {lost ? (
                       <button disabled={active} onClick={() => commit([lost, ...rows])}>
                         Ripristina
@@ -452,14 +542,27 @@ export function Chair({
                           }}
                           aria-label="Annulla ultimo"
                         >
-                          Annulla · {rows[0].time}
+                          <svg
+                            aria-hidden="true"
+                            width="21"
+                            height="21"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.7"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          >
+                            <path d="M8 4L3 9l5 5M3 9h11a5 5 0 0 1 0 10h-2" />
+                          </svg>
+                          <span className="sc-undo-text">Annulla · {rows[0].time}</span>
                         </button>
                       )
                     )}
                     <button
                       className="sc-read"
                       disabled={active || !rows.length}
-                      onClick={() => open('Revisione')}
+                      onClick={() => (preferred ? review(preferred) : open('Revisione'))}
                     >
                       Rivedi <Icon name="arrow" size={17} />
                     </button>
@@ -500,7 +603,11 @@ export function Chair({
                           <small>
                             {r.source} · {r.group}
                           </small>
-                          {r.text}
+                          {/\b(non|nessun[ao]?|nega|mai|senza|assent[ei])\b/i.test(r.text) ? (
+                            <strong className="sc-denial">{r.text}</strong>
+                          ) : (
+                            r.text
+                          )}
                           {problems(rows, r) && <em>Da verificare · {problems(rows, r)}</em>}
                         </span>
                         <Icon name="edit" size={16} />
@@ -528,9 +635,57 @@ export function Chair({
                       </div>
                     )}
                     <div className="sc-actions">
-                      <button className={'sc-main ' + (active ? 'sc-stop' : '')} onClick={speak}>
+                      <button
+                        className={'sc-main ' + (active ? 'sc-stop' : '') + (hold ? ' sc-hold' : '')}
+                        onContextMenu={(e) => {
+                          if (hold) e.preventDefault()
+                        }}
+                        onPointerDown={(e) => {
+                          if (!hold || press.current || !e.isPrimary || e.button !== 0) return
+                          if (active) {
+                            press.current = { id: e.pointerId, started: true, timer: 0 }
+                            e.currentTarget.setPointerCapture(e.pointerId)
+                            return
+                          }
+                          const id = e.pointerId
+                          e.currentTarget.setPointerCapture(id)
+                          hintHold('Mantieni premuto…')
+                          press.current = {
+                            id,
+                            started: false,
+                            timer: window.setTimeout(() => {
+                              if (!press.current) return
+                              press.current.started = true
+                              speak()
+                            }, 350),
+                          }
+                        }}
+                        onPointerCancel={cancelPress}
+                        onLostPointerCapture={cancelPress}
+                        onPointerUp={(e) => {
+                          if (!press.current || press.current.id !== e.pointerId) return
+                          const prev = press.current
+                          press.current = undefined
+                          window.clearTimeout(prev.timer)
+                          const rect = e.currentTarget.getBoundingClientRect()
+                          if (!prev.started) hintHold('Tieni premuto un po’ più a lungo')
+                          else if (active) {
+                            if (
+                              e.clientX < rect.left ||
+                              e.clientX > rect.right ||
+                              e.clientY < rect.top ||
+                              e.clientY > rect.bottom
+                            )
+                              record('pause')
+                            else speak()
+                          }
+                        }}
+                        onClick={(e) => {
+                          if (!hold || !e.detail) speak()
+                        }}
+                      >
                         {mic(active)}
-                        {active ? 'Ferma' : 'Detta'}
+                        {active ? 'Ferma' : hold ? 'Tieni premuto' : 'Detta'}
                       </button>
                       <button onClick={() => (active ? record('off') : compose())}>
                         {active ? (
@@ -543,7 +698,7 @@ export function Chair({
                         )}
                       </button>
                     </div>
-                    <small>Voce simulata · nessun microfono attivo</small>
+                    <small aria-live="polite">{hint || 'Voce simulata · nessun microfono attivo'}</small>
                   </div>
                 </section>
                 <aside className="sc-side">
@@ -594,6 +749,22 @@ export function Chair({
             {menu === 'Cambia paziente' && (
               <>
                 <p>Verifica la data di nascita. Le bozze restano separate in questa pagina.</p>
+                {[...drafts.entries()]
+                  .filter(([id, d]) => id !== key && d.context.visitId)
+                  .map(([id, d]) => (
+                    <button
+                      key={id}
+                      className="sc-return"
+                      onClick={() => {
+                        if (!finished) keep()
+                        change({ ...d.context, theme: dark ? 'dark' : 'light' })
+                      }}
+                    >
+                      Riprendi · {d.context.name} · {d.context.birth || 'Nascita mancante'} ·{' '}
+                      {d.context.studio} · {d.context.treatment} ·{' '}
+                      {d.context.visitId?.replace('libera-', 'Senza appuntamento n. ')}
+                    </button>
+                  ))}
                 {contexts.map((c) => (
                   <button
                     className="sc-option"
@@ -622,6 +793,7 @@ export function Chair({
                     studio: String(d.get('studio')),
                     time: '',
                     appointment: undefined,
+                    visitId: 'libera-' + ++nextWalkIn,
                     treatment: String(d.get('treatment')),
                     theme: dark ? 'dark' : 'light',
                   })
@@ -653,11 +825,83 @@ export function Chair({
                 <button className="sc-main">Inizia senza prenotazione</button>
               </form>
             )}
+            {menu === 'Ultimo appunto' && edit && (
+              <form
+                className="sc-fast"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (!writing.trim()) return
+                  commit(
+                    rows.map((r) =>
+                      r.id === edit.id ? { ...r, original: r.original || r.text, text: writing.trim() } : r,
+                    ),
+                  )
+                }}
+              >
+                <small>
+                  {p.name} · {p.birth || 'Nascita mancante'} · {edit.time}
+                </small>
+                <textarea
+                  autoFocus
+                  aria-label="Testo ultimo appunto"
+                  value={writing}
+                  rows={3}
+                  onChange={(e) => write(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                      e.preventDefault()
+                      e.currentTarget.form?.requestSubmit()
+                    }
+                  }}
+                />
+                {edit.original && (
+                  <details>
+                    <summary>Originale</summary>
+                    <p>{edit.original}</p>
+                  </details>
+                )}
+                <div className="sc-line">
+                  <button type="button" onClick={close}>
+                    Annulla modifica
+                  </button>
+                  <button className="sc-main" disabled={!writing.trim()}>
+                    Salva
+                  </button>
+                </div>
+              </form>
+            )}
+            {menu === 'Eliminare la bozza?' && (
+              <>
+                <p>
+                  {p.name} · {p.birth || 'Nascita mancante'} · {p.studio}. Perderai tutti gli appunti di
+                  questa seduta.
+                </p>
+                <button onClick={() => open('Riprendi bozza')}>Torna alla bozza</button>
+                <button
+                  className="sc-delete"
+                  onClick={() => {
+                    drafts.delete(key)
+                    change({ ...p, theme: dark ? 'dark' : 'light' })
+                  }}
+                >
+                  Conferma scarto
+                </button>
+              </>
+            )}
             {menu === 'Riprendi bozza' && (
               <>
                 <p>
-                  {p.name} · {p.birth} · {p.studio}
+                  {p.name} · {p.birth || 'Nascita mancante'} · {p.studio}
                 </p>
+                <p>
+                  Seduta non conclusa · {p.date} · {p.time || 'Senza appuntamento'}
+                  <br />
+                  {p.treatment}
+                </p>
+                <small>Recupero simulato su questa pagina. Nessuna sincronizzazione.</small>
+                <button className="sc-delete" onClick={() => open('Eliminare la bozza?')}>
+                  Scarta bozza
+                </button>
                 <button className="sc-main" onClick={close}>
                   Riprendi {rows.length} {rows.length === 1 ? 'appunto' : 'appunti'}
                 </button>
@@ -697,7 +941,8 @@ export function Chair({
             {menu === 'Tornare al diario?' && (
               <>
                 <p>
-                  Perderai le modifiche alla revisione e le approvazioni. Gli appunti originali resteranno.
+                  Le correzioni alla bozza restano in memoria. Ricontrolla i risultati e le approvazioni al
+                  rientro.
                 </p>
                 <button
                   onClick={() => {
@@ -736,6 +981,10 @@ export function Chair({
                 <button
                   className="sc-main"
                   onClick={() => {
+                    if (remember) {
+                      method = 'ai'
+                      prefer(method)
+                    }
                     review('ai')
                     close()
                   }}
@@ -744,12 +993,25 @@ export function Chair({
                 </button>
                 <button
                   onClick={() => {
+                    if (remember) {
+                      method = 'manual'
+                      prefer(method)
+                    }
                     review('manual')
                     close()
                   }}
                 >
                   Procedi manualmente
                 </button>
+                <label className="sc-remember">
+                  <input
+                    type="checkbox"
+                    checked={remember}
+                    onChange={(e) => rememberMethod(e.target.checked)}
+                  />
+                  Ricorda il metodo in questa pagina
+                </label>
+                <small>Puoi cambiarlo in Opzioni.</small>
               </>
             )}
             {['Microfono non disponibile', 'Voce non riconosciuta'].includes(menu) && (

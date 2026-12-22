@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { getContext, type Context } from './context'
+import { leaveOtherStudios } from './lease'
 import { Chair } from './Chair'
 export function mount(context?: Context) {
   if (document.getElementById('seatDialog')) return
@@ -16,7 +17,9 @@ export function mount(context?: Context) {
     if (!context) location.assign('?pazienti')
   }
   function render(p: Context) {
-    root.render(<Chair key={++session} seed={!context && session === 1} p={p} quit={quit} change={render} />)
+    leaveOtherStudios(p.studio)
+    session += 1
+    root.render(<Chair key={session} seed={!context && session === 1} p={p} quit={quit} change={render} />)
   }
   el.oncancel = (e) => e.preventDefault()
   el.showModal()

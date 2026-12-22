@@ -12,6 +12,6 @@ La [specifica condivisa](../DESIGN.md) raccoglie i valori correnti. Aggiornare q
 | Densità adattiva, navigazione desktop dedicata, pannelli contestuali e moduli responsive | Approvati come principi | Preservare il punto di lettura durante la consultazione e adattare la modifica allo spazio disponibile. |
 | [Agenda Refinement](agenda.md) | Riferimento visivo approvato insieme a Oggi C | Densità adattiva, selezione indipendente dallo studio e navigazione globale su telefono. |
 | [Pazienti](patients.md) | Direzione progettuale approvata | Identità completa, storico editoriale e separazione della presentazione. |
-| [In poltrona](chair.md) | In revisione nel laboratorio | Diario di seduta, confronto delle fonti e risultati approvati per destinazione. |
+| [In poltrona · affinamento](chair-refinement.md) | Direzione del diario approvata, affinamento in revisione | Diario di seduta, confronto delle fonti e risultati approvati per destinazione. |
 | Scala tipografica, dettagli dei componenti, soglie responsive e dettagli della navigazione | Da validare | Provare stringhe italiane lunghe e azioni reali su telefono, tablet e computer. |
 | Ridisegno di Oggi e delle altre schermate di produzione | Fase successiva da autorizzare | Le prove nel laboratorio non costituiscono approvazione del ridisegno o delle baseline. |

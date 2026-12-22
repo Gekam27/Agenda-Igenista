@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 const origin = process.env.LAB_URL || 'http://127.0.0.1:5184'
 assert.match(origin, /^http:\/\/127\.0\.0\.1:518[45]$/)
-const root = 'design-artifacts/chair/'
+const root = 'design-artifacts/refinement/standard/'
 const browser = await chromium.launch({ channel: process.platform === 'darwin' ? 'chrome' : undefined })
 const errors = []
 try {
@@ -71,14 +71,14 @@ try {
       })
       await click('Rivedi')
       await click('Riordina con AI simulata')
-      assert.ok(await btn('Approvo la bozza').isDisabled())
+      assert.ok(await q('.rv-check .sc-main').isDisabled())
       await shot('review')
-      assert.ok(await q('.sc-warn input').isDisabled())
-      await page.getByLabel('Sezione 3', { exact: true }).selectOption('Riferito dal paziente')
-      await q('.sc-warn input').check()
+      await click('Riferito dal paziente')
+      await click('Confermo il dato')
+      await click('Confermo il dato')
       await click('Approvo la bozza')
       await click('Approvo il testo')
-      assert.equal(await page.evaluate(() => window.actions), 6)
+      assert.equal(await page.evaluate(() => window.actions), 7)
       await shot('note')
       const finalNote = await q('[aria-label="Testo finale"]').inputValue()
       assert.match(finalNote, /Non utilizza lo scovolino/)
@@ -88,12 +88,16 @@ try {
       await click('Simula scansione')
       await click('Conferma postazione')
       await click('Invia nota')
+      await click('Computer')
+      assert.equal(await q('.xf-note').count(), 0)
+      await click('Mostra nota')
       await shot('pc')
       assert.equal(await q('.xf-note').innerText(), finalNote)
       assert.match(await q('.xf-note').innerText(), /18%/)
       await click('Simula copia')
-      assert.equal(await page.evaluate(() => window.actions), 11)
+      assert.equal(await page.evaluate(() => window.actions), 14)
       await click('Termina')
+      await click('Telefono')
       await click('Torna alla nota')
       await click('Paziente')
       assert.equal(await q('[aria-label="Testo finale"]').inputValue(), '')

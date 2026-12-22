@@ -15,11 +15,6 @@
 .xf * {
   box-sizing: border-box;
 }
-.xf-inner {
-  width: min(100%, 1080px);
-  padding: 24px clamp(20px, 4vw, 48px) 48px;
-  margin: auto;
-}
 .xf :is(button, select) {
   font: inherit;
   font-weight: 560;
@@ -41,72 +36,6 @@
 .xf :focus-visible {
   outline: 2px solid var(--petrol);
   outline-offset: 3px;
-}
-.xf header,
-.xf footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 24px;
-  flex-wrap: wrap;
-}
-.xf header {
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 10px;
-}
-.xf h1 {
-  font-size: clamp(32px, 4vw, 48px);
-  font-weight: 585;
-  letter-spacing: -0.036em;
-  line-height: 1.13;
-  margin: 40px 0 30px;
-}
-.xf h2 {
-  font-size: 19px;
-  letter-spacing: -0.01em;
-  font-weight: 590;
-  margin: 0 0 20px;
-}
-.xf p {
-  margin: 0 0 16px;
-}
-.xf small,
-.xf footer {
-  color: var(--secondary);
-  font-size: 15px;
-}
-.xf-panels {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 5%;
-  border-block: 1px solid var(--line);
-}
-.xf section {
-  padding-block: 26px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-}
-.xf .xf-pc {
-  background: var(--surface);
-  padding-inline: clamp(18px, 3vw, 34px);
-  align-items: center;
-}
-.xf .xf-pc h2 {
-  align-self: flex-start;
-}
-.xf .xf-qr {
-  background: white;
-  fill: #162626;
-  display: block;
-  width: 178px;
-  max-width: 100%;
-  margin: 2px auto 10px;
-}
-.xf strong {
-  font-weight: 575;
-  font-size: 23px;
-  margin-bottom: 12px;
 }
 .xf .xf-action {
   font-size: 18px;
@@ -162,56 +91,6 @@
   border-block: 1px solid var(--line);
   margin-bottom: 10px;
 }
-.xf footer {
-  padding-top: 18px;
-}
-.xf footer p {
-  margin: 0;
-  max-width: 635px;
-}
-.xf select {
-  max-width: 100%;
-  font-size: 15px;
-}
-.xf [role='alert'] {
-  color: var(--critical);
-}
-@media (max-width: 720px) {
-  .xf-inner {
-    padding-top: 8px;
-  }
-  .xf header {
-    gap: 4px;
-  }
-  .xf header small {
-    font-size: 13px;
-  }
-  .xf h1 {
-    margin: 18px 0;
-  }
-  .xf-panels {
-    display: block;
-  }
-  .xf section {
-    padding-block: 16px;
-  }
-  .xf h2 {
-    margin-bottom: 10px;
-    font-size: 18px;
-  }
-  .xf strong {
-    font-size: 20px;
-  }
-  .xf .xf-qr {
-    width: 128px;
-  }
-  .xf p {
-    margin: 0 0 10px;
-  }
-  .xf-modes {
-    margin-bottom: 12px;
-  }
-}
 .seat .sc-wrap:has(.xf) > .sc-top {
   display: none;
 }
@@ -221,4 +100,238 @@
   max-width: none;
   width: 100%;
   margin: 0;
+}
+.xf .xf-switch,
+.xf .xf-identity,
+.xf-pc header,
+.xf .xf-switch nav {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.xf .xf-switch {
+  position: sticky;
+  top: 0;
+  background: var(--sunken);
+  border-bottom: 1px solid var(--line);
+  justify-content: center;
+  z-index: 3;
+  min-height: 50px;
+}
+.xf .xf-switch nav {
+  gap: 4px;
+}
+.xf .xf-switch button {
+  padding-inline: 12px;
+  border-bottom: 3px solid transparent;
+  font-size: 16px;
+}
+.xf .xf-switch button[aria-pressed='true'] {
+  border-color: var(--petrol);
+  color: var(--ink);
+}
+.xf h1 {
+  font-size: clamp(32px, 3.8vw, 52px);
+  letter-spacing: -0.034em;
+  line-height: 1.13;
+}
+.xf .xf-phone h1 {
+  margin: 28px 0 16px;
+  font-size: 32px;
+}
+.xf small {
+  color: var(--secondary);
+  font-size: 15px;
+  display: block;
+}
+.xf strong {
+  font-size: 21px;
+  font-weight: 575;
+}
+.xf p {
+  margin: 14px 0 18px;
+}
+.xf .xf-phone,
+.xf .xf-options {
+  margin: auto;
+  max-width: 510px;
+  padding-inline: 20px;
+}
+.xf .xf-phone header {
+  position: sticky;
+  top: 50px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  z-index: 1;
+}
+.xf .xf-identity {
+  padding-bottom: 16px;
+  gap: 12px;
+}
+.xf .xf-code {
+  margin: 20px 0;
+  border-left: 3px solid var(--petrol);
+  padding: 10px 0 10px 20px;
+}
+.xf .xf-code b {
+  font-size: 42px;
+  font-weight: 535;
+  letter-spacing: 0.065em;
+  line-height: 1.2;
+}
+.xf .xf-phone .xf-action {
+  margin: 20px 0 4px;
+  min-height: 56px;
+}
+.xf .xf-phone button:not(header button) {
+  width: 100%;
+}
+.xf .xf-phone .xf-send {
+  position: sticky;
+  bottom: 0;
+  padding: 8px 0;
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+}
+.xf .xf-send .xf-action {
+  margin: 0;
+}
+.xf .xf-lines {
+  margin: 18px 0 0;
+}
+.xf .xf-lines label {
+  white-space: pre-wrap;
+  align-items: start;
+}
+.xf .xf-options {
+  padding-bottom: 24px;
+  text-align: center;
+}
+.xf .xf-options select {
+  font-size: 15px;
+  max-width: 100%;
+  margin-top: 8px;
+}
+.xf .xf-pc {
+  margin: auto;
+  width: min(1080px, 91vw);
+}
+.xf .xf-pc header {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--secondary);
+  padding-block: 26px;
+}
+.xf .xf-pc header strong {
+  color: var(--petrol);
+  letter-spacing: -0.024em;
+}
+.xf .xf-pair,
+.xf .xf-center {
+  min-height: 55dvh;
+  padding: 48px 0;
+}
+.xf .xf-pair {
+  display: grid;
+  grid-template-columns: 1fr 38%;
+  align-items: center;
+  gap: 7%;
+}
+.xf .xf-pair p,
+.xf .xf-center p {
+  font-size: 21px;
+  max-width: 470px;
+}
+.xf .xf-pair h1 {
+  margin: 15px 0 24px;
+}
+.xf .xf-scan {
+  text-align: center;
+}
+.xf .xf-qr {
+  display: block;
+  width: min(100%, 260px);
+  margin: 0 auto 15px;
+  background: white;
+  fill: #162626;
+}
+.xf .xf-center {
+  display: flex;
+  align-items: center;
+  text-align: center;
+  justify-content: center;
+  flex-direction: column;
+}
+.xf .xf-center h1 {
+  margin-top: 12px;
+}
+.xf .xf-pc .xf-action {
+  width: min(100%, 300px);
+  display: flex;
+}
+.xf .xf-document {
+  max-width: 780px;
+  margin: 42px auto;
+}
+.xf .xf-document h1 {
+  margin: 8px 0 24px;
+  font-size: 38px;
+}
+.xf .xf-note {
+  max-height: 42dvh;
+  overflow: auto;
+  font-size: 19px;
+  line-height: 1.58;
+}
+.xf summary {
+  padding: 12px 0;
+  cursor: pointer;
+  color: var(--petrol);
+}
+.xf footer {
+  padding: 20px 0 0;
+  margin-top: 24px;
+  border-top: 1px solid var(--line);
+}
+.xf .xf-pc footer {
+  text-align: center;
+}
+.xf [role='alert'] {
+  color: var(--critical);
+}
+@media (max-width: 620px) {
+  .xf .xf-pair {
+    display: block;
+    padding: 28px 0 4px;
+  }
+  .xf .xf-qr {
+    width: 148px;
+    margin-top: 22px;
+  }
+  .xf .xf-switch {
+    gap: 8px;
+  }
+  .xf .xf-pc header strong {
+    font-size: 17px;
+  }
+  .xf .xf-pc header small {
+    font-size: 14px;
+  }
+  .xf .xf-pair p,
+  .xf .xf-center p {
+    font-size: 18px;
+  }
+  .xf .xf-pc header {
+    padding-block: 16px;
+  }
+  .xf .xf-code b {
+    font-size: 36px;
+  }
+}
+.sc-wrap .xf button.xf-action:not(:disabled):hover {
+  background: color-mix(in srgb, var(--petrol) 94%, var(--ink));
+  color: var(--onPetrol);
+}
+.sc-wrap .xf button.xf-action:focus-visible {
+  outline: 2px solid var(--onPetrol);
+  outline-offset: -5px;
 }
