@@ -131,13 +131,19 @@ export function useDictation(onText: (text: string, result: DictationResult) => 
     }
   }, [ctrl, onText])
 
+  // `available()` NON si chiama all'apertura della schermata: solo dopo il tocco su "Detta" (come prima della
+  // Fase 1). QA giro 2: in Chromium senza servizio vocale (e2e headless) la sola chiamata fa cadere la pagina,
+  // e aprire "In poltrona" non deve dipendere da quella API. Fino al primo tocco: API locale presente = si prova.
   const [env, setEnv] = useState(() => syncDictationEnv())
+  const alive = useRef(true)
   useEffect(() => {
-    let alive = true
-    readDictationEnv().then((e) => alive && setEnv(e), () => {})
+    alive.current = true
     return () => {
-      alive = false
+      alive.current = false
     }
+  }, [])
+  const probe = useCallback(() => {
+    readDictationEnv().then((e) => alive.current && setEnv(e), () => {})
   }, [])
 
   const snap = useSyncExternalStore(ctrl.subscribe, ctrl.getSnapshot, ctrl.getSnapshot)
@@ -162,8 +168,11 @@ export function useDictation(onText: (text: string, result: DictationResult) => 
     // start() dentro il tocco.
     if (caps.engines['safari-online'].available) return ctrl.start({ runId, engine: 'safari-online' })
     // Altrimenti solo il motore locale: prepare() decide (e scarica l'italiano se serve), o errore → tastiera.
-    return ctrl.start({ runId, engine: 'webspeech-local' })
-  }, [ctrl])
+    // Dopo il tocco si aggiorna la risposta di available() (supported diventa falso se l'italiano non c'è).
+    const started = ctrl.start({ runId, engine: 'webspeech-local' })
+    if (envRef.current.hasAvailableApi && envRef.current.availability === undefined) void started.finally(probe)
+    return started
+  }, [ctrl, probe])
   const stop = useCallback(() => ctrl.stop(), [ctrl])
   const pause = useCallback(() => ctrl.pause(), [ctrl])
   const resume = useCallback(() => ctrl.resume(), [ctrl])

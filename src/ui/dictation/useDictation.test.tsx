@@ -64,7 +64,8 @@ describe('useDictation — motore locale (Chrome/Edge desktop)', () => {
 
   it('italiano da scaricare: preparing durante lo scaricamento, poi ascolto', async () => {
     let done!: (v: boolean) => void
-    const f = fakeCtor({ available: ['downloadable', 'downloadable', 'available'] })
+    // QA giro 2: nessuna sonda all'apertura, quindi available() risponde solo a ensureLocalRecognition (prima/dopo install).
+    const f = fakeCtor({ available: ['downloadable', 'available'] })
     Object.assign(f.ctor, { install: () => new Promise<boolean>((r) => (done = r)) })
     const h = hook(UA.desktopEdge, f)
     let started!: Promise<boolean>
@@ -295,9 +296,26 @@ describe('Android (Chrome): mai la dettatura online, mai il foglio "Safari"', ()
   })
 
   it('available() che risponde unavailable: dopo la sonda supported false → Chair apre la tastiera', async () => {
-    const h = hook(UA.androidChrome, fakeCtor({ available: ['unavailable'] }))
+    const f = fakeCtor({ available: ['unavailable'] })
+    const h = hook(UA.androidChrome, f)
+    // QA giro 2: available() non si chiama all'apertura (in Chromium senza servizio vocale fa cadere la pagina).
+    expect(f.calls.filter((c) => c.startsWith('available'))).toHaveLength(0)
+    // Primo tocco: la sonda risponde unavailable → messaggio con il rimando alla tastiera, nessun riconoscitore.
+    await act(() => h.result.current.start())
+    expect(f.instances).toHaveLength(0)
+    expect(h.result.current.error).toBe(KEYBOARD_HINT)
     await waitFor(() => expect(h.result.current.supported).toBe(false))
     expect(h.result.current.onlinePossible).toBe(false)
+  })
+
+  it('aprire la schermata non chiama available() (QA giro 2: e2e Chromium cadeva all’apertura di In poltrona)', async () => {
+    const f = fakeCtor({ available: ['available'] })
+    const h = hook(UA.desktopChrome, f)
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20))
+    })
+    expect(f.calls).toEqual([])
+    expect(h.result.current.supported).toBe(true)
   })
 
   it('anche con un consenso Safari salvato, su Android start non usa il riconoscimento online', async () => {
