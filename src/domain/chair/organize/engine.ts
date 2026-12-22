@@ -117,6 +117,8 @@ function softSplit(scan: SegmentScan, clause: Range): Range[] {
   }
   if (!out.length) return [clause]
   // classificare, non riscrivere: i connettori tolti dalla divisione ("e poi", "e") restano all'inizio del pezzo dopo
+  out[0] = [clause[0], out[0][1]]
+  out[out.length - 1] = [out[out.length - 1][0], clause[1]]
   for (let i = 1; i < out.length; i++) {
     const r = trimRange(text, out[i - 1][1], out[i][1])
     if (r) out[i] = r
