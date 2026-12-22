@@ -262,11 +262,15 @@ export interface DictationControllerOptions {
    * Safari online non ha preparazione: `start()` deve chiamare il riconoscitore dentro il tocco.
    */
   prepare?(engine: EngineId, onDownload: () => void): Promise<boolean>
-  /** Ogni risultato definitivo (o intermedio salvato all'uscita, `incomplete: true`). */
-  onResult(result: DictationResult): void
+  /**
+   * Ogni risultato definitivo (o intermedio salvato all'uscita, `incomplete: true`). Può restituire una promessa
+   * (es. `deliverDictation`): se viene rifiutata, l'errore va a `onDeliveryError` e non diventa mai un rifiuto
+   * non gestito (revisione finale #2). La UI deve comunque mostrare gli esiti `ok: false` di deliverDictation.
+   */
+  onResult(result: DictationResult): unknown
   /** Parlare conta come attività (niente blocco automatico a metà frase). */
   onActivity?(): void
-  /** Se `onResult` lancia un'eccezione: il controller continua, l'errore arriva qui. */
+  /** Se `onResult` lancia un'eccezione o la sua promessa viene rifiutata: il controller continua, l'errore arriva qui. */
   onDeliveryError?(err: unknown, result: DictationResult): void
   /** La pagina è visibile? Il riavvio automatico avviene solo se sì. Predefinito: sempre visibile. */
   isVisible?(): boolean
@@ -318,6 +322,19 @@ interface Leg {
   ended: boolean
 }
 
+/** Corsa e motore a cui appartiene un risultato (quella del riconoscitore che l'ha prodotto). */
+interface RunCtx {
+  runId: string
+  engine: EngineId
+  processing: Processing
+}
+
+/** Un riconoscitore di una corsa già chiusa che sta ancora consegnando gli ultimi risultati (vedi `handOff`). */
+interface Drain {
+  /** Chiude subito: consegna l'intermedio rimasto come incompleto; `abort` ferma il riconoscitore. */
+  finish(abort: boolean): void
+}
+
 interface Waiter {
   promise: Promise<void>
   resolve: () => void
@@ -347,6 +364,8 @@ export class DictationController {
   private stopping: Waiter | null = null
   private pausing: Waiter | null = null
   private restartTimes: number[] = []
+  /** Vecchie corse che finiscono di consegnare mentre ne è già partita una nuova (revisione finale #1). */
+  private readonly drains = new Set<Drain>()
   private starting: Promise<boolean> | null = null
   /** Istante dell'ultimo risultato consegnato (per tenere `at` strettamente crescente). */
   private lastAt = Number.NEGATIVE_INFINITY
@@ -370,20 +389,20 @@ export class DictationController {
    * Senza `prepare` (Safari online) il riconoscitore parte in modo sincrono, dentro il tocco.
    * Doppia pressione (stesso `runId`): se sta già preparando o ascoltando non fa niente e restituisce la
    * promessa della prima pressione (o false se l'ascolto era già partito in modo sincrono).
-   * Durante un arresto aspetta che finisca, poi parte.
-   * Corsa DIVERSA mentre si ascolta (es. cambio paziente senza "Fine"): prima chiude la corsa in corso come
-   * `stop()` (definitivi e intermedio rimasto consegnati col VECCHIO runId), poi parte con il nuovo. Senza
-   * questo, le frasi dette per il nuovo paziente finivano nella seduta del precedente (QA giro 2).
+   * Durante un arresto, o con una corsa DIVERSA mentre si ascolta (es. cambio paziente senza "Fine"), NON
+   * aspetta (revisione finale #1): la corsa in corso passa a un "riconoscitore in chiusura" che continua a
+   * consegnare i suoi definitivi col VECCHIO runId (e l'intermedio rimasto come incompleto a `onend` o dopo
+   * ~1,5 s), e il nuovo riconoscitore viene creato e avviato nella stessa chiamata, cioè dentro il tocco
+   * (Safari online rifiuta `start()` fuori dal gesto). Se il nuovo `start()` lancia perché il vecchio tiene
+   * ancora il microfono, il vecchio viene chiuso subito (intermedio salvato) e si riprova una volta.
+   * Le promesse di `stop()`/`pause()` della vecchia corsa si risolvono quando ha consegnato tutto (C9).
    */
   start(opts: StartOptions): Promise<boolean> {
     const s = this.snap.state
-    if (s === 'arresto' && this.stopping) {
-      const stopping = this.stopping.promise
-      return stopping.then(() => this.start(opts))
-    }
-    if (s === 'preparazione' || s === 'ascolto' || s === 'in-pausa') {
-      if (opts.runId !== this.snap.runId) return this.stop().then(() => this.start(opts))
-      return this.starting ?? Promise.resolve(false)
+    if (s === 'arresto' && this.stopping) this.handOff()
+    else if (s === 'preparazione' || s === 'ascolto' || s === 'in-pausa') {
+      if (opts.runId === this.snap.runId) return this.starting ?? Promise.resolve(false)
+      this.handOff()
     }
     const token = ++this.startToken
     this.restartTimes = []
@@ -496,16 +515,46 @@ export class DictationController {
     this.set({ state: 'inattivo', interim: '', downloading: false })
   }
 
-  /** La pagina è diventata invisibile o sta per chiudersi (visibilitychange hidden, pagehide): si salva e si ferma. */
+  /**
+   * Revisione finale #3/#7 — ferma SUBITO, in modo sincrono: i definitivi già arrivati sono già consegnati,
+   * l'intermedio rimasto (della corsa attuale e di eventuali vecchie corse ancora in chiusura) viene consegnato
+   * come `incomplete: true` prima che la chiamata ritorni; il riconoscitore viene interrotto (`abort`), quindi
+   * un suo definitivo in ritardo non arriva (niente doppioni). Le promesse di `stop()`/`pause()` in attesa si
+   * risolvono. Da usare quando non si può aspettare: pagehide / app in background, smontaggio della pagina.
+   */
+  stopNow(): void {
+    for (const d of [...this.drains]) d.finish(true)
+    const s = this.snap.state
+    if (s === 'preparazione') {
+      this.startToken++
+      this.set({ state: 'inattivo', downloading: false })
+      return
+    }
+    if (s !== 'ascolto' && s !== 'in-pausa' && s !== 'arresto') return
+    this.want = false
+    const leg = this.leg
+    if (leg) {
+      this.flush(leg)
+      this.detach(leg, true)
+    }
+    this.clearWaiters()
+    this.set({ state: this.snap.error ? 'errore' : 'inattivo', interim: '' })
+  }
+
+  /**
+   * La pagina è diventata invisibile o sta per chiudersi (visibilitychange hidden, pagehide, freeze): consegna
+   * e si ferma SUBITO ({@link stopNow}), perché in background i timer si fermano e la pagina può essere chiusa.
+   */
   handleHidden(): Promise<void> {
-    return this.stop()
+    this.stopNow()
+    return Promise.resolve()
   }
 
   /**
    * Cambia chi riceve i risultati (es. la pagina ha un nuovo callback). I risultati in arrivo dopo vanno al
    * nuovo destinatario; non si perde niente.
    */
-  setResultHandler(onResult: (result: DictationResult) => void): void {
+  setResultHandler(onResult: (result: DictationResult) => unknown): void {
     this.o.onResult = onResult
   }
 
@@ -515,6 +564,83 @@ export class DictationController {
   }
 
   // ───────────── interno ─────────────
+
+  /** Contesto della corsa attuale (runId, motore, trattamento), se c'è. */
+  private ctx(): RunCtx | undefined {
+    const { runId, engine, processing } = this.snap
+    return runId !== undefined && engine && processing ? { runId, engine, processing } : undefined
+  }
+
+  /**
+   * Chiude la corsa attuale SENZA aspettare (revisione finale #1): il suo riconoscitore, se non ha ancora
+   * chiuso, diventa un {@link Drain} che consegna col vecchio runId; stato `inattivo` subito.
+   */
+  private handOff(): void {
+    const s = this.snap.state
+    this.startToken++ // annulla una preparazione in corso
+    this.want = false
+    const waiters = [this.stopping, this.pausing].filter((w): w is Waiter => !!w)
+    this.stopping = null
+    this.pausing = null
+    for (const w of waiters) if (w.timer !== undefined) this.t.clearTimeout(w.timer)
+    const resolveAll = () => {
+      for (const w of waiters) w.resolve()
+    }
+    const leg = this.leg
+    const ctx = this.ctx()
+    this.leg = null
+    if (leg && !leg.ended && ctx) {
+      if (s === 'ascolto') {
+        try {
+          leg.rec.stop()
+        } catch {
+          /* già fermo */
+        }
+      }
+      this.drain(leg, ctx, resolveAll)
+    } else {
+      if (leg) this.detach(leg, false)
+      resolveAll()
+    }
+    this.set({ state: 'inattivo', interim: '', downloading: false })
+  }
+
+  /** Il riconoscitore di una corsa chiusa finisce di consegnare (col SUO contesto) fino a onend o al tempo massimo. */
+  private drain(leg: Leg, ctx: RunCtx, done: () => void) {
+    const r = leg.rec
+    let finished = false
+    let timer: unknown
+    const d: Drain = {
+      finish: (abort) => {
+        if (finished) return
+        finished = true
+        this.t.clearTimeout(timer)
+        this.drains.delete(d)
+        const text = leg.interim
+        leg.interim = ''
+        if (text.trim()) this.deliver(text, true, ctx)
+        r.onresult = () => this.late()
+        r.onerror = () => this.late()
+        r.onend = null
+        if (abort) {
+          try {
+            r.abort()
+          } catch {
+            /* già fermo */
+          }
+        }
+        done()
+      },
+    }
+    this.drains.add(d)
+    r.onresult = (e) => {
+      this.o.onActivity?.()
+      leg.interim = this.collect(leg, e, ctx)
+    }
+    r.onerror = () => d.finish(true)
+    r.onend = () => d.finish(false)
+    timer = this.t.setTimeout(() => d.finish(true), this.o.stopTimeoutMs)
+  }
 
   private set(p: Partial<DictationSnapshot>) {
     this.snap = { ...this.snap, ...p }
@@ -549,6 +675,13 @@ export class DictationController {
     try {
       rec.start()
     } catch {
+      if (fresh && this.drains.size) {
+        // Il vecchio riconoscitore (in chiusura) tiene ancora il microfono: lo si chiude subito (intermedio
+        // salvato come incompleto) e si riprova una volta, sempre dentro il tocco.
+        for (const d of [...this.drains]) d.finish(true)
+        this.detach(leg, true)
+        return this.relaunch(automatic)
+      }
       if (!fresh) {
         // Riconoscitore in uno stato strano (onend perso): se ne crea uno nuovo.
         this.detach(leg, true)
@@ -592,6 +725,13 @@ export class DictationController {
 
   private onResult(leg: Leg, e: RecognizerResultEvent) {
     this.o.onActivity?.()
+    const interim = this.collect(leg, e)
+    leg.interim = interim
+    if (interim !== this.snap.interim) this.set({ interim })
+  }
+
+  /** Consegna i definitivi nuovi dell'evento (col contesto dato, o quello attuale) e restituisce l'intermedio. */
+  private collect(leg: Leg, e: RecognizerResultEvent, ctx?: RunCtx): string {
     let interim = ''
     const n = e.results.length
     for (let i = 0; i < n; i++) {
@@ -600,12 +740,11 @@ export class DictationController {
       if (res.isFinal) {
         if (!leg.finals.has(i)) {
           leg.finals.add(i)
-          this.deliver(res[0]?.transcript ?? '', false)
+          this.deliver(res[0]?.transcript ?? '', false, ctx)
         }
       } else interim += res[0]?.transcript ?? ''
     }
-    leg.interim = interim
-    if (interim !== this.snap.interim) this.set({ interim })
+    return interim
   }
 
   private onError(leg: Leg, code: string) {
@@ -708,11 +847,11 @@ export class DictationController {
     if (text.trim()) this.deliver(text, true)
   }
 
-  private deliver(raw: string, incomplete: boolean) {
+  private deliver(raw: string, incomplete: boolean, ctx: RunCtx | undefined = this.ctx()) {
     const text = tidyDictation(raw)
     if (!text.trim()) return
-    const { engine, processing, runId } = this.snap
-    if (!engine || !processing || runId === undefined) return
+    if (!ctx) return
+    const { engine, processing, runId } = ctx
     // `at` strettamente crescente: ChairSessionManager riconosce le doppie consegne da (runId, at, testo,
     // incomplete). Due risultati distinti con lo stesso testo nello stesso millisecondo (frase ripetuta, o due
     // definitivi nello stesso evento) venivano scartati come doppioni: testo perso (QA giro 2).
@@ -721,9 +860,20 @@ export class DictationController {
     const result: DictationResult = { text, engine, processing, incomplete, runId, at }
     this.set({ delivered: this.snap.delivered + 1 })
     try {
-      this.o.onResult(result)
+      const ret = this.o.onResult(result)
+      if (ret && typeof (ret as PromiseLike<unknown>).then === 'function') {
+        ;(ret as PromiseLike<unknown>).then(undefined, (err: unknown) => this.deliveryError(err, result))
+      }
     } catch (err) {
+      this.deliveryError(err, result)
+    }
+  }
+
+  private deliveryError(err: unknown, result: DictationResult) {
+    try {
       this.o.onDeliveryError?.(err, result)
+    } catch {
+      /* chi riceve l'errore non deve fermare la dettatura */
     }
   }
 

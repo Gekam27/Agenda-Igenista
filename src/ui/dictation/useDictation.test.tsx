@@ -181,9 +181,11 @@ describe('C9 — niente testo perso', () => {
     await act(() => h.result.current.start())
     act(() => f.instances[0].interim('appunto prima di uscire'))
     act(() => void window.dispatchEvent(new Event('pagehide')))
-    expect(f.instances[0].calls).toContain('stop')
-    act(() => f.instances[0].end())
+    // revisione finale #3: consegna SINCRONA (la pagina può essere chiusa subito dopo), riconoscitore interrotto
     expect(h.got.map(([t, r]) => [t, r.incomplete])).toEqual([['Appunto prima di uscire', true]])
+    expect(f.instances[0].calls).toContain('abort')
+    act(() => f.instances[0].end())
+    expect(h.got).toHaveLength(1)
     expect(h.result.current.listening).toBe(false)
   })
 

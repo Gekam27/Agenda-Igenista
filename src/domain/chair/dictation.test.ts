@@ -135,7 +135,8 @@ describe('controller — avvio e stati', () => {
     recA.final('placca 18')
     recA.interim('sanguinamento')
     const started = s.ctrl.start({ runId: 'B', engine: 'safari-online' })
-    expect(s.ctrl.getSnapshot().state).toBe('arresto')
+    // revisione finale #1: niente attesa, il nuovo riconoscitore parte subito; il vecchio finisce col runId A
+    expect(s.ctrl.getSnapshot()).toMatchObject({ state: 'ascolto', runId: 'B' })
     recA.end()
     expect(await started).toBe(true)
     expect(s.ctrl.getSnapshot()).toMatchObject({ state: 'ascolto', runId: 'B' })
@@ -146,14 +147,15 @@ describe('controller — avvio e stati', () => {
       ['B', 'Placca 1', false],
     ])
     // In preparazione: la preparazione vecchia è annullata, parte solo la nuova corsa.
-    let release!: (v: boolean) => void
-    const prepare = vi.fn(() => new Promise<boolean>((r) => (release = r)))
+    const releases: ((v: boolean) => void)[] = []
+    const prepare = vi.fn(() => new Promise<boolean>((r) => releases.push(r)))
     const p = setup({ prepare })
     const first = p.ctrl.start({ runId: 'P1', engine: 'webspeech-local' })
     const second = p.ctrl.start({ runId: 'P2', engine: 'webspeech-local' })
-    release(true)
+    expect(releases).toHaveLength(2) // la nuova preparazione parte subito, senza aspettare
+    releases[0](true)
     expect(await first).toBe(false)
-    release(true)
+    releases[1](true)
     expect(await second).toBe(true)
     expect(p.ctrl.getSnapshot().runId).toBe('P2')
     expect(p.recs).toHaveLength(1)
@@ -375,10 +377,12 @@ describe('C9 — niente testo perso all’arresto', () => {
     const s = await listening()
     s.rec().interim('appunto a metà')
     const p = s.ctrl.handleHidden()
+    // revisione finale #3: sincrono, niente attesa di onend (in background i timer si fermano)
+    expect(s.results).toEqual([expect.objectContaining({ incomplete: true, text: 'Appunto a metà' })])
     s.rec().end()
     await p
-    expect(s.results).toEqual([expect.objectContaining({ incomplete: true, text: 'Appunto a metà' })])
-    expect(s.rec().calls).toEqual(['start', 'stop'])
+    expect(s.results).toHaveLength(1)
+    expect(s.rec().calls).toEqual(['start', 'abort'])
     expect(s.ctrl.getSnapshot().state).toBe('inattivo')
   })
 
@@ -790,5 +794,193 @@ describe('capacità del dispositivo — matrice', () => {
     const e = Object.freeze({ ...iosSafari })
     detectCapabilities(e)
     expect(e.consentOnline).toBe(false)
+  })
+})
+
+describe('revisione finale #1/#6 — nuovo tocco durante l’arresto: riconoscitore nuovo avviato DENTRO il tocco', () => {
+  it('Safari online: start durante l’arresto crea e avvia il nuovo riconoscitore in modo sincrono', () => {
+    const s = setup()
+    void s.ctrl.start({ runId: 'A', engine: 'safari-online' })
+    s.rec().final('placca 18')
+    s.rec().interim('sanguinamento al 16')
+    void s.ctrl.stop()
+    expect(s.ctrl.getSnapshot().state).toBe('arresto')
+    void s.ctrl.start({ runId: 'B', engine: 'safari-online' })
+    // nessun await: il secondo riconoscitore esiste ed è già partito
+    expect(s.recs).toHaveLength(2)
+    expect(s.recs[1].calls).toEqual(['start'])
+    expect(s.ctrl.getSnapshot()).toMatchObject({ state: 'ascolto', runId: 'B' })
+  })
+
+  it('i risultati in ritardo del vecchio riconoscitore restano col VECCHIO runId; nulla perso, nessun doppione', async () => {
+    const s = setup()
+    void s.ctrl.start({ runId: 'A', engine: 'safari-online' })
+    const old = s.rec()
+    old.final('placca 18')
+    old.interim('sanguinamento al')
+    const stopped = s.ctrl.stop()
+    void s.ctrl.start({ runId: 'B', engine: 'safari-online' })
+    const fresh = s.rec()
+    fresh.interim('tasca')
+    old.final('sanguinamento al 16') // definitivo in ritardo della vecchia corsa
+    fresh.final('tasca 5 mm sul 26')
+    old.end()
+    await stopped // stop() si risolve quando la vecchia corsa ha consegnato tutto (C9)
+    expect(s.results.map((r) => [r.runId, r.text, r.incomplete])).toEqual([
+      ['A', 'Placca 18', false],
+      ['A', 'Sanguinamento al 16', false],
+      ['B', 'Tasca 5 mm sul 26', false],
+    ])
+    expect(s.ctrl.getSnapshot()).toMatchObject({ state: 'ascolto', runId: 'B', interim: '' })
+    // dopo onend la vecchia corsa è chiusa: eventi successivi ignorati
+    old.final('fantasma')
+    expect(s.results.map((r) => r.text)).not.toContain('Fantasma')
+  })
+
+  it('vecchio riconoscitore che non chiude: dopo il tempo massimo l’intermedio diventa incompleto col vecchio runId', async () => {
+    const s = setup()
+    void s.ctrl.start({ runId: 'A', engine: 'safari-online' })
+    const old = s.rec()
+    old.interim('non sanguina, forse 4 mm')
+    const stopped = s.ctrl.stop()
+    void s.ctrl.start({ runId: 'B', engine: 'safari-online' })
+    s.clock.advance(1500)
+    await stopped
+    expect(s.results.map((r) => [r.runId, r.text, r.incomplete])).toEqual([['A', 'Non sanguina, forse 4 mm', true]])
+    expect(old.calls).toContain('abort')
+    expect(s.ctrl.getSnapshot()).toMatchObject({ state: 'ascolto', runId: 'B' })
+  })
+
+  it('il nuovo start() lancia perché il vecchio tiene il microfono: si chiude il vecchio (intermedio salvato) e si riprova nello stesso tocco', () => {
+    let n = 0
+    const s = setup({
+      createRecognizer: () => {
+        const r = new FakeRecognizer()
+        if (++n === 2) r.failStart = true
+        s.recs.push(r)
+        return r
+      },
+    })
+    void s.ctrl.start({ runId: 'A', engine: 'safari-online' })
+    s.rec().interim('mobilità grado 1')
+    void s.ctrl.stop()
+    void s.ctrl.start({ runId: 'B', engine: 'safari-online' })
+    expect(s.recs).toHaveLength(3)
+    expect(s.recs[2].calls).toEqual(['start'])
+    expect(s.results.map((r) => [r.runId, r.text, r.incomplete])).toEqual([['A', 'Mobilità grado 1', true]])
+    expect(s.ctrl.getSnapshot()).toMatchObject({ state: 'ascolto', runId: 'B' })
+  })
+
+  it('cambio corsa mentre ascolta (cambio paziente): anche qui il nuovo riconoscitore parte subito', () => {
+    const s = setup()
+    void s.ctrl.start({ runId: 'A', engine: 'safari-online' })
+    s.rec().interim('paziente A')
+    void s.ctrl.start({ runId: 'B', engine: 'safari-online' })
+    expect(s.recs).toHaveLength(2)
+    expect(s.recs[0].calls).toEqual(['start', 'stop'])
+    expect(s.recs[1].calls).toEqual(['start'])
+    s.recs[0].end()
+    expect(s.results.map((r) => [r.runId, r.text, r.incomplete])).toEqual([['A', 'Paziente A', true]])
+  })
+
+  it('doppia pressione durante l’arresto con lo stesso nuovo runId: un solo avvio (idempotente)', async () => {
+    const s = setup()
+    void s.ctrl.start({ runId: 'A', engine: 'safari-online' })
+    void s.ctrl.stop()
+    void s.ctrl.start({ runId: 'B', engine: 'safari-online' })
+    expect(await s.ctrl.start({ runId: 'B', engine: 'safari-online' })).toBe(false)
+    expect(s.recs).toHaveLength(2)
+    expect(s.recs[1].calls).toEqual(['start'])
+  })
+})
+
+/** `process` di Node (vitest), senza i tipi di Node nel progetto. */
+const proc = (globalThis as unknown as { process: { on(e: string, f: () => void): void; off(e: string, f: () => void): void } }).process
+
+describe('revisione finale #2 — onResult che restituisce una promessa rifiutata', () => {
+  it('nessun rifiuto non gestito: l’errore arriva a onDeliveryError col risultato', async () => {
+    const errors: [unknown, string][] = []
+    const unhandled = vi.fn()
+    proc.on('unhandledRejection', unhandled)
+    try {
+      const s = setup({
+        onResult: () => Promise.reject(new Error('repository giù (sintetico)')),
+        onDeliveryError: (err, r) => errors.push([err, r.text]),
+      })
+      await s.ctrl.start({ runId: 'r', engine: 'webspeech-local' })
+      s.rec().final('placca 30%')
+      await flush()
+      await flush()
+      expect(errors).toEqual([[new Error('repository giù (sintetico)'), 'Placca 30%']])
+      expect(unhandled).not.toHaveBeenCalled()
+    } finally {
+      proc.off('unhandledRejection', unhandled)
+    }
+  })
+
+  it('senza onDeliveryError il rifiuto viene comunque gestito (niente rifiuto non gestito)', async () => {
+    const unhandled = vi.fn()
+    proc.on('unhandledRejection', unhandled)
+    try {
+      const s = setup({ onResult: () => Promise.reject(new Error('x')) })
+      await s.ctrl.start({ runId: 'r', engine: 'webspeech-local' })
+      s.rec().final('uno')
+      await flush()
+      await flush()
+      expect(unhandled).not.toHaveBeenCalled()
+      expect(s.ctrl.getSnapshot().state).toBe('ascolto')
+    } finally {
+      proc.off('unhandledRejection', unhandled)
+    }
+  })
+})
+
+describe('revisione finale #3/#7 — stopNow(): consegna sincrona (pagehide, smontaggio)', () => {
+  it('consegna SUBITO l’intermedio come incompleto, ferma, ignora gli eventi successivi', async () => {
+    const s = await listening()
+    s.rec().final('placca 20%')
+    s.rec().interim('tasca 6 mm sul')
+    s.ctrl.stopNow()
+    expect(s.results.map((r) => [r.text, r.incomplete])).toEqual([
+      ['Placca 20%', false],
+      ['Tasca 6 mm sul', true],
+    ])
+    expect(s.ctrl.getSnapshot()).toMatchObject({ state: 'inattivo', interim: '' })
+    expect(s.rec().calls).toContain('abort')
+    s.rec().final('tasca 6 mm sul 17') // in ritardo: già salvato come incompleto, non si duplica
+    expect(s.results).toHaveLength(2)
+    expect(s.clock.pending()).toBe(0)
+  })
+
+  it('durante un arresto in corso: risolve stop() dopo aver consegnato tutto', async () => {
+    const s = await listening()
+    s.rec().interim('ultima frase')
+    const p = s.ctrl.stop()
+    s.ctrl.stopNow()
+    await p
+    expect(s.results.map((r) => [r.text, r.incomplete])).toEqual([['Ultima frase', true]])
+  })
+
+  it('handleHidden è sincrono: alla fine della chiamata le ultime parole sono già consegnate', () => {
+    const s = setup()
+    void s.ctrl.start({ runId: 'r', engine: 'safari-online' })
+    s.rec().interim('appunto a metà')
+    void s.ctrl.handleHidden()
+    expect(s.results.map((r) => [r.text, r.incomplete])).toEqual([['Appunto a metà', true]])
+    expect(s.ctrl.getSnapshot().state).toBe('inattivo')
+  })
+
+  it('consegna anche una vecchia corsa ancora in chiusura (dopo un nuovo tocco durante l’arresto)', () => {
+    const s = setup()
+    void s.ctrl.start({ runId: 'A', engine: 'safari-online' })
+    s.rec().interim('vecchia')
+    void s.ctrl.stop()
+    void s.ctrl.start({ runId: 'B', engine: 'safari-online' })
+    s.rec().interim('nuova')
+    s.ctrl.stopNow()
+    expect(s.results.map((r) => [r.runId, r.text, r.incomplete])).toEqual([
+      ['A', 'Vecchia', true],
+      ['B', 'Nuova', true],
+    ])
   })
 })
