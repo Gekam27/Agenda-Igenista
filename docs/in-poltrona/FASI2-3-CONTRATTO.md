@@ -88,10 +88,11 @@ altrove): decisione lasciata alla QA/UI.
 
 ### API (per Codex)
 ```ts
-import { store } from '@/data'
-import { openChairPersistence } from '@/domain/chair/persistence'   // file autorizzato (vedi sotto)
+import { store } from '../data'                     // da src/pages/
+import { openChairPersistence } from '../domain/chair/persistence'  // file autorizzato (vedi sotto)
+import { ChairError } from '../domain/chair/types'
 
-const cp = await openChairPersistence(store)      // app sbloccata; LockedError altrimenti
+let cp = await openChairPersistence(store)        // app sbloccata; LockedError altrimenti
 const m = cp.manager                              // ChairSessionManager della Fase 1, ora persistente
 // Schermata di recupero (all'avvio di "In poltrona" o in Oggi):
 const list = await m.unfinished()                 // UnfinishedSession[]: visitId, patientId, status, createdAt,
