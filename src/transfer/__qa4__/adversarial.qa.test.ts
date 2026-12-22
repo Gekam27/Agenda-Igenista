@@ -149,6 +149,8 @@ describe('QA4-N rete assente e interruzioni', () => {
       await w.until(() => P.pc.code !== undefined)
       expect(P.pc.code).toBe(p.code)
     })
+    // Dopo la correzione di D3 il nuovo tentativo riusa le chiavi e riesce con lo stesso codice del PC.
+    expect(retry).toBeUndefined()
     // Accettabile: riuscito con lo stesso codice del PC, oppure un errore chiaro che chiede un QR nuovo.
     // Inaccettabile: telefono "abbinato" con chiavi diverse da quelle viste dal PC (codici diversi).
     if (retry !== undefined) {
@@ -288,7 +290,7 @@ describe('QA4-T doppio tocco e gare', () => {
   // DIFETTO QA4-D1 (basso): il secondo send() fallisce con gia-inviata e riporta lo stato a 'confermato' anche se il
   // primo è andato a buon fine (phone.ts, send: fail(err, before)). Si corregge da solo al refresh successivo.
   // it.fails finché non è corretto: quando passa, togliere .fails.
-  it.fails('T1 due send() contemporanei (doppio tocco su Invia): un solo trasferimento, stato finale inviata', async () => {
+  it('T1 due send() contemporanei (doppio tocco su Invia): un solo trasferimento, stato finale inviata', async () => {
     const w = world()
     const r = await pairUp(w)
     r.F.phone.confirmStation(r.paired.code)
@@ -322,7 +324,7 @@ describe('QA4-K orologi non allineati', () => {
   // DIFETTO QA4-D2 (basso, robustezza): il PC confronta la scadenza del server (expires_at) con il PROPRIO orologio.
   // Un PC avanti di oltre 10 minuti passa subito a "scaduta" dopo l'abbinamento (pc.ts, pollInvites/tick).
   // Proposta: scadenza locale = ora locale + (expires_at − ora del server) o al più SESSION_TTL_MS dall'abbinamento.
-  it.fails('K1 PC con l\'orologio avanti di 11 minuti: resta abbinato', async () => {
+  it('K1 PC con l\'orologio avanti di 11 minuti: resta abbinato', async () => {
     const w = world()
     const ctl = newCtl()
     const states: string[] = []

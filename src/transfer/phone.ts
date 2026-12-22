@@ -59,6 +59,10 @@ export class PhoneTransfer {
   private sent = false
   /** Invio partito ma esito sconosciuto (rete caduta): prima di riprovare si controlla il server. */
   private inFlight?: { transferId: string }
+  /** Un send() in corso: un secondo tocco su Invia non cambia lo stato (QA4 D1). */
+  private sending = false
+  /** Chiavi di un abbinamento con esito sconosciuto (risposta persa): il nuovo tentativo riusa le stesse (QA4 D3). */
+  private pendingPair?: { sessionId: string; keys: CryptoKeyPair; phonePub: Uint8Array }
   private previewHash = new Map<string, string>()
 
   constructor(deps: PhoneTransferDeps) {
@@ -118,15 +122,26 @@ export class PhoneTransfer {
     this.set('abbinamento')
     try {
       await importPublicKey(invite.pcPub) // punto valido sulla curva, altrimenti qr-non-valido
-      const keys = await generatePhoneKeys()
-      const phonePub = await exportPublicKey(keys.publicKey)
+      const retry = this.pendingPair?.sessionId === invite.sessionId ? this.pendingPair : undefined
+      const keys = retry?.keys ?? (await generatePhoneKeys())
+      const phonePub = retry?.phonePub ?? (await exportPublicKey(keys.publicKey))
+      this.pendingPair = { sessionId: invite.sessionId, keys, phonePub }
       const expiresAt = this.deps.now() + SESSION_TTL_MS
-      await this.deps.remote.createSession({
-        id: invite.sessionId,
-        pcSecretHash: invite.secretHash,
-        phonePub,
-        expiresAt: new Date(expiresAt).toISOString(),
-      })
+      try {
+        await this.deps.remote.createSession({
+          id: invite.sessionId,
+          pcSecretHash: invite.secretHash,
+          phonePub,
+          expiresAt: new Date(expiresAt).toISOString(),
+        })
+      } catch (e) {
+        // Risposta persa al tentativo precedente: la sessione esiste già, è nostra (RLS) e ha la nostra chiave
+        // (riusata). Se è ancora valida si prosegue; altrimenti l'errore resta.
+        if (!retry || asTransferError(e).code === 'rete-assente') throw e
+        const st = await this.deps.remote.phoneStatus(invite.sessionId).catch(() => null)
+        if (!st || st.revoked || Date.parse(st.expiresAt) <= this.deps.now()) throw e
+      }
+      this.pendingPair = undefined
       const code = await sasCode(invite.sessionId, invite.pcPub, phonePub)
       this.pairing = { invite, keys, phonePub, code, expiresAt }
       this.set('abbinato')
@@ -165,7 +180,16 @@ export class PhoneTransfer {
 
   /** Cifra e carica la nota. Una sola volta per collegamento (gia-inviata). */
   async send(visitId: string, sections?: readonly ClinicalSection[]): Promise<{ sentAt: string }> {
-    if (this.sent) throw new TransferError('gia-inviata')
+    if (this.sent || this.sending) throw new TransferError('gia-inviata')
+    this.sending = true
+    try {
+      return await this.sendOnce(visitId, sections)
+    } finally {
+      this.sending = false
+    }
+  }
+
+  private async sendOnce(visitId: string, sections?: readonly ClinicalSection[]): Promise<{ sentAt: string }> {
     const p = this.checkLive()
     const keys = p.keys
     if (!keys) throw new TransferError('sessione-revocata')

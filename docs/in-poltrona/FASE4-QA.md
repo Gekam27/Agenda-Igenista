@@ -101,10 +101,10 @@ revoca la sessione sul server: un telefono che invia dopo riceve `sessione-revoc
 
 | Insieme | Dove | Esito |
 |---|---|---|
-| QA logica (C, S, E, P, F, R, A, N, T, K, I) | `src/transfer/__qa4__/*.qa.test.ts` (node) | 106 passano + 2 `it.fails` = difetti aperti D1 e D2 |
+| QA logica (C, S, E, P, F, R, A, N, T, K, I) | `src/transfer/__qa4__/*.qa.test.ts` (node) | 108 passano (D1 e D2 corretti) |
 | QA pagina PC nel DOM (D1–D7) | `src/transfer/__qa4__/pcpage.qa.test.tsx` (jsdom) | 7/7 |
 | Due browser sullo stack locale (W1–W4) | `e2e/poltrona-trasferimento.spec.ts` | 4/4 (Chromium, due processi) |
-| Suite completa vitest | `npx vitest run` | tutte verdi; attesi solo i `it.fails` (S14 di review-sync-c + D1, D2) |
+| Suite completa vitest | `npx vitest run` | tutte verdi; atteso solo l'`it.fails` S14 di review-sync-c |
 
 Comandi:
 ```sh
@@ -121,7 +121,15 @@ La prova tra due browser avvia da sola lo stack (porte 54371–54373), costruisc
 - `parseInvite` con un valore non stringa lanciava `TypeError` invece di `qr-non-valido` — C6.
 - `fakeRemote.ts` con parameter properties rompeva `tsc -b` (`erasableSyntaxOnly`), quindi `npm run build`.
 
-### Difetti aperti (gravità)
+### Corretti dopo la revisione (integrazione finale)
+- **D1** — `send()` contemporanei: il secondo tocco viene rifiutato senza toccare lo stato (T1 ora è un test normale).
+- **D2** — PC con l'orologio sfasato: scadenza locale prudente, mai già passata per colpa dell'orologio; la scadenza vera
+  la impone il server (K1 ora è un test normale).
+- **D3** — risposta persa all'abbinamento: il nuovo tentativo riusa le stesse chiavi e, se la sessione esiste già ed è
+  nostra e valida, prosegue con lo stesso codice del PC (N2 ora lo richiede).
+- **D4** — la pagina di prova passa lo stato dell'approvazione (`approvalStatus`) anche per le visite reali.
+
+### Difetti aperti al momento della revisione (gravità) — D1–D4 poi corretti, vedi sopra
 - **D1 basso** — `phone.ts` `send`: due `send()` contemporanei (doppio tocco) → un solo trasferimento (giusto), ma
   il secondo fallisce con `gia-inviata` e riporta lo stato a `confermato` anche se la nota è partita; si corregge al
   `refresh` successivo (≤ 3 s nella pagina di prova, che disabilita comunque il pulsante). Test T1 (`it.fails`).

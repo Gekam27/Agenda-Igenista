@@ -11,7 +11,7 @@
 import { generatePcIdentity, openPayload, sasCode } from './crypto'
 import { equalBytes } from './encoding'
 import type { TransferRemote } from './remote'
-import { INVITE_TTL_MS, PC_NOTE_TTL_MS, PC_POLL_MS, TransferError, asTransferError, type PcState, type TransferPayload } from './types'
+import { INVITE_TTL_MS, PC_NOTE_TTL_MS, PC_POLL_MS, SESSION_TTL_MS, TransferError, asTransferError, type PcState, type TransferPayload } from './types'
 
 /** Un invito appena sostituito resta valido ancora per questo tempo. */
 export const INVITE_GRACE_MS = 30_000
@@ -207,7 +207,11 @@ export class PcReceiver {
       }
       const code = await sasCode(id.sessionId, id.pcPub, r.phonePub)
       if (gen !== this.generation) return
-      const expiresAt = Math.min(Date.parse(r.expiresAt) || 0, this.deps.now() + 15 * 60_000)
+      // Scadenza in tempo locale: l'orologio del PC può essere sfasato rispetto al server (QA4 D2). La scadenza vera la
+      // fa rispettare il server (poll → gone); qui un tetto prudente, mai una scadenza già passata per colpa dell'orologio.
+      const now = this.deps.now()
+      const srv = Date.parse(r.expiresAt) || 0
+      const expiresAt = srv > now ? Math.min(srv, now + SESSION_TTL_MS) : now + SESSION_TTL_MS
       this.paired = { ...id, phonePub: r.phonePub, code, expiresAt }
       // gli altri inviti non servono più: le loro chiavi si buttano
       this.identities = []

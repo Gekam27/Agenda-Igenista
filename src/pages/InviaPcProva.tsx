@@ -11,6 +11,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { store } from '../data'
 import type { ClinicalSection, Patient, Visit } from '../data/types'
+import { openChairComposer } from '../domain/chair/organize/composer'
+import { openChairPersistence } from '../domain/chair/persistence'
 import { formatDate } from '../domain/dates'
 import { fullName } from '../domain/patients'
 import { PhoneTransfer } from '../transfer/phone'
@@ -153,7 +155,14 @@ export function InviaPcProva({ remote: injected }: { remote?: TransferRemote } =
         const visit = await store.visits.get(id)
         const patient = visit && (await store.patients.get(visit.patientId))
         if (!visit || !patient) throw new TransferError('nota-non-approvata', 'Visita non trovata.')
-        return { visit, patient }
+        // Stato dell'approvazione (QA4 D4): una nota "da riapprovare" (appunti cambiati dopo l'approvazione) non parte.
+        const cp = await openChairPersistence(store)
+        try {
+          const status = await openChairComposer(cp, store).approvalStatus({ visitId: visit.id, patientId: visit.patientId })
+          return { visit, patient, status }
+        } finally {
+          cp.dispose()
+        }
       },
     })
     p.subscribe((s, e) => {
