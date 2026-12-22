@@ -27,7 +27,7 @@ const fmtTime = (ms: number) => new Date(ms).toLocaleTimeString('it-IT', { hour:
 
 const STATE_TEXT: Partial<Record<PhoneState, string>> = {
   inviata: 'Inviata. In attesa che il PC la ritiri.',
-  ritirata: 'Ritirata dal PC. (Non significa che qualcuno l’abbia letta.)',
+  ritirata: 'Ritirata dal PC: il PC l’ha scaricata e la sessione è chiusa.',
   scaduta: 'Collegamento scaduto. Sul server non resta niente da ritirare.',
   revocata: 'Collegamento chiuso. Una nota non ritirata è stata cancellata dal server.',
 }
