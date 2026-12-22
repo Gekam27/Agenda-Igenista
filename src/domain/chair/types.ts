@@ -71,6 +71,19 @@ export type ChairErrorCode =
    * bug). Solo come esito di deliverDictation: il testo torna alla UI, che deve mostrarlo (mai perderlo).
    */
   | 'errore-salvataggio'
+  /**
+   * Fase 2: il dispositivo è pieno (QuotaExceededError o errore di transazione equivalente). Nei comandi del
+   * manager lo stato NUOVO resta in memoria (`manager.hasPendingSave(visitId)`) e viene ritentato al comando
+   * successivo o con `manager.retryPending()`: nessun testo perso. Nelle bozze: niente è stato scritto.
+   */
+  | 'spazio-insufficiente'
+  /**
+   * Fase 2 (QA D1): la seduta è stata modificata in un'altra scheda e il comando non si può riapplicare in modo
+   * sicuro sullo stato nuovo (annulla/ripristina, riordino, scarta). Lo stato nuovo è già stato notificato; il
+   * comando va ripetuto dall'utente. Aggiunte, modifiche, cancellazioni, ripristini, riclassificazioni, pausa,
+   * ripresa e chiusura vengono invece riapplicati da soli.
+   */
+  | 'conflitto-scheda'
 
 export class ChairError extends Error {
   readonly code: ChairErrorCode

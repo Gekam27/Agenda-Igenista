@@ -32,6 +32,15 @@ import {
   toB64Url,
 } from './crypto/crypto'
 import { Vault, validateKdf, type AttemptState, type DeviceUnlock, type VaultRecord } from './crypto/vault'
+import {
+  CHAIR_STORES,
+  createChairLocal,
+  deletePatientChairIn,
+  deleteVisitChairIn,
+  reconcileChairIn,
+  type ChairDraftRow,
+  type ChairSessionRow,
+} from './chairLocal'
 
 /**
  * Database locale su IndexedDB, CIFRATO.
@@ -193,6 +202,8 @@ export class AgendaDB extends Dexie {
   graves!: Table<Grave, [string, string]>
   recovery!: Table<SnapshotHeader, string>
   recoveryRows!: Table<{ n?: number; snap: string; tbl: string; row: unknown }, number>
+  chairSessions!: Table<ChairSessionRow, string>
+  chairDrafts!: Table<ChairDraftRow, string>
 
   constructor(name: string) {
     super(name)
@@ -238,6 +249,9 @@ export class AgendaDB extends Dexie {
       recovery: 'id, seq',
       recoveryRows: '++n, snap, [snap+tbl]',
     })
+    // v8: In poltrona v2, Fase 2 — sedute e versioni di bozza (vedi chairLocal.ts). SOLO LOCALI e cifrate:
+    // mai sincronizzate, mai nei backup, mai nelle istantanee (LOCAL_ONLY_TABLES).
+    this.version(8).stores(CHAIR_STORES)
   }
 }
 
@@ -257,8 +271,14 @@ export type SnapshotReason = 'import' | 'cloud' | 'adopt' | 'undo'
 export const MAX_SNAPSHOTS = 2
 /** Dopo quanti giorni un'istantanea si cancella da sola. */
 export const SNAPSHOT_DAYS = 30
-/** Tabelle che non entrano in un'istantanea (le istantanee stesse). */
-const SNAPSHOT_EXCLUDED = ['recovery', 'recoveryRows']
+/**
+ * Tabelle cifrate SOLO LOCALI (In poltrona, Fase 2): mai nella coda della sincronizzazione (non sono in
+ * SYNC_TABLES), mai nei backup (non sono in ENCRYPTED_TABLES; un backup che le contiene le ignora), mai nelle
+ * istantanee (SNAPSHOT_EXCLUDED). Un annullamento di ripristino NON le riporta indietro.
+ */
+export const LOCAL_ONLY_TABLES = ['chairSessions', 'chairDrafts'] as const
+/** Tabelle che non entrano in un'istantanea (le istantanee stesse e le sedute In poltrona, solo locali). */
+const SNAPSHOT_EXCLUDED: readonly string[] = ['recovery', 'recoveryRows', ...LOCAL_ONLY_TABLES]
 
 /** Errori di spazio pieno durante una transazione (nessun dato è cambiato): InsufficientSpaceError. */
 export function spaceError(e: unknown): unknown {
@@ -707,9 +727,12 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     return false
   }
 
+  const chairLocal = createChairLocal({ db, vault, dbName })
+
   const store: AgendaStore = {
     db,
     vault,
+    chairLocal,
 
     studios: {
       async list(o) {
@@ -764,7 +787,10 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         const range = (t: Table<Row, string> | Table<PhotoRow, string>) =>
           t.where('[patientId+date]').between([id, MIN], [id, MAX], true, true)
         const tables = PATIENT_CHILD_TABLES
-        await db.transaction('rw', [db.patients, ...tables.map((t) => db[t]), db.outbox, db.conflicts, db.recovery, db.recoveryRows], async () => {
+        let chairGone: string[] = []
+        await db.transaction('rw', [db.patients, ...tables.map((t) => db[t]), db.outbox, db.conflicts, db.recovery, db.recoveryRows, db.chairSessions, db.chairDrafts], async () => {
+          // Sedute In poltrona e bozze del paziente (Fase 2): solo locali, si cancellano con lui.
+          chairGone = await deletePatientChairIn(db, id)
           // Cancellare un paziente lo toglie anche dalle istantanee locali (P4): un annullamento
           // di ripristino non lo riporta indietro (GDPR, cancellazione confermata).
           await purgePatientFromSnapshots(id)
@@ -803,6 +829,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           const lin = prev ? await lineIn('patients', id, prev) : lineage()
           await track('patients', id, nextStamp(prev?.updatedAt), { ...lin, children } as Lineage)
         })
+        if (chairGone.length) chairLocal.emitDeleted({ visitIds: chairGone })
         changed()
       },
     },
@@ -859,7 +886,17 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         return decodeAll<Visit>('visits', await db.visits.where('date').between(from, to, true, true).toArray())
       },
       save: (d) => saveIn<Visit>('visits', d),
-      remove: (id) => removeIn('visits', id),
+      async remove(id) {
+        // Come removeIn, più la seduta In poltrona e le bozze della visita (Fase 2), nella stessa transazione.
+        await db.transaction('rw', db.visits, db.outbox, db.chairSessions, db.chairDrafts, async () => {
+          const prev = await db.visits.get(id)
+          await db.visits.delete(id)
+          await track('visits', id, nextStamp(prev?.updatedAt), prev ? await lineIn('visits', id, prev) : undefined)
+          await deleteVisitChairIn(db, id)
+        })
+        chairLocal.emitDeleted({ visitIds: [id] })
+        changed()
+      },
     },
 
     photos: {
@@ -1101,6 +1138,9 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           aad('backup', file.exportedAt),
         )
         temp.lock()
+        // Le sedute In poltrona non entrano mai in un backup: se un file le contiene (manomesso o di un'app
+        // diversa) si ignorano, senza scriverle.
+        for (const t of LOCAL_ONLY_TABLES) delete tables[t]
         // Un backup fatto da una versione più nuova può avere tabelle che questa non
         // conosce: ripristinarlo le perderebbe in silenzio. Meglio fermarsi.
         const unknown = Object.keys(tables).filter((t) => t !== 'settings' && !ENCRYPTED_TABLES.includes(t) && (tables[t]?.length ?? 0) > 0)
@@ -1113,6 +1153,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           }
         }
         if (!o?.withoutSnapshot) await checkSnapshotSpace()
+        let chairGone: string[] = []
         await db.transaction('rw', db.tables, async () => {
           // Prima di sostituire: istantanea dello stato attuale, nella stessa transazione.
           const linkAfter = newId()
@@ -1138,9 +1179,13 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           const { passkeys: _passkeys, ...vaultRec } = rec
           await db.vault.put(vaultRec)
           if (device?.requireUnlock) await db.table('vault').put({ id: 'device', requireUnlock: true })
+          // Sedute In poltrona (non toccate dal ripristino): restano solo quelle della stessa agenda il cui
+          // paziente esiste nel backup; le altre (altra agenda, pazienti non più presenti) si cancellano.
+          chairGone = await reconcileChairIn(db, { orphans: true })
         }).catch((e) => {
           throw spaceError(e)
         })
+        if (chairGone.length) chairLocal.emitDeleted({ visitIds: chairGone })
         vault.lock()
         if ('passphrase' in secret) await vault.unlock(secret.passphrase)
         else await vault.unlock(secret.newPassphrase)
@@ -1157,6 +1202,9 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
               // Operazione automatica: le istantanee esistenti restano sempre.
               if (protect) await snapshotIn(o!.snapshot!)
               await Promise.all(snapshotTables().map((t) => t.clear()))
+              // I dati locali vengono sostituiti (altra agenda): anche le sedute In poltrona, che non entrano
+              // nell'istantanea (un annullamento non le riporta).
+              await Promise.all(LOCAL_ONLY_TABLES.map((t) => db.table(t).clear()))
             } else {
               // "Cancella tutto" chiesto dall'utente: anche le istantanee.
               await Promise.all(db.tables.map((t) => t.clear()))
@@ -1165,6 +1213,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           .catch((e) => {
             throw spaceError(e)
           })
+        chairLocal.emitDeleted({ all: true })
         vault.lock()
         changed()
       },
@@ -1181,6 +1230,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       async undoRestore(id) {
         if (!(await db.recovery.get(id))) throw new Error('Copia di sicurezza non trovata (forse scaduta).')
         await checkSnapshotSpace()
+        let chairGone: string[] = []
         await db
           .transaction('rw', db.tables, async () => {
             const header = await db.recovery.get(id)
@@ -1198,6 +1248,9 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
               const rows = await db.recoveryRows.where('[snap+tbl]').equals([id, t.name]).toArray()
               for (let i = 0; i < rows.length; i += CHUNK) await t.bulkPut(rows.slice(i, i + CHUNK).map((r) => r.row))
             }
+            // Sedute In poltrona: non sono nell'istantanea e restano come sono, tranne quelle di un'altra agenda
+            // o di pazienti che dopo l'annullamento non esistono più.
+            chairGone = await reconcileChairIn(db, { orphans: true })
             const meta = (await db.syncMeta.get('sync')) as Meta | undefined
             if (meta) {
               if (!before || before.userId !== meta.userId) {
@@ -1219,6 +1272,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           .catch((e) => {
             throw spaceError(e)
           })
+        if (chairGone.length) chairLocal.emitDeleted({ visitIds: chairGone })
         vault.lock()
         changed()
       },
