@@ -178,3 +178,96 @@ browser indipendenti** (due processi Chromium separati) con Playwright, solo dat
 3. **QA indipendente**: test scritti dal contratto prima di leggere il codice (avversari: QR alterato, chiave
    sostituita, codice diverso, replay, doppio ritiro, scadenze, revoca, rete assente, chiusura a metà, personali),
    prova tra due browser sullo stack locale, revisione finale.
+
+## Privacy e sessioni (agente 2)
+
+### Modello delle minacce (modalità A)
+
+Ridotto dall'annesso §6 alla sola modalità A (niente Realtime, niente sessioni lunghe).
+
+| # | Minaccia | Contromisura (dove) | Residuo |
+|---|---|---|---|
+| 1 | Server curioso o compromesso legge la nota | HPKE end-to-end: la chiave privata del PC non lascia la sua memoria, `pcPub` va solo nel QR (crypto.ts). Il DB ha solo testo cifrato e metadati (0015, colonne verificate dal test `18_poltrona`) | Orari, dimensione, IP |
+| 2 | Il server sostituisce la chiave del telefono | Codice di 6 cifre su telefono e PC; il server non conosce `pcPub` | Serve che la persona confronti il codice |
+| 3 | QR di un altro PC (foto, pagina falsa) | Scanner nell'app, etichetta + codice + conferma esplicita della postazione, QR valido 2 minuti | Distrazione |
+| 4 | Abuso delle RPC anonime (enumerazione, DoS, riempimento) | Il PC non crea righe; `sessionId` e segreto casuali (122/128 bit); 5 segreti sbagliati → revoca; ≤ 3 sessioni attive, ≤ 300 abbinamenti e ≤ 300 invii al giorno per utente (contatori che sopravvivono al ritiro), testo cifrato ≤ 64 KB, una sola nota per sessione, `seq` = 1 | Chi conosce il `sessionId` (lo vede sul QR) può far revocare la sessione con 5 tentativi: si ricomincia |
+| 5 | Replay, nota spostata tra sessioni, secondo invio | AAD con `sessionId`, `transferId`, `seq`; ritiro con `delete … returning` (lettura unica); `sent_at`/`taken_at` impediscono un secondo invio | — |
+| 6 | Il telefono forza campi del server | Il trigger decide `created_at`, `revoked`, `pc_failures`, `sent_at`, `taken_at`, `mode`; scadenza ridotta a ≤ 15 minuti; il telefono può modificare solo `revoked` e una revoca non si annulla | — |
+| 7 | Accesso con un solo fattore o da un altro utente | RLS owner + `aal = aal2` su tabelle e `poltrona_phone_status` (security invoker); anon senza permessi sulle tabelle | — |
+| 8 | Contenuto rimasto sul PC | Pagina `pc.html` senza service worker (fuori dalla precache, `stopImmediatePropagation` per le sue richieste in `src/sw/sw.ts`), senza manifest, senza storage (guardia sugli import `src/transfer/testing/isolation.ts` + controllo del codice compilato `scripts/check-pc-bundle.mjs` in `npm run build`), cancellazione su `pagehide`, ricarica pulita su `pageshow` persistente, nota fuori dal DOM finché non si clicca, scomparsa dopo 5 minuti | Dump di memoria, swap del sistema operativo; GitHub Pages non permette `Cache-Control: no-store` (la pagina è statica e senza dati) |
+| 9 | Personali sul PC | `buildTransferPayload` legge SOLO `Visit.approvedNote`; rifiuta (mai filtra in silenzio) note con sezioni non cliniche, testo incoerente o hash sbagliato; `nota-cambiata` se `Visit.notes` diverge; forma esatta ricontrollata prima di cifrare e dopo la decifratura (`validateTransferPayload`); guardia degli import: `src/transfer`/`src/pc` non leggono sedute, bozze, manager, persistenza | — |
+| 10 | Clickjacking | Rifiuto in un iframe (`top !== self`); `frame-ancestors 'none'` nell'intestazione con il dominio dedicato | — |
+| 11 | Il PC accede all'account | La pagina PC non importa supabase-js, Dexie, sincronizzazione o piattaforma; solo `fetch` POST anonimo alle tre RPC | — |
+| 12 | Log con contenuti | Segreto e id solo nel corpo POST; nessun testo in chiaro sul server; lo stack locale registra i percorsi e la prova verifica che non contengano id o segreti | IP e orari nei log di Supabase |
+
+### Cosa vede il server
+
+- `poltrona_sessions`: id, proprietario, `mode` = 'A', impronta di 16 byte del segreto del PC, chiave pubblica del telefono
+  (65 byte), orari (creazione, scadenza, ultimo poll del PC, invio, ritiro), revoca, errori del segreto. **Nessuna**
+  etichetta della postazione, nessun nome, nessun testo.
+- `poltrona_transfers`: id, sessione, proprietario, `seq`, orari, testo cifrato (≤ 64 KB).
+- `poltrona_usage`: per utente e giorno, numero di abbinamenti e di invii (solo numeri).
+- Log della piattaforma: IP, orari, percorso `/rest/v1/rpc/poltrona_pc_*` (mai il corpo).
+
+### Conservazione
+
+- Nota cifrata: cancellata **al ritiro** (`delete … returning`), alla **revoca** (telefono, 5 errori, "Chiudi" dal PC) o
+  alla scadenza della sessione (≤ 15 minuti; la pulizia la toglie al più tardi un'ora dopo).
+- Sessione: cancellata un'ora dopo la scadenza (pulizia a ogni nuova sessione e, su Supabase, `pg_cron` ogni 10 minuti).
+- Contatori giornalieri: 2 giorni.
+- WAL e backup giornalieri di Supabase (ed eventuale PITR) possono contenere **testo cifrato** fino alla rotazione: è
+  illeggibile senza la chiave privata del PC, che è esistita solo nella memoria della pagina. Da scrivere così
+  nell'informativa, mai "cancellato da ogni parte".
+
+### Cosa non si può garantire (la UI non deve prometterlo)
+
+- **Appunti di sistema**: dopo "Copia" il testo può restare nella cronologia (Win+V), passare ad altri dispositivi
+  (cronologia tra dispositivi di Windows, Appunti universali Apple) o essere letto da altri programmi.
+- **Software clinico**: da quando la nota è incollata, la conserva il gestionale dello studio con le sue regole.
+- **Schermate, fotografie dello schermo, controllo remoto** (TeamViewer e simili), estensioni del browser, programmi di
+  monitoraggio: il PC dello studio è un ambiente non fidato.
+- **Ritirata ≠ letta**: il telefono può dire solo "ritirata dal PC".
+- Lo stato "revocata" sul PC arriva al poll successivo (≤ 2 s se la pagina è aperta e la rete c'è).
+
+### Formati per chi implementa (0015)
+
+- Errori dei trigger: il messaggio è il `TransferErrorCode` (`troppe-postazioni`, `sessione-scaduta`, `sessione-revocata`,
+  `gia-inviata`, `troppo-grande`, `qr-non-valido`); i vincoli di tabella (testo < 20 caratteri, `seq` ≠ 1, id doppio)
+  danno errori Postgres generici → `errore-server`.
+- `bytea` in ingresso via PostgREST come `"\x<esadecimale>"`; `phone_pub` in uscita da `poltrona_pc_poll` in base64
+  standard **senza a capo**.
+- Telefono: `insert` su `poltrona_sessions`/`poltrona_transfers` (con `Prefer: return=minimal`, il predefinito di
+  supabase-js), revoca con `update … set revoked = true`, stato con la RPC `poltrona_phone_status(p_session)` (null se
+  la sessione non è dell'utente o se l'accesso è aal1).
+- Server finto `src/transfer/fakeRemote.ts`: stessa semantica (prove gemelle `fakeRemote.test.ts` ↔ `18_poltrona.sql`).
+
+### Applicare la 0015 a mano (Mario, più avanti — NON ancora)
+
+Nessuno l'ha applicata. Va fatta solo dopo l'approvazione della PR della Fase 4, con la CI verde (job `database`).
+
+1. **Prima**: Supabase → Database → Backups: annota l'ultimo backup giornaliero. Verifica che nessuna tabella
+   `poltrona_*` esista già (Table Editor).
+2. **Prova in locale** (facoltativa, sul Mac): `brew install postgresql@16 postgrest`, poi
+   `supabase/tests/run.sh` con un Postgres locale (vedi l'intestazione dello script) e `node e2e/poltrona-stack/stack.mjs`.
+3. Supabase → SQL Editor → "New query": incolla **tutto** il file `supabase/migrations/0015_poltrona_pc.sql` e premi
+   "Run" una volta. Lo script si può rieseguire senza danni.
+4. **Controlli** (stesso SQL Editor):
+   ```sql
+   select relname, relrowsecurity from pg_class where relname like 'poltrona_%' and relkind = 'r';   -- 3 righe, tutte true
+   select has_table_privilege('anon', 'public.poltrona_sessions', 'select');                           -- false
+   select has_function_privilege('anon', 'public.poltrona_pc_poll(uuid,text)', 'execute');              -- true
+   select has_function_privilege('anon', 'public.poltrona_check(uuid,text)', 'execute');                -- false
+   select jobname, schedule from cron.job where jobname = 'poltrona-pulizia';                          -- */10 * * * *
+   select public.poltrona_pc_poll(gen_random_uuid(), 'qualsiasi-segreto-xx');                          -- {"status": "waiting"}
+   ```
+5. Nessuna modifica a Realtime, Auth, Storage, CSP o `min_protocol`: la CSP dell'app ha già l'origine Supabase in
+   `connect-src` e la pagina PC usa la stessa.
+6. **Tornare indietro** (se serve): nell'SQL Editor
+   ```sql
+   select cron.unschedule('poltrona-pulizia') where exists (select 1 from cron.job where jobname = 'poltrona-pulizia');
+   drop function if exists public.poltrona_pc_poll(uuid, text), public.poltrona_pc_take(uuid, text, uuid),
+     public.poltrona_pc_end(uuid, text), public.poltrona_phone_status(uuid), public.poltrona_check(uuid, text);
+   drop table if exists public.poltrona_transfers, public.poltrona_sessions, public.poltrona_usage;
+   drop function if exists public.poltrona_guard(), public.poltrona_on_revoke();
+   ```
+   Le altre tabelle dell'app non dipendono da queste: l'app continua a funzionare (il trasferimento al PC no).
