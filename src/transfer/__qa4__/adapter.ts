@@ -62,6 +62,8 @@ export interface QaApi {
   PhoneTransfer: new (deps: Obj) => Obj
   PcReceiver: new (deps: Obj) => Obj
   makeServer(clock: Clock): QaServer
+  /** true se payload.ts esiste (altrimenti il banco passa un costruttore provvisorio, vedi harness.ts). */
+  hasPayload: boolean
   /** Invito corrente del PC (A6). */
   currentInvite(pc: Obj): string | undefined
 }
@@ -110,6 +112,7 @@ export async function loadQa(): Promise<QaApi> {
       return must(pc?.PcReceiver, 'PcReceiver')
     },
     makeServer,
+    hasPayload: typeof payload?.buildTransferPayload === 'function',
     currentInvite: (p) => p.inviteText ?? p.invite?.inviteText ?? p.currentInvite,
   }
   return cached

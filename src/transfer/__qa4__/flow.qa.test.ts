@@ -188,7 +188,9 @@ describe('QA4-F flusso', () => {
     expect(now).not.toBe(inviteText)
     const sessions = new Set(P.ctl.log.filter((e) => e.method === 'pcPoll').map((e) => e.args[0]))
     expect(sessions.size).toBe(2)
-    // il vecchio invito, letto ora dal telefono, non porta a un abbinamento
+    // Il PC interroga ancora il vecchio invito per un breve periodo di grazia (scelta dell'Agente 1,
+    // INVITE_GRACE_MS = 30 s, annotata in FASE4-QA.md). Passata la grazia il vecchio invito non porta a un abbinamento.
+    await w.timers.tick(35_000)
     const F = w.phone()
     const code = await errCode(async () => {
       const inv = F.phone.parseQr(inviteText)

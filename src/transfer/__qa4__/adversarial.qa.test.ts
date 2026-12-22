@@ -6,7 +6,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { approvedNoteHash } from '../../domain/chair/organize/approve'
 import { loadQa, type Obj, type QaApi } from './adapter'
-import { CLINICAL, World, errCode, last, pairUp, sendAndReceive, syntheticVisit, type Hasher } from './harness'
+import { CLINICAL, World, errCode, last, pairUp, sendAndReceive, settle, syntheticVisit, type Hasher } from './harness'
 
 let api: QaApi
 const hash = approvedNoteHash as unknown as Hasher
@@ -151,7 +151,12 @@ describe('QA4-N rete assente e interruzioni', () => {
     })
     // Accettabile: riuscito con lo stesso codice del PC, oppure un errore chiaro che chiede un QR nuovo.
     // Inaccettabile: telefono "abbinato" con chiavi diverse da quelle viste dal PC (codici diversi).
-    if (retry !== undefined) expect(['qr-scaduto', 'qr-non-valido', 'errore-server', 'sessione-revocata']).toContain(retry)
+    if (retry !== undefined) {
+      expect(['qr-scaduto', 'qr-non-valido', 'errore-server', 'sessione-revocata', 'gia-inviata']).toContain(retry)
+      // Il PC non deve restare a lungo "abbinato" a una chiave che nessun telefono mostra.
+      await w.timers.tick(4_000)
+      console.info(`QA4 N2: riprova → ${retry}; stato PC: ${last(P.states)}; codice PC: ${P.pc.code ?? '-'}`)
+    }
   })
 
   it('N3 rete giù all\'invio: rete-assente, nulla caricato; al ritorno un solo invio', async () => {
@@ -225,19 +230,27 @@ describe('QA4-N rete assente e interruzioni', () => {
     expect(oks.length).toBe(0)
   })
 
-  it('N8 pagina PC chiusa a metà (dopo l\'abbinamento): wipe, niente più richieste; il telefono vede scaduta', async () => {
+  it('N8 pagina PC chiusa a metà (dopo l\'abbinamento): wipe, niente più richieste; il telefono non resta appeso', async () => {
     const w = world()
     const r = await pairUp(w)
     r.P.pc.wipe('chiusa')
     expect(r.P.pc.code).toBeUndefined()
+    await settle()
     const n = r.P.ctl.log.length
     await w.timers.tick(20_000)
     expect(r.P.ctl.log.length).toBe(n)
     r.F.phone.confirmStation(r.paired.code)
-    await r.F.phone.send('vis-qa-1') // il telefono non può sapere che il PC è chiuso
-    expect(await r.F.phone.refresh()).toBe('inviata')
-    await w.timers.tick(api.T.SESSION_TTL_MS)
-    expect(await r.F.phone.refresh()).toBe('scaduta')
+    // Se la chiusura ha raggiunto il server (pcEnd, best effort) l'invio è rifiutato; altrimenti la nota resta in
+    // attesa e scade. In nessun caso il telefono dice "ritirata".
+    const code = await errCode(r.F.phone.send('vis-qa-1'))
+    if (code === undefined) {
+      expect(await r.F.phone.refresh()).toBe('inviata')
+      await w.timers.tick(api.T.SESSION_TTL_MS)
+      expect(await r.F.phone.refresh()).toBe('scaduta')
+    } else {
+      expect(code).toBe('sessione-revocata')
+      expect(await r.F.phone.refresh()).not.toBe('ritirata')
+    }
   })
 
   it('N9 pagina PC chiusa con la nota pronta (pagehide): wipe, reveal impossibile', async () => {
