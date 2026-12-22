@@ -26,7 +26,8 @@ interface Stack {
   stop(): Promise<void>
 }
 
-const enabled = process.env.POLTRONA_STACK === '1'
+const nodeEnv = (globalThis as unknown as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {}
+const enabled = nodeEnv.POLTRONA_STACK === '1'
 const PERSONAL = 'MARCATORE-PERSONALE-STACK'
 let stack: Stack
 
@@ -77,7 +78,7 @@ describe.skipIf(!enabled)('stack locale: telefono e PC veri su PostgREST + 0015'
   beforeAll(async () => {
     const path = '../../e2e/poltrona-stack/stack.mjs'
     const mod = (await import(/* @vite-ignore */ path)) as { startStack(o: object): Promise<Stack> }
-    process.env.POLTRONA_STACK_QUIET = '1'
+    nodeEnv.POLTRONA_STACK_QUIET = '1'
     stack = await mod.startStack({ port: 54341, pgrstPort: 54342, pgPort: 54343 })
   }, 120_000)
   afterAll(async () => stack?.stop())
