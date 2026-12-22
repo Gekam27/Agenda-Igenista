@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { Patient, Visit } from '../data/types'
 import { PcReceiver, INVITE_GRACE_MS, MAX_INVITE_ROUNDS } from './pc'
 import { PhoneTransfer, type BuildPayload } from './phone'
-import { memoryRemote } from './testRemote'
+import { createFakeRemote } from './fakeRemote'
+import type { TransferRemote } from './remote'
 import { INVITE_TTL_MS, PC_NOTE_TTL_MS, SESSION_TTL_MS, TransferError, type ClinicalSection, type TransferPayload } from './types'
 
 // dati sintetici
@@ -42,13 +43,13 @@ const build: BuildPayload = ({ visit: v, patient: p, sections, now }) => {
 
 let t = 1_000_000
 const now = () => t
-let mem: ReturnType<typeof memoryRemote>
+let mem: ReturnType<typeof createFakeRemote> & { phoneRemote: TransferRemote }
 let currentVisit: Visit
 
 function makePhone() {
   let n = 0
   return new PhoneTransfer({
-    remote: mem.remote,
+    remote: mem.phoneRemote,
     now,
     newId: () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`,
     loadVisit: async () => ({ visit: currentVisit, patient }),
@@ -56,7 +57,7 @@ function makePhone() {
   })
 }
 function makePc() {
-  return new PcReceiver({ remote: mem.remote, now, setTimer: () => 0, clearTimer: () => {} })
+  return new PcReceiver({ remote: mem.pc, now, setTimer: () => 0, clearTimer: () => {} })
 }
 async function errCode(p: Promise<unknown> | (() => unknown)): Promise<string> {
   try {
@@ -78,7 +79,8 @@ async function pairBoth() {
 
 beforeEach(() => {
   t = 1_000_000
-  mem = memoryRemote(now)
+  mem = Object.assign(createFakeRemote({ now }), { phoneRemote: undefined as unknown as TransferRemote })
+  mem.phoneRemote = mem.remote
   currentVisit = visit
 })
 
@@ -99,12 +101,12 @@ describe('flusso completo', () => {
     expect(phone.state).toBe('inviata')
     expect(await errCode(phone.send('v1'))).toBe('gia-inviata')
     // il server vede solo testo cifrato
-    const ct = [...mem.transfers.values()][0].ciphertext
+    const ct = [...mem.server.admin.transfers.values()][0].ciphertext
     expect(ct).not.toMatch(/sintetico|Filo/)
     await pc.tick()
     expect(pc.state).toBe('nota-pronta')
-    expect(mem.transfers.size).toBe(0)
-    expect(mem.sessions.get(phone.sessionId!)!.revoked).toBe(true) // end dopo il ritiro
+    expect(mem.server.admin.transfers.size).toBe(0)
+    expect(mem.server.admin.sessions.get(phone.sessionId!)!.revoked).toBe(true) // end dopo il ritiro
     const note: TransferPayload = pc.reveal()
     expect(pc.state).toBe('nota-mostrata')
     expect(note.sections).toHaveLength(1)
@@ -160,7 +162,7 @@ describe('revoca, scadenze, errori', () => {
     await phone.send('v1')
     await phone.revoke()
     expect(phone.state).toBe('revocata')
-    expect(mem.transfers.size).toBe(0)
+    expect(mem.server.admin.transfers.size).toBe(0)
     await pc.tick()
     expect(pc.state).toBe('revocata')
     expect(pc.code).toBeUndefined()
@@ -236,24 +238,44 @@ describe('revoca, scadenze, errori', () => {
   it('rete assente durante l’invio: niente doppio invio, riprova verificando il server', async () => {
     const { pc, phone, info } = await pairBoth()
     phone.confirmStation(info.code)
-    mem.setOffline(true)
+    mem.server.setOffline(true)
     expect(await errCode(phone.send('v1'))).toBe('rete-assente')
     expect(phone.state).toBe('confermato')
-    mem.setOffline(false)
+    mem.server.setOffline(false)
     await phone.send('v1')
     expect(phone.state).toBe('inviata')
-    expect(mem.transfers.size).toBe(1)
+    expect(mem.server.admin.transfers.size).toBe(1)
+    await pc.tick()
+    expect(pc.state).toBe('nota-pronta')
+  })
+
+  it('risposta persa dopo un invio riuscito: il telefono non rimanda la nota', async () => {
+    const { pc, phone, info } = await pairBoth()
+    phone.confirmStation(info.code)
+    const real = mem.remote
+    let lose = true
+    mem.phoneRemote = { ...real, phoneStatus: real.phoneStatus.bind(real), putTransfer: async (r) => {
+      await real.putTransfer(r)
+      if (lose) throw new TypeError('Failed to fetch')
+    } }
+    const phone2 = phone as unknown as { deps: { remote: TransferRemote } }
+    phone2.deps.remote = mem.phoneRemote
+    expect(await errCode(phone.send('v1'))).toBe('rete-assente')
+    lose = false
+    expect(await errCode(phone.send('v1'))).toBe('gia-inviata')
+    expect(phone.state).toBe('inviata')
+    expect(mem.server.admin.transfers.size).toBe(1)
     await pc.tick()
     expect(pc.state).toBe('nota-pronta')
   })
 
   it('rete assente sul PC: lo stato resta, l’errore si segnala e sparisce al ritorno della rete', async () => {
     const { pc } = await pairBoth()
-    mem.setOffline(true)
+    mem.server.setOffline(true)
     await pc.tick()
     expect(pc.state).toBe('abbinato')
     expect(pc.error?.code).toBe('rete-assente')
-    mem.setOffline(false)
+    mem.server.setOffline(false)
     await pc.tick()
     expect(pc.error).toBeUndefined()
   })
@@ -261,7 +283,7 @@ describe('revoca, scadenze, errori', () => {
   it('chiave del telefono sostituita sul server: codici diversi, decifratura fallita', async () => {
     const { pc, phone, info } = await pairBoth()
     // un attaccante sostituisce phone_pub: il PC calcola un codice diverso
-    const s = mem.sessions.get(phone.sessionId!)!
+    const s = mem.server.admin.sessions.get(phone.sessionId!)!
     const pc2 = makePc()
     expect(pc2).toBeDefined()
     phone.confirmStation(info.code)
