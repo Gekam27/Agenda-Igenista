@@ -75,6 +75,8 @@ const headers = (policy: string) => `/*
 export default defineConfig(({ mode }) => (checkEnvironment(mode), {
   base: './',
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
+  // Secondo ingresso: pagina PC per ricevere la nota (In poltrona, Fase 4). Fuori dal service worker.
+  build: { rollupOptions: { input: { main: 'index.html', pc: 'pc.html' } } },
   plugins: [
     react(),
     {
@@ -95,7 +97,8 @@ export default defineConfig(({ mode }) => (checkEnvironment(mode), {
       filename: 'sw.ts',
       registerType: 'autoUpdate',
       injectRegister: false,
-      injectManifest: { globPatterns: ['**/*.{js,css,html,svg,png,woff2}'] },
+      // pc.html e i suoi file non vanno nella cache del service worker (pagina senza stato, sempre dalla rete).
+      injectManifest: { globPatterns: ['**/*.{js,css,html,svg,png,woff2}'], globIgnores: ['pc.html', 'assets/pc-*'] },
       manifest: {
         name: appName(mode),
         short_name: mode === 'prova' ? 'Agenda PROVA' : 'Agenda',
