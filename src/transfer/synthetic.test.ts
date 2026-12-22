@@ -15,5 +15,7 @@ describe('nota sintetica di prova', () => {
     expect(p.patient).toEqual({ initials: 'P.S.', birthDate: '1980-01-01' })
     expect(p.sections.length).toBeGreaterThanOrEqual(3)
     expect(JSON.stringify(p)).toMatch(/18%/)
+    // l'originale della riga normalizzata resta nella nota approvata (decisione di Mario)
+    expect(visit.approvedNote!.originals).toContainEqual({ section: 'indici', line: 'Indice di placca 18%', original: 'indice di placca diciotto per cento' })
   })
 })
