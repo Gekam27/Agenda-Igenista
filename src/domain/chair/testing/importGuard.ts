@@ -53,6 +53,14 @@ export const KNOWN_CHAIR_FILES: readonly string[] = [
 /** Bersagli in src/domain/chair importabili da chiunque (senza estensione): non contengono appunti. */
 export const PUBLIC_CHAIR_TARGETS: readonly string[] = ['types', 'dictation', 'testing/fakeRecognizer']
 
+/**
+ * Fase 4 (trasferimento al PC): i file in src/transfer/ e src/pc/ possono importare SOLO questi moduli in più, che
+ * leggono la nota APPROVATA (mai la seduta, le bozze o gli appunti personali). Sedute, bozze, manager, persistenza
+ * e il resto del motore restano vietati. La guardia più stretta della pagina PC è in src/transfer/testing/isolation.ts.
+ */
+export const TRANSFER_CHAIR_TARGETS: readonly string[] = ['organize/types', 'organize/approve', 'organize/outputs']
+const TRANSFER_DIRS = /^\/src\/(transfer|pc)\//
+
 /** Identificatori che fuori dal motore indicano una lettura diretta degli appunti. */
 export const FORBIDDEN_IDENTIFIERS: readonly string[] = [
   'activeSegments',
@@ -105,11 +113,13 @@ export function resolveSpecifier(from: string, spec: string): string | undefined
 }
 
 /** true se il percorso risolto (senza estensione) è un bersaglio vietato dentro src/domain/chair. */
-function isRestricted(resolved: string): boolean {
+function isRestricted(resolved: string, from = ''): boolean {
   const base = CHAIR.slice(0, -1)
   if (resolved === base) return true // index della cartella
   if (!resolved.startsWith(CHAIR)) return false
-  return !PUBLIC_CHAIR_TARGETS.includes(resolved.slice(CHAIR.length))
+  const target = resolved.slice(CHAIR.length)
+  if (TRANSFER_DIRS.test(from) && TRANSFER_CHAIR_TARGETS.includes(target)) return false
+  return !PUBLIC_CHAIR_TARGETS.includes(target)
 }
 
 /** Glob con caratteri jolly: vietato se la parte fissa cade in src/domain/chair (o la contiene). */
@@ -141,7 +151,7 @@ function checkFile(file: string, raw: string): string[] {
   for (const re of PATTERNS) {
     for (const m of src.matchAll(re)) {
       const r = resolveSpecifier(file, m[1])
-      if (r && isRestricted(r)) reasons.push(`importa ${m[1]}`)
+      if (r && isRestricted(r, file)) reasons.push(`importa ${m[1]}`)
     }
   }
   for (const m of src.matchAll(GLOB)) {
@@ -153,7 +163,9 @@ function checkFile(file: string, raw: string): string[] {
   }
   if (DYNAMIC_NON_LITERAL.test(src)) reasons.push('import() con argomento non letterale')
   DYNAMIC_NON_LITERAL.lastIndex = 0
+  const transfer = TRANSFER_DIRS.test(file)
   for (const m of src.matchAll(STRING_LIT)) {
+    if (transfer && /domain\/chair\/organize\/(types|approve|outputs)(\.\w+)?$/.test(m[2])) continue
     if (/domain\/chair\b/.test(m[2]) && !/domain\/chair\/(types|dictation|testing\/fakeRecognizer)(\.\w+)?$/.test(m[2])) {
       if (!reasons.some((x) => x.includes(m[2]))) reasons.push(`stringa che nomina ${m[2]}`)
     }
