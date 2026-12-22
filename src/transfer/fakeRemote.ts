@@ -84,6 +84,7 @@ export class FakeTransferServer {
   private failures: { method: Method | '*'; code: TransferErrorCode }[] = []
 
   readonly now: () => number
+
   constructor(now: () => number = () => Date.now()) {
     this.now = now
   }
@@ -171,6 +172,7 @@ export class FakeTransferServer {
 class FakeClient implements TransferRemote {
   private readonly srv: FakeTransferServer
   private readonly user?: FakeUser
+
   constructor(srv: FakeTransferServer, user?: FakeUser) {
     this.srv = srv
     this.user = user

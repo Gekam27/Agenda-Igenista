@@ -64,10 +64,11 @@ describe('vincoli della missione', () => {
     expect(LEGACY_BLOB_WRITE).toBe(true)
   })
 
-  it('nessuna nuova migrazione SQL (nessuna modifica diretta a Supabase)', () => {
+  it('nessuna nuova migrazione SQL oltre la 0015 della Fase 4 (preparata, NON applicata a Supabase)', () => {
     const sql = Object.keys(import.meta.glob('/supabase/migrations/*.sql', { query: '?raw', import: 'default' }))
-    expect(sql).toHaveLength(14)
+    expect(sql).toHaveLength(15)
     expect(sql.some((f) => f.includes('0014_protocollo_sincronizzazione'))).toBe(true)
+    expect(sql.some((f) => f.includes('0015_poltrona_pc'))).toBe(true)
   })
 
   it('le tabelle sincronizzate sono quelle di prima (le tabelle della seduta non ci sono)', () => {
