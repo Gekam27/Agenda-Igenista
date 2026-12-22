@@ -50,7 +50,7 @@ async function setup() {
 }
 
 describe('Fase 2: la sincronizzazione non tocca le sedute', () => {
-  it('le tabelle solo locali non sono tra quelle sincronizzate', () => {
+  it('le tabelle solo locali non sono tra quelle sincronizzate (la sync le tocca solo per cancellare la seduta di una visita cancellata altrove)', () => {
     for (const t of LOCAL_ONLY_TABLES) expect(SYNC_TABLES).not.toContain(t)
   })
 
@@ -94,6 +94,25 @@ describe('Fase 2: la sincronizzazione non tocca le sedute', () => {
     expect((await cp2.manager.list()).map((s) => s.patientId)).toEqual([q.id])
     expect(await a.store.db.chairSessions.get(`v-${p.firstName}`)).toBeUndefined()
     expect(await a.store.db.chairDrafts.where('patientId').equals(p.id).count()).toBe(0)
+    expect(chairInCloud(cloud)).toEqual([])
+  })
+
+  it('visita cancellata su un altro telefono: seduta e bozze locali di quella visita cancellate, le altre restano', async () => {
+    const { cloud, a, b, p, cp } = await setup()
+    const v = await a.store.visits.save({ ...VISIT, patientId: p.id, notes: '' } as never)
+    const ref = { visitId: v.id, patientId: p.id }
+    await cp.manager.start(ref.visitId, ref.patientId)
+    await cp.manager.segments.add(ref, { text: 'seduta della visita', source: 'tastiera' })
+    await cp.drafts.save(ref, { status: 'bozza', payload: 1 })
+    await syncAll(cloud, [a, b])
+    await b.store.visits.remove(v.id)
+    await syncAll(cloud, [b, a])
+    expect(await a.store.visits.get(v.id)).toBeUndefined()
+    expect(await a.store.db.chairSessions.get(v.id)).toBeUndefined()
+    expect(await a.store.db.chairDrafts.where('visitId').equals(v.id).count()).toBe(0)
+    expect(await a.store.chairLocal.count()).toEqual({ sessions: 2, drafts: 2 })
+    // Uno stato tardivo della scheda non la ricrea (seduta sparita dal disco).
+    await expect(cp.manager.segments.add(ref, { text: 'tardivo', source: 'tastiera' })).rejects.toMatchObject({ code: 'seduta-inesistente' })
     expect(chairInCloud(cloud)).toEqual([])
   })
 

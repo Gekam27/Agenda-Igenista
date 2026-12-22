@@ -17,6 +17,7 @@
  * Nessun tipo DOM: compila con tsconfig.sw. Nessun testo delle sedute nei log.
  */
 import {
+  ChairConflictError,
   ChairOwnerChangedError,
   ChairRecordGoneError,
   isQuotaError,
@@ -33,6 +34,11 @@ export function chairStorageError(e: unknown): unknown {
   if (e instanceof ChairError) return e
   if (isQuotaError(e)) {
     const err = new ChairError('spazio-insufficiente', 'Spazio insufficiente sul dispositivo: libera spazio e riprova.')
+    ;(err as { cause?: unknown }).cause = e
+    return err
+  }
+  if (e instanceof ChairConflictError) {
+    const err = new ChairError('conflitto-scheda', e.message)
     ;(err as { cause?: unknown }).cause = e
     return err
   }
@@ -58,6 +64,8 @@ export class LocalChairRepository implements ChairRepository {
   private readonly owner: string
   /** Sedute illeggibili trovate dall'ultimo `list()` (righe danneggiate: mai cancellate automaticamente). */
   unreadable = 0
+  /** Revisione su disco di ogni seduta letta o scritta (per oggetto): concorrenza ottimistica tra schede. */
+  private readonly revs = new WeakMap<ChairSession, number>()
 
   constructor(local: ChairLocalStore, owner: string) {
     this.local = local
@@ -69,11 +77,18 @@ export class LocalChairRepository implements ChairRepository {
     if (!rec) return undefined
     const s = normalizeSession(rec.data)
     if (s.visitId !== rec.visitId || s.patientId !== rec.patientId) throw new Error('Seduta salvata incoerente.')
+    this.revs.set(s, rec.rev ?? 0)
     return s
   }
 
-  async put(session: ChairSession): Promise<void> {
-    await guard(() =>
+  /**
+   * `base` = la seduta (letta da questo repository) da cui `session` è stata calcolata, o undefined per una seduta
+   * nuova. Se nel frattempo un'altra scheda ha scritto → `ChairError('conflitto-scheda')`; se l'ha cancellata →
+   * `seduta-inesistente`. Una `base` sconosciuta (non letta da qui) non viene controllata.
+   */
+  async put(session: ChairSession, base?: ChairSession): Promise<void> {
+    const expectRev = base === undefined ? null : this.revs.get(base)
+    const rev = await guard(() =>
       this.local.putSession(
         {
           visitId: session.visitId,
@@ -84,8 +99,10 @@ export class LocalChairRepository implements ChairRepository {
           data: session,
         },
         this.owner,
+        expectRev,
       ),
     )
+    this.revs.set(session, rev)
   }
 
   async list(): Promise<ChairSession[]> {
@@ -98,6 +115,7 @@ export class LocalChairRepository implements ChairRepository {
       try {
         const s = normalizeSession(rec.data)
         if (s.visitId !== rec.visitId || s.patientId !== rec.patientId) throw new Error('incoerente')
+        this.revs.set(s, rec.rev ?? 0)
         out.push(s)
       } catch {
         bad += 1
@@ -316,7 +334,13 @@ export async function openChairPersistence(
   const repo = new LocalChairRepository(local, owner)
   const manager = new ChairSessionManager({ ...deps, repo })
   const drafts = new LocalChairDraftRepository(local, owner, { now: deps.now, newId: deps.newId })
-  const stop = local.onDeleted((d) => manager.forget(d))
+  const stopDeleted = local.onDeleted((d) => manager.forget(d))
+  // Un'altra scheda ha scritto: si rilegge e si notifica (la UI vede subito lo stato nuovo).
+  const stopExternal = local.onExternalChange((visitId) => void manager.refresh(visitId).catch(() => undefined))
+  const stop = () => {
+    stopDeleted()
+    stopExternal()
+  }
   return {
     owner,
     manager,

@@ -63,8 +63,11 @@ export interface ChairRepository {
    * Fase 2: `ChairError('spazio-insufficiente')` se il dispositivo è pieno; `ChairError('seduta-inesistente')` se
    * la seduta non può più esistere (paziente o visita cancellati, dati sostituiti da un'altra agenda): in quel
    * caso il manager scarta lo stato in sospeso. Ogni altro errore = salvataggio da ritentare.
+   * `base` (QA D1): la seduta letta da questo repository da cui `session` è stata calcolata (undefined = seduta
+   * nuova). Un repository condiviso tra schede rifiuta con `ChairError('conflitto-scheda')` se nel frattempo la riga
+   * è cambiata; il manager allora rilegge e riapplica il comando. Il repository in memoria lo ignora.
    */
-  put(session: ChairSession): Promise<void>
+  put(session: ChairSession, base?: ChairSession): Promise<void>
   /** Tutte le sedute, in ordine di creazione. */
   list(): Promise<ChairSession[]>
   /** Fase 2: cancella definitivamente la seduta (e le sue bozze, se il repository le conserva). */
@@ -135,6 +138,21 @@ export interface RetryOutcome {
   saved: string[]
   failed: { visitId: string; code: ChairErrorCode }[]
 }
+
+type Cmd = (s: ChairSession, now: number) => ChairSession
+/** Un comando già applicato allo stato in memoria; `safe` = riapplicabile da solo su uno stato cambiato altrove. */
+interface PendingOp {
+  cmd: Cmd
+  safe: boolean
+}
+/** Stato non ancora salvato: `base` = ultima seduta letta dal repository, `ops` = comandi da riapplicare in un rebase. */
+interface PendingSave {
+  state: ChairSession
+  base: ChairSession | undefined
+  ops: PendingOp[]
+}
+/** Quante volte si rilegge e si riapplica un comando in conflitto con un'altra scheda prima di arrendersi. */
+const MAX_REBASE = 20
 
 /** Fase 2: ascoltatore dello stato di salvataggio di una seduta (true = salvataggio in sospeso). */
 export type SaveStateListener = (visitId: string, pending: boolean) => void
@@ -249,8 +267,8 @@ export class ChairSessionManager {
   private readonly runs = new Map<string, RunState>()
   private currentRunId: string | undefined
   private runOrder = 0
-  /** Fase 2: stato nuovo non ancora salvato, per visita (vedi retryPending). */
-  private readonly pending = new Map<string, ChairSession>()
+  /** Fase 2: stato nuovo non ancora salvato, per visita (vedi retryPending), con la base e i comandi da riapplicare. */
+  private readonly pending = new Map<string, PendingSave>()
   private readonly saveListeners = new Set<SaveStateListener>()
 
   constructor(deps: ChairManagerDeps = {}) {
@@ -294,7 +312,7 @@ export class ChairSessionManager {
 
   /** Lo stato attuale: quello in sospeso (non ancora salvato) se c'è, altrimenti quello del repository. */
   private async peek(visitId: string): Promise<ChairSession | undefined> {
-    return this.pending.get(visitId) ?? (await this.repo.get(visitId))
+    return this.pending.get(visitId)?.state ?? (await this.repo.get(visitId))
   }
 
   private async load(visitId: string): Promise<ChairSession> {
@@ -313,54 +331,110 @@ export class ChairSessionManager {
     }
   }
 
-  /**
-   * Salva `next` (da chiamare dentro la coda della visita). Se il repository fallisce, `next` resta in memoria
-   * come salvataggio in sospeso e l'errore diventa un ChairError (`spazio-insufficiente` o `errore-salvataggio`,
-   * con l'errore originale in `cause`); `seduta-inesistente` (la seduta non può più esistere) scarta lo stato.
-   */
-  private async save(next: ChairSession): Promise<void> {
-    const id = next.visitId
+  private setPending(id: string, p: PendingSave): void {
     const was = this.pending.has(id)
-    try {
-      await this.repo.put(next)
-    } catch (e) {
-      if (e instanceof ChairError && e.code !== 'spazio-insufficiente' && e.code !== 'errore-salvataggio') {
-        this.pending.delete(id)
-        if (was) this.emitSaveState(id, false)
-        throw e
+    this.pending.set(id, p)
+    if (!was) this.emitSaveState(id, true)
+  }
+
+  private dropPending(id: string): void {
+    if (this.pending.delete(id)) this.emitSaveState(id, false)
+  }
+
+  /**
+   * Salva `next`, calcolata da `base` (la seduta letta dal repository; undefined = seduta nuova) applicando `ops`.
+   * Da chiamare dentro la coda della visita. Restituisce lo stato salvato.
+   *
+   * - **Altra scheda** (`conflitto-scheda`, QA D1): si rilegge la seduta dal disco e, se tutti i comandi sono
+   *   riapplicabili in modo sicuro, si riapplicano sullo stato nuovo (rebase) e si riprova; altrimenti (o se un
+   *   comando non vale più sullo stato nuovo, es. seduta chiusa dall'altra scheda) si notifica lo stato del disco e
+   *   si rifiuta (`conflitto-scheda` o l'errore del comando). Mai sovrascrivere ciò che l'altra scheda ha salvato.
+   * - **Spazio pieno / altri errori di scrittura**: con `keep` lo stato resta in sospeso (con base e comandi) e
+   *   l'errore diventa `spazio-insufficiente` / `errore-salvataggio`; senza `keep` (dettatura) niente resta in
+   *   memoria di questo comando (un eventuale stato in sospeso precedente resta com'era).
+   * - `seduta-inesistente` (paziente/visita cancellati, seduta cancellata altrove): lo stato in sospeso si scarta.
+   */
+  private async persist(id: string, next: ChairSession, base: ChairSession | undefined, ops: PendingOp[], keep: boolean): Promise<ChairSession> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.repo.put(next, base)
+        this.dropPending(id)
+        return next
+      } catch (e) {
+        if (e instanceof ChairError && e.code === 'conflitto-scheda' && attempt < MAX_REBASE) {
+          const fresh = await this.repo.get(id)
+          if (!fresh) {
+            this.dropPending(id)
+            throw new ChairError('seduta-inesistente', 'La seduta è stata cancellata in un’altra scheda.')
+          }
+          if (ops.some((o) => !o.safe)) {
+            this.dropPending(id)
+            this.notify(fresh)
+            throw e
+          }
+          let s = fresh
+          try {
+            for (const o of ops) s = o.cmd(s, this.now())
+          } catch (err) {
+            this.dropPending(id)
+            this.notify(fresh)
+            throw err
+          }
+          base = fresh
+          next = s
+          continue
+        }
+        if (e instanceof ChairError && e.code !== 'spazio-insufficiente' && e.code !== 'errore-salvataggio') {
+          this.dropPending(id)
+          throw e
+        }
+        if (keep) this.setPending(id, { state: next, base, ops })
+        if (e instanceof ChairError) throw e
+        const err = new ChairError('errore-salvataggio', 'La seduta non è stata salvata: verrà ritentato.')
+        ;(err as { cause?: unknown }).cause = e
+        throw err
       }
-      this.pending.set(id, next)
-      if (!was) this.emitSaveState(id, true)
-      if (e instanceof ChairError) throw e
-      const err = new ChairError('errore-salvataggio', 'La seduta non è stata salvata: verrà ritentato.')
-      ;(err as { cause?: unknown }).cause = e
-      throw err
-    }
-    if (was) {
-      this.pending.delete(id)
-      this.emitSaveState(id, false)
     }
   }
 
   /**
    * Applica un comando puro in coda: carica, calcola, salva e notifica solo se è cambiato qualcosa.
    * Fase 2: se c'è un salvataggio in sospeso viene ritentato anche da un comando senza effetto. Se il salvataggio
-   * fallisce, gli ascoltatori ricevono comunque il nuovo stato (è quello in memoria) e il comando rifiuta.
+   * fallisce per spazio, gli ascoltatori ricevono comunque il nuovo stato (è quello in memoria) e il comando
+   * rifiuta. `safe` = il comando si può riapplicare da solo su una seduta cambiata da un'altra scheda.
    */
-  private mutate(ref: SessionRef, cmd: (s: ChairSession, now: number) => ChairSession): Promise<ChairSession> {
+  private mutate(ref: SessionRef, cmd: Cmd, safe = true): Promise<ChairSession> {
     return this.exclusive(ref.visitId, async () => {
-      const s = await this.load(ref.visitId)
+      const id = ref.visitId
+      const p = this.pending.get(id)
+      const base = p ? p.base : await this.repo.get(id)
+      const s = p ? p.state : base
+      if (!s) throw new ChairError('seduta-inesistente', `Nessuna seduta per la visita ${id}.`)
       const next = cmd(s, this.now())
-      if (next !== s || this.pending.has(ref.visitId)) {
-        try {
-          await this.save(next)
-        } catch (e) {
-          if (next !== s && this.pending.get(ref.visitId) === next) this.notify(next)
-          throw e
-        }
-        if (next !== s) this.notify(next)
+      if (next === s && !p) return s
+      const ops = next === s ? (p?.ops ?? []) : [...(p?.ops ?? []), { cmd, safe }]
+      let saved: ChairSession
+      try {
+        saved = await this.persist(id, next, base, ops, true)
+      } catch (e) {
+        const now = this.pending.get(id)
+        if (now && now.state !== s) this.notify(now.state)
+        throw e
       }
-      return next
+      if (saved !== s) this.notify(saved)
+      return saved
+    })
+  }
+
+  /**
+   * Un'altra scheda ha scritto la seduta: la si rilegge e si notifica (se qui non c'è uno stato in sospeso, che ha
+   * la precedenza e verrà riapplicato al salvataggio). Chiamata da `openChairPersistence`.
+   */
+  refresh(visitId: string): Promise<void> {
+    return this.exclusive(visitId, async () => {
+      if (this.pending.has(visitId)) return
+      const s = await this.repo.get(visitId)
+      if (s) this.notify(s)
     })
   }
 
@@ -390,14 +464,19 @@ export class ChairSessionManager {
         return existing
       }
       const s = createSession(visitId, patientId, this.now())
+      let saved: ChairSession
       try {
-        await this.save(s)
+        // Seduta creata nel frattempo da un'altra scheda: il rebase (senza comandi) restituisce quella del disco.
+        saved = await this.persist(visitId, s, undefined, [], true)
       } catch (e) {
-        if (this.pending.get(visitId) === s) this.notify(s)
+        if (this.pending.get(visitId)?.state === s) this.notify(s)
         throw e
       }
-      this.notify(s)
-      return s
+      if (saved.patientId !== patientId) {
+        throw new ChairError('paziente-diverso', 'La seduta di questa visita appartiene a un altro paziente.')
+      }
+      this.notify(saved)
+      return saved
     })
   }
 
@@ -409,8 +488,8 @@ export class ChairSessionManager {
   /** Tutte le sedute presenti nel repository (con lo stato in sospeso al posto di quello salvato). */
   async list(): Promise<ChairSession[]> {
     const saved = await this.repo.list()
-    const out = saved.map((s) => this.pending.get(s.visitId) ?? s)
-    for (const p of this.pending.values()) if (!saved.some((s) => s.visitId === p.visitId)) out.push(p)
+    const out = saved.map((s) => this.pending.get(s.visitId)?.state ?? s)
+    for (const p of this.pending.values()) if (!saved.some((s) => s.visitId === p.state.visitId)) out.push(p.state)
     return out
   }
 
@@ -439,10 +518,11 @@ export class ChairSessionManager {
     const out: RetryOutcome = { saved: [], failed: [] }
     for (const visitId of [...this.pending.keys()]) {
       await this.exclusive(visitId, async () => {
-        const s = this.pending.get(visitId)
-        if (!s) return
+        const p = this.pending.get(visitId)
+        if (!p) return
         try {
-          await this.save(s)
+          const saved = await this.persist(visitId, p.state, p.base, p.ops, true)
+          if (saved !== p.state) this.notify(saved)
           out.saved.push(visitId)
         } catch (e) {
           out.failed.push({ visitId, code: e instanceof ChairError ? e.code : 'errore-salvataggio' })
@@ -458,9 +538,7 @@ export class ChairSessionManager {
    */
   forget(d: { visitIds: readonly string[] } | { all: true }): void {
     const ids = 'all' in d ? [...this.pending.keys()] : d.visitIds
-    for (const id of ids) {
-      if (this.pending.delete(id)) this.emitSaveState(id, false)
-    }
+    for (const id of ids) this.dropPending(id)
     const cur = this.currentRunId ? this.runs.get(this.currentRunId) : undefined
     if (cur && ('all' in d || d.visitIds.includes(cur.visitId))) this.endDictation(cur.runId)
   }
@@ -518,7 +596,7 @@ export class ChairSessionManager {
       let next = s
       for (const seg of activeSegments(s)) next = removeSegment(next, ref, seg.id, now)
       return closeSession(next, ref, now)
-    })
+    }, false)
     const cur = this.currentRunId ? this.runs.get(this.currentRunId) : undefined
     if (cur && cur.visitId === ref.visitId) this.endDictation(cur.runId)
     return s
@@ -544,7 +622,7 @@ export class ChairSessionManager {
       if (s && s.patientId !== ref.patientId) throw new ChairError('paziente-diverso', 'Il paziente non coincide con la seduta.')
       if (!this.repo.delete) throw new Error('Il repository non supporta la cancellazione.')
       await this.repo.delete(ref.visitId)
-      if (this.pending.delete(ref.visitId)) this.emitSaveState(ref.visitId, false)
+      this.dropPending(ref.visitId)
     })
     this.forget({ visitIds: [ref.visitId] })
   }
@@ -593,12 +671,12 @@ export class ChairSessionManager {
 
   /** Annulla l'ultima operazione sugli appunti. */
   undo(ref: SessionRef): Promise<ChairSession> {
-    return this.mutate(ref, (s, now) => undo(s, ref, now))
+    return this.mutate(ref, (s, now) => undo(s, ref, now), false)
   }
 
   /** Ripristina l'ultima operazione annullata. */
   redo(ref: SessionRef): Promise<ChairSession> {
-    return this.mutate(ref, (s, now) => redo(s, ref, now))
+    return this.mutate(ref, (s, now) => redo(s, ref, now), false)
   }
 
   /**
@@ -661,7 +739,7 @@ export class ChairSessionManager {
      * @throws ChairError seduta-inesistente | paziente-diverso | seduta-chiusa | ordine-non-valido
      */
     reorder: (ref: SessionRef, ids: readonly string[]): Promise<ChairSession> =>
-      this.mutate(ref, (s, now) => reorderSegments(s, ref, ids, now)),
+      this.mutate(ref, (s, now) => reorderSegments(s, ref, ids, now), false),
     /**
      * Riclassifica: 'clinico' ⇄ 'personale' ("Solo personale"). Annullabile; stessa visibilità = nessun effetto.
      * @throws ChairError seduta-inesistente | paziente-diverso | seduta-chiusa | appunto-inesistente
@@ -778,34 +856,41 @@ export class ChairSessionManager {
     const ref: SessionRef = { visitId: run.visitId, patientId: run.patientId }
     try {
       return await this.exclusive(run.visitId, async (): Promise<DeliveryOutcome> => {
-        const s = await this.load(run.visitId)
+        const p = this.pending.get(run.visitId)
+        const base = p ? p.base : await this.repo.get(run.visitId)
+        const s = p ? p.state : base
+        if (!s) throw new ChairError('seduta-inesistente', `Nessuna seduta per la visita ${run.visitId}.`)
         const prevId = run.delivered.get(key)
         const prev = prevId ? findSegment(s, prevId) : undefined
         if (prev) return { ok: true, ...ref, segment: prev, duplicate: true }
         const id = this.newId()
-        const next = addSegment(
-          s,
-          ref,
-          {
-            id,
-            text: result.text,
-            source: sourceForDictation(result),
-            engine: result.engine,
-            processing: result.processing,
-            incomplete: result.incomplete,
-            visibility: run.visibility,
-          },
-          this.now(),
-        )
+        const cmd: Cmd = (x, now) =>
+          addSegment(
+            x,
+            ref,
+            {
+              id,
+              text: result.text,
+              source: sourceForDictation(result),
+              engine: result.engine,
+              processing: result.processing,
+              incomplete: result.incomplete,
+              visibility: run.visibility,
+            },
+            now,
+          )
         // Il risultato NON resta in memoria se il salvataggio fallisce: torna alla UI col testo (nessun doppione
-        // quando la UI lo ripropone). Un eventuale stato in sospeso precedente resta in sospeso.
-        await this.repo.put(next)
-        if (this.pending.delete(run.visitId)) this.emitSaveState(run.visitId, false)
+        // quando la UI lo ripropone). Un eventuale stato in sospeso precedente resta in sospeso. Se un'altra scheda
+        // ha scritto nel frattempo, l'aggiunta viene riapplicata sullo stato nuovo.
+        const next = await this.persist(run.visitId, cmd(s, this.now()), base, [...(p?.ops ?? []), { cmd, safe: true }], false)
         run.delivered.set(key, id)
         this.notify(next)
         return { ok: true, ...ref, segment: findSegment(next, id) as ChairSegment, duplicate: false }
       })
     } catch (e) {
+      if (e instanceof ChairError && e.code === 'errore-salvataggio' && (e as { cause?: unknown }).cause !== undefined) {
+        return reject('errore-salvataggio', 'Il risultato non è stato salvato: il testo va riproposto.', run, (e as { cause?: unknown }).cause)
+      }
       if (e instanceof ChairError) return reject(e.code, e.message, run)
       return reject('errore-salvataggio', 'Il risultato non è stato salvato: il testo va riproposto.', run, e)
     }
