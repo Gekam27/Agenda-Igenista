@@ -417,3 +417,15 @@ export class ChairComposer {
     return this.exclusive(ref.visitId, () => this.drafts.deleteAll(ref))
   }
 }
+
+/**
+ * Collegamento standard per la UI: il manager e le bozze della Fase 2 (`openChairPersistence(store)`) e le visite
+ * dello store. Equivale a `new ChairComposer({ sessions: cp.manager, drafts: cp.drafts, visits: store.visits })`.
+ */
+export function openChairComposer(
+  cp: { manager: ChairSessionSource; drafts: ChairDraftRepository },
+  store: { visits: VisitWriter },
+  deps: Pick<ChairComposerDeps, 'now' | 'newId'> = {},
+): ChairComposer {
+  return new ChairComposer({ sessions: cp.manager, drafts: cp.drafts, visits: store.visits, ...deps })
+}

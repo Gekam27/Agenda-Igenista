@@ -367,3 +367,16 @@ describe('sha256', () => {
     expect(sha256Hex('a'.repeat(1000))).toBe('41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3')
   })
 })
+
+describe('volume', () => {
+  it('50 appunti lunghi: composizione e validazione in tempi da telefono', () => {
+    const base = CASES.map((c) => c.input)
+    const segs = Array.from({ length: 50 }, (_, i) => seg(`s${i}`, `${base[i % base.length]} ${base[(i * 7) % base.length]}`, i % 9 === 0 ? 'personale' : 'clinico'))
+    const t0 = performance.now()
+    const items = run(segs)
+    const r = validateDraft(segs, items)
+    const ms = performance.now() - t0
+    expect(r.errors).toEqual([])
+    expect(ms).toBeLessThan(3000)
+  })
+})
