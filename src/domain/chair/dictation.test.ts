@@ -109,11 +109,13 @@ describe('controller — avvio e stati', () => {
     expect(s.ctrl.getSnapshot().state).toBe('inattivo')
   })
 
+  // QA giro 2: la doppia pressione è la STESSA corsa (useDictation riusa il runId in corso); una corsa diversa
+  // è un cambio di seduta/paziente e viene provata sotto.
   it('doppia pressione di start: in preparazione stessa promessa e una sola preparazione; in ascolto niente', async () => {
     const prepare = vi.fn(async () => true)
     const s = setup({ prepare })
     const a = s.ctrl.start({ runId: 'r1', engine: 'webspeech-local' })
-    const b = s.ctrl.start({ runId: 'r2', engine: 'webspeech-local' })
+    const b = s.ctrl.start({ runId: 'r1', engine: 'webspeech-local' })
     expect(b).toBe(a)
     expect(await a).toBe(true)
     expect(prepare).toHaveBeenCalledTimes(1)
@@ -121,9 +123,40 @@ describe('controller — avvio e stati', () => {
     expect(s.ctrl.getSnapshot().runId).toBe('r1')
     const t = setup()
     void t.ctrl.start({ runId: 'x', engine: 'safari-online' })
-    expect(await t.ctrl.start({ runId: 'y', engine: 'safari-online' })).toBe(false)
+    expect(await t.ctrl.start({ runId: 'x', engine: 'safari-online' })).toBe(false)
     expect(t.recs).toHaveLength(1)
     expect(t.rec().calls).toEqual(['start'])
+  })
+
+  it('start con un runId diverso mentre ascolta (cambio paziente): chiude la vecchia corsa col vecchio runId, poi parte la nuova', async () => {
+    const s = setup()
+    void s.ctrl.start({ runId: 'A', engine: 'safari-online' })
+    const recA = s.rec()
+    recA.final('placca 18')
+    recA.interim('sanguinamento')
+    const started = s.ctrl.start({ runId: 'B', engine: 'safari-online' })
+    expect(s.ctrl.getSnapshot().state).toBe('arresto')
+    recA.end()
+    expect(await started).toBe(true)
+    expect(s.ctrl.getSnapshot()).toMatchObject({ state: 'ascolto', runId: 'B' })
+    s.rec().final('placca 1')
+    expect(s.results.map((r) => [r.runId, r.text, r.incomplete])).toEqual([
+      ['A', 'Placca 18', false],
+      ['A', 'Sanguinamento', true],
+      ['B', 'Placca 1', false],
+    ])
+    // In preparazione: la preparazione vecchia è annullata, parte solo la nuova corsa.
+    let release!: (v: boolean) => void
+    const prepare = vi.fn(() => new Promise<boolean>((r) => (release = r)))
+    const p = setup({ prepare })
+    const first = p.ctrl.start({ runId: 'P1', engine: 'webspeech-local' })
+    const second = p.ctrl.start({ runId: 'P2', engine: 'webspeech-local' })
+    release(true)
+    expect(await first).toBe(false)
+    release(true)
+    expect(await second).toBe(true)
+    expect(p.ctrl.getSnapshot().runId).toBe('P2')
+    expect(p.recs).toHaveLength(1)
   })
 
   it('createRecognizer o start() che lanciano: errore "avvio-fallito"', async () => {

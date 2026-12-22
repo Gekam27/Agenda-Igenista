@@ -151,11 +151,16 @@ export function useDictation(onText: (text: string, result: DictationResult) => 
 
   const start = useCallback((): Promise<boolean> => {
     const caps = capsOf({ ...envRef.current, consentOnline: onlineDictationAllowed() })
+    // Doppio tocco su "Detta": stessa corsa, così il controller lo tratta come doppia pressione (nessun effetto)
+    // e non come una corsa nuova (che chiuderebbe e riaprirebbe l'ascolto).
+    const cur = ctrl.getSnapshot()
+    const busy = cur.state === 'preparazione' || cur.state === 'ascolto' || cur.state === 'in-pausa'
+    const runId = busy && cur.runId !== undefined ? cur.runId : newRunId()
     // Safari online solo col consenso (mai automatico): parte subito, senza attese, perché Safari vuole
     // start() dentro il tocco.
-    if (caps.engines['safari-online'].available) return ctrl.start({ runId: newRunId(), engine: 'safari-online' })
+    if (caps.engines['safari-online'].available) return ctrl.start({ runId, engine: 'safari-online' })
     // Altrimenti solo il motore locale: prepare() decide (e scarica l'italiano se serve), o errore → tastiera.
-    return ctrl.start({ runId: newRunId(), engine: 'webspeech-local' })
+    return ctrl.start({ runId, engine: 'webspeech-local' })
   }, [ctrl])
   const stop = useCallback(() => ctrl.stop(), [ctrl])
   const pause = useCallback(() => ctrl.pause(), [ctrl])

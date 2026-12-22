@@ -366,9 +366,12 @@ export class DictationController {
   /**
    * Inizia una corsa di dettatura. Risolve true se l'ascolto è partito.
    * Senza `prepare` (Safari online) il riconoscitore parte in modo sincrono, dentro il tocco.
-   * Doppia pressione: se sta già preparando o ascoltando non fa niente e restituisce la promessa della
-   * prima pressione (o false se l'ascolto era già partito in modo sincrono).
+   * Doppia pressione (stesso `runId`): se sta già preparando o ascoltando non fa niente e restituisce la
+   * promessa della prima pressione (o false se l'ascolto era già partito in modo sincrono).
    * Durante un arresto aspetta che finisca, poi parte.
+   * Corsa DIVERSA mentre si ascolta (es. cambio paziente senza "Fine"): prima chiude la corsa in corso come
+   * `stop()` (definitivi e intermedio rimasto consegnati col VECCHIO runId), poi parte con il nuovo. Senza
+   * questo, le frasi dette per il nuovo paziente finivano nella seduta del precedente (QA giro 2).
    */
   start(opts: StartOptions): Promise<boolean> {
     const s = this.snap.state
@@ -376,7 +379,10 @@ export class DictationController {
       const stopping = this.stopping.promise
       return stopping.then(() => this.start(opts))
     }
-    if (s === 'preparazione' || s === 'ascolto' || s === 'in-pausa') return this.starting ?? Promise.resolve(false)
+    if (s === 'preparazione' || s === 'ascolto' || s === 'in-pausa') {
+      if (opts.runId !== this.snap.runId) return this.stop().then(() => this.start(opts))
+      return this.starting ?? Promise.resolve(false)
+    }
     const token = ++this.startToken
     this.restartTimes = []
     this.set({ state: 'preparazione', interim: '', error: undefined, runId: opts.runId, engine: opts.engine, processing: processingOf(opts.engine), downloading: false, restarts: 0, delivered: 0 })
