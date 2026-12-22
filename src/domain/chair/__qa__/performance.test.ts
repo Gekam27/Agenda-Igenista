@@ -16,6 +16,10 @@ import { PATIENTS, Rng, fakeSegmentId } from './fakes'
 const proc = (globalThis as unknown as { process?: { env?: Record<string, string | undefined>; memoryUsage?: () => { heapUsed: number } } }).process
 const gc = (globalThis as unknown as { gc?: () => void }).gc
 const SEED = Number(proc?.env?.QA_SEED ?? 20261222)
+/** QA_VERBOSE=1 stampa le misure (per il rapporto), senza cambiare le soglie. */
+const report = (msg: string) => {
+  if (proc?.env?.QA_VERBOSE) console.info(`[QA misure] ${msg}`)
+}
 
 describe('QA prestazioni', () => {
   it('50 appunti × 20 sedute: aggiunte, joinedText e lettura entro tempi larghi', async () => {
@@ -42,6 +46,7 @@ describe('QA prestazioni', () => {
       expect(text.length).toBeGreaterThan(1000)
     }
     const tJoin = performance.now() - t1
+    report(`1000 appunti in ${tAdd.toFixed(0)} ms, il più lento ${slowest.toFixed(1)} ms, 20 joinedText in ${tJoin.toFixed(1)} ms`)
     expect(tAdd, `1000 appunti in ${tAdd.toFixed(0)} ms`).toBeLessThan(10_000)
     expect(slowest, `appunto più lento ${slowest.toFixed(1)} ms`).toBeLessThan(500)
     expect(tJoin, `20 joinedText in ${tJoin.toFixed(0)} ms`).toBeLessThan(1_000)
@@ -58,6 +63,7 @@ describe('QA prestazioni', () => {
     }
     for (let e = 0; e < 250; e++) await h.m.update(ref, ids[e % 50], `Appunto ${e % 50} versione ${e} con testo clinico sintetico, tasca ${e % 7} mm`)
     const size = JSON.stringify(await h.session(ref)).length
+    report(`seduta con 50 appunti e 250 modifiche: ${(size / 1024).toFixed(0)} KiB`)
     expect(size, `stato di ${(size / 1024).toFixed(0)} KiB`).toBeLessThan(2 * 1024 * 1024)
   })
 
@@ -81,6 +87,7 @@ describe('QA prestazioni', () => {
     const before = heap()
     for (let r = 0; r < 5; r++) await round()
     const growth = heap() - before
+    report(`memoria dopo 5 giri: crescita ${(growth / 1048576).toFixed(2)} MB (heap ${(before / 1048576).toFixed(1)} MB all'inizio)`)
     expect(growth, `crescita ${(growth / 1048576).toFixed(1)} MB`).toBeLessThan(40 * 1024 * 1024)
   }, 120_000)
 
@@ -333,6 +340,7 @@ describe('QA prova a modello — 10.000 operazioni casuali con seme', () => {
     const t0 = performance.now()
     await modelRun(h.m, sessions, rng, 10_000)
     const ms = performance.now() - t0
+    report(`prova a modello: 10.000 operazioni in ${ms.toFixed(0)} ms`)
     expect(ms, `10.000 operazioni in ${ms.toFixed(0)} ms`).toBeLessThan(60_000)
     // Chiusura finale: tutto in sola lettura, contenuto invariato.
     for (const s of sessions) {

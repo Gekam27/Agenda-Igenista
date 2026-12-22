@@ -99,6 +99,8 @@ export interface UseDictation {
   state: DictationState
   pause(): Promise<void>
   resume(): boolean
+  /** Scarta la frase in corso (l'intermedio non consegnato); i risultati già arrivati a `onText` restano. */
+  cancel(): void
   capabilities: Capabilities
   processing?: Processing
 }
@@ -165,6 +167,7 @@ export function useDictation(onText: (text: string, result: DictationResult) => 
   const stop = useCallback(() => ctrl.stop(), [ctrl])
   const pause = useCallback(() => ctrl.pause(), [ctrl])
   const resume = useCallback(() => ctrl.resume(), [ctrl])
+  const cancel = useCallback(() => ctrl.cancel(), [ctrl])
 
   const capabilities = capsOf({ ...env, consentOnline: onlineDictationAllowed() })
   return {
@@ -179,6 +182,7 @@ export function useDictation(onText: (text: string, result: DictationResult) => 
     state: snap.state,
     pause,
     resume,
+    cancel,
     capabilities,
     processing: snap.processing,
   }

@@ -275,6 +275,20 @@ describe('controller — risultati', () => {
   })
 })
 
+describe('istante dei risultati (QA giro 2)', () => {
+  it('at strettamente crescente anche nello stesso millisecondo: risultati identici restano distinguibili', async () => {
+    const s = await listening()
+    s.clock.t = 5000
+    s.rec().results.push({ transcript: 'placca 1', isFinal: true }, { transcript: 'placca 1', isFinal: true })
+    s.rec().resend()
+    s.rec().final('placca 1')
+    expect(s.results.map((r) => r.at)).toEqual([5000, 5001, 5002])
+    s.clock.t = 9000
+    s.rec().final('placca 2')
+    expect(s.results[3].at).toBe(9000)
+  })
+})
+
 describe('C9 — niente testo perso all’arresto', () => {
   it('un definitivo arrivato dopo stop() e prima di onend viene consegnato; stop() si risolve solo dopo onend', async () => {
     const s = await listening()
@@ -387,6 +401,72 @@ describe('C9 — niente testo perso all’arresto', () => {
     await Promise.all([paused, stopped])
     expect(s.texts()).toEqual(['Detto prima della pausa'])
     expect(s.ctrl.getSnapshot().state).toBe('inattivo')
+  })
+})
+
+describe('cancel() — scartare la frase in corso (QA giro 2)', () => {
+  it('l’intermedio non viene consegnato; i definitivi già consegnati restano; il riconoscitore è annullato', async () => {
+    const s = await listening()
+    s.rec().final('placca 1')
+    s.rec().interim('frase sbagliata da buttare')
+    s.ctrl.cancel()
+    expect(s.ctrl.getSnapshot()).toMatchObject({ state: 'inattivo', interim: '' })
+    expect(s.texts()).toEqual(['Placca 1'])
+    expect(s.rec().calls).toContain('abort')
+    // Eventi in ritardo del riconoscitore annullato: ignorati, niente consegna.
+    s.rec().final('frase sbagliata da buttare')
+    s.rec().end()
+    expect(s.texts()).toEqual(['Placca 1'])
+    expect(s.ctrl.getSnapshot().ignoredLate).toBeGreaterThan(0)
+    expect(s.clock.pending()).toBe(0)
+  })
+
+  it('durante l’arresto: stop() si risolve subito e l’intermedio non è consegnato', async () => {
+    const s = await listening()
+    s.rec().interim('da scartare')
+    let done = false
+    const p = s.ctrl.stop().then(() => (done = true))
+    s.ctrl.cancel()
+    await p
+    expect(done).toBe(true)
+    expect(s.results).toEqual([])
+    expect(s.clock.pending()).toBe(0)
+  })
+
+  it('durante la preparazione: la preparazione è annullata, nessun riconoscitore', async () => {
+    let release!: (v: boolean) => void
+    const s = setup({ prepare: () => new Promise<boolean>((r) => (release = r)) })
+    const p = s.ctrl.start({ runId: 'r', engine: 'webspeech-local' })
+    s.ctrl.cancel()
+    release(true)
+    expect(await p).toBe(false)
+    expect(s.recs).toHaveLength(0)
+    expect(s.ctrl.getSnapshot().state).toBe('inattivo')
+  })
+
+  it('in pausa e doppia pressione: nessun errore; da inattivo o errore non fa niente', async () => {
+    const s = await listening()
+    s.rec().interim('detta prima della pausa')
+    const paused = s.ctrl.pause()
+    s.rec().end() // la pausa salva l'intermedio come incompleto: è già consegnato, resta
+    await paused
+    s.ctrl.cancel()
+    s.ctrl.cancel()
+    expect(s.ctrl.getSnapshot().state).toBe('inattivo')
+    expect(s.results.map((r) => [r.text, r.incomplete])).toEqual([['Detta prima della pausa', true]])
+    const e = await listening()
+    e.rec().error('audio-capture')
+    e.ctrl.cancel()
+    expect(e.ctrl.getSnapshot().state).toBe('errore')
+  })
+
+  it('dopo cancel si riparte normalmente con start()', async () => {
+    const s = await listening()
+    s.rec().interim('via')
+    s.ctrl.cancel()
+    expect(await s.ctrl.start({ runId: 'run-2', engine: 'webspeech-local' })).toBe(true)
+    s.rec().final('richiamo tra 4 mesi')
+    expect(s.results.map((r) => [r.runId, r.text])).toEqual([['run-2', 'Richiamo tra 4 mesi']])
   })
 })
 

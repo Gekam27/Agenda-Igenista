@@ -348,6 +348,8 @@ export class DictationController {
   private pausing: Waiter | null = null
   private restartTimes: number[] = []
   private starting: Promise<boolean> | null = null
+  /** Istante dell'ultimo risultato consegnato (per tenere `at` strettamente crescente). */
+  private lastAt = Number.NEGATIVE_INFINITY
 
   constructor(options: DictationControllerOptions) {
     this.o = { stopTimeoutMs: 1500, restartLimit: 5, restartWindowMs: 10_000, ...options }
@@ -471,6 +473,27 @@ export class DictationController {
       this.settle(true)
     }
     return w.promise
+  }
+
+  /**
+   * Annulla la frase in corso (es. "Annulla" mentre si detta): ferma il riconoscimento SENZA consegnare
+   * l'intermedio rimasto, che viene scartato. Ciò che è già stato consegnato (definitivi, intermedi già salvati
+   * come incompleti da una pausa) resta. Gli eventi che il riconoscitore manda dopo vengono ignorati
+   * (`ignoredLate`). Sincrono: stato `inattivo` subito; una `stop()`/`pause()` in attesa si risolve.
+   * Da `inattivo` o `errore` non fa niente (l'errore resta da mostrare).
+   */
+  cancel(): void {
+    const s = this.snap.state
+    if (s === 'inattivo' || s === 'errore') return
+    this.startToken++ // annulla una preparazione in corso
+    this.want = false
+    const leg = this.leg
+    if (leg) {
+      leg.interim = ''
+      this.detach(leg, true)
+    }
+    this.clearWaiters()
+    this.set({ state: 'inattivo', interim: '', downloading: false })
   }
 
   /** La pagina è diventata invisibile o sta per chiudersi (visibilitychange hidden, pagehide): si salva e si ferma. */
@@ -690,7 +713,12 @@ export class DictationController {
     if (!text.trim()) return
     const { engine, processing, runId } = this.snap
     if (!engine || !processing || runId === undefined) return
-    const result: DictationResult = { text, engine, processing, incomplete, runId, at: this.t.now() }
+    // `at` strettamente crescente: ChairSessionManager riconosce le doppie consegne da (runId, at, testo,
+    // incomplete). Due risultati distinti con lo stesso testo nello stesso millisecondo (frase ripetuta, o due
+    // definitivi nello stesso evento) venivano scartati come doppioni: testo perso (QA giro 2).
+    const at = Math.max(this.t.now(), this.lastAt + 1)
+    this.lastAt = at
+    const result: DictationResult = { text, engine, processing, incomplete, runId, at }
     this.set({ delivered: this.snap.delivered + 1 })
     try {
       this.o.onResult(result)

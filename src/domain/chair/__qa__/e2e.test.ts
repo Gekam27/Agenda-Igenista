@@ -297,4 +297,65 @@ describe('E2E manager + controller — pausa, arresto, doppia pressione', () => 
     for (let i = 0; i < 20; i++) expect(await r.texts(refs[i])).toEqual([`Seduta ${i} frase uno`, `Seduta ${i} frase due`])
     await r.expectNothingLost()
   })
+
+  it('cancel a metà frase: la frase scartata non diventa un appunto, i definitivi restano, la corsa successiva è pulita', async () => {
+    const r = rig()
+    const a = await r.open('e2e-vis-a', PATIENTS.a.id)
+    await (await r.dictate(a)).started
+    const rec = r.last()
+    rec.final('non presenta tartaro')
+    rec.interim('tasca 9 mm sul 46 no aspetta')
+    r.c.cancel()
+    rec.final('tasca 9 mm sul 46 no aspetta') // in ritardo dal riconoscitore annullato
+    await (await r.dictate(a)).started
+    r.last().final('tasca 4 mm sul 46')
+    await r.drain()
+    expect(await r.texts(a)).toEqual(['Non presenta tartaro', 'Tasca 4 mm sul 46'])
+    await r.expectNothingLost()
+  })
+
+  it('50 appunti dettati nella stessa seduta, con riavvii dopo il silenzio: tutti presenti, in ordine, in tempi brevi', async () => {
+    const r = rig()
+    const a = await r.open('e2e-vis-50', PATIENTS.c.id)
+    await (await r.dictate(a)).started
+    const t0 = performance.now()
+    for (let i = 1; i <= 50; i++) {
+      r.last().interim(`appunto ${i} tasca`)
+      r.last().final(`appunto ${i} tasca ${i % 9} mm`)
+      if (i % 10 === 0) {
+        // silenzio: il browser chiude, il controller riparte (al più 5 volte in 10 s: si avanza l'orologio)
+        r.clock.advance(3000)
+        r.last().end()
+      }
+    }
+    const stopped = r.c.stop()
+    r.last().end()
+    await stopped
+    await r.drain()
+    const ms = performance.now() - t0
+    const texts = await r.texts(a)
+    expect(texts).toHaveLength(50)
+    expect(texts).toEqual(Array.from({ length: 50 }, (_, k) => `Appunto ${k + 1} tasca ${(k + 1) % 9} mm`))
+    expect(r.c.getSnapshot().restarts).toBe(5)
+    expect(ms, `50 appunti dettati in ${ms.toFixed(0)} ms`).toBeLessThan(2000)
+    await r.expectNothingLost()
+  })
+
+  it('frase ripetuta: due definitivi identici nello stesso evento (stesso istante) diventano DUE appunti, nessuno scartato come doppione', async () => {
+    const r = rig()
+    const a = await r.open('e2e-vis-rip', PATIENTS.a.id)
+    await (await r.dictate(a)).started
+    const rec = r.last()
+    // Il browser consegna in ritardo due risultati definitivi insieme, con lo stesso testo (frase detta due volte).
+    rec.results.push({ transcript: 'sanguinamento al sondaggio', isFinal: true }, { transcript: 'sanguinamento al sondaggio', isFinal: true })
+    rec.resend()
+    // E due eventi separati nello stesso millisecondo, stesso testo.
+    rec.final('placca 1')
+    rec.final('placca 1')
+    await r.drain()
+    expect(await r.texts(a)).toEqual(['Sanguinamento al sondaggio', 'Sanguinamento al sondaggio', 'Placca 1', 'Placca 1'])
+    expect(r.outcomes.every((o) => o.ok && !o.duplicate)).toBe(true)
+    await r.expectNothingLost()
+  })
 })
+
