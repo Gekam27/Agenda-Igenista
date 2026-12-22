@@ -38,3 +38,283 @@ Moduli puri in `src/domain/chair/organize/` (niente DOM), riusando le regole sic
 
 ## QA (agente 3)
 Scenari reali complessi e condizioni di errore: chiusura a metà salvataggio, quota piena, vault bloccato, cambio account, ripristino backup durante seduta aperta, cancellazione paziente durante seduta, due schede aperte sulla stessa seduta (BroadcastChannel/conflitto di scrittura: definire), sincronizzazione attiva, omonimi, 50 appunti × 20 sedute persistite, invalidazione dopo modifica, personali mai in output a terzi (test randomizzati), nessun cambiamento ai 216 casi della Fase 0, regressioni PR 40–46.
+
+## Fase 2 — come è stata implementata
+
+Branch `claude/in-poltrona-fase2`. File: `src/data/chairLocal.ts` (archivio Dexie, contenuto opaco),
+`src/data/dexieStore.ts` (v8, cascate, backup/ripristino/wipe), `src/domain/chair/drafts.ts` (interfaccia delle
+bozze + versione in memoria), `src/domain/chair/persistence.ts` (repository persistenti e punto d'ingresso),
+`src/domain/chair/manager.ts` (autosalvataggio, salvataggio in sospeso, recupero). Test:
+`src/domain/chair/persistence.test.ts`, `src/domain/chair/drafts.test.ts` (+ `testing/draftContract.ts`, eseguito
+anche sull'implementazione Dexie), `src/sync/chair-local.test.ts`, `src/data/migration.test.ts` (v7 → v8).
+
+### Schema e cifratura
+- **Dexie v8** (`CHAIR_STORES`): `chairSessions: 'id, patientId, status, updatedAt, owner'` (id = visitId) e
+  `chairDrafts: 'id, visitId, patientId, [visitId+version], status, owner'` (+ colonna `head` 0/1, testa della visita).
+  In chiaro solo queste colonne e le date (numeri); tutto il resto nel `payload` AES-256-GCM con AAD
+  `chairSessions:<id>:v1` / `chairDrafts:<id>:v1` e la DEK della cassaforte. Il payload contiene anche l'`owner`:
+  una riga copiata o con l'owner in chiaro falsificato è illeggibile (mai mostrata, mai cancellata da sola).
+- **owner** = `vault:<createdAt del record della cassaforte>`: stesso valore per la stessa agenda (anche dopo
+  il ripristino del suo backup o sull'altro telefono collegato), diverso per un'altra agenda. Il collegamento al
+  cloud NON cambia l'owner (scollegare non nasconde le sedute).
+- `LOCAL_ONLY_TABLES = ['chairSessions', 'chairDrafts']`: non sono in `ENCRYPTED_TABLES`/`SYNC_TABLES` (quindi né
+  in coda, né in `enqueueAll`, né in `exportAll`) e sono in `SNAPSHOT_EXCLUDED`.
+
+### Comportamento definito (e provato)
+| Evento | Sedute e bozze |
+|---|---|
+| Ogni comando del manager | salvate subito (autosalvataggio, una coda per seduta); lettura sempre da `normalizeSession` |
+| Spazio pieno (`QuotaExceededError`, anche dentro una transazione abortita) | il comando rifiuta con `ChairError('spazio-insufficiente')`; lo stato NUOVO resta in memoria (`hasPendingSave`, `pendingSaves`, `onSaveState`), gli ascoltatori lo ricevono, ritentato al comando successivo sulla seduta (anche senza effetto) o con `retryPending()`. Altri errori di scrittura (cassaforte bloccata, IndexedDB chiuso): stesso trattamento con `errore-salvataggio`. **Dettatura**: `deliverDictation` invece NON tiene il risultato in memoria e restituisce `ok:false` con `text` e `visibility` (riproporlo non crea doppioni) |
+| Bozza con spazio pieno | `spazio-insufficiente`, niente scritto |
+| Ricarica / chiusura accidentale | stato identico: appunti, cestino, cronologia, pile annulla/ripristina, pausa, visibilità |
+| Cassaforte bloccata | nessuna lettura né scrittura (`LockedError`); `openChairPersistence` lancia `LockedError`. Uno stato già in sospeso resta solo in memoria finché non si sblocca e si chiama `retryPending()` |
+| Paziente cancellato qui (`patients.remove`, anche col percorso PR 42 e le istantanee PR 44) | sedute e bozze del paziente cancellate nella stessa transazione; gli stati in sospeso scartati; una scrittura tardiva è rifiutata (`seduta-inesistente`) |
+| Paziente cancellato su un altro telefono (lapide della sync) | la seduta diventa subito invisibile (paziente assente) e viene cancellata dalla pulizia (`purge`, all'apertura e a ogni elenco) grazie alla lapide locale (`graves`). Se il paziente risorge (P2) la seduta resta |
+| Visita cancellata qui (`visits.remove`) | seduta e bozze della visita cancellate nella stessa transazione; ricrearla in questa scheda è rifiutato |
+| "Cancella tutto" (`wipe()`) | cancellate (con le istantanee) |
+| Wipe automatico (`wipe({ snapshot: 'adopt', keepSnapshots })`: collegare un'altra agenda) | cancellate; NON entrano nell'istantanea: "annulla" non le riporta |
+| Backup (`exportAll`) | mai incluse |
+| Ripristino (`importAll`) | un file che contiene `chairSessions`/`chairDrafts` le ignora (niente scritto, nessun errore). Dopo il ripristino restano solo le sedute dell'owner della cassaforte ripristinata il cui paziente esiste; le altre (altra agenda, pazienti non presenti nel backup) cancellate |
+| Annulla ripristino (`undoRestore`) | le sedute non sono nell'istantanea e restano come sono, tranne quelle di un altro owner o di pazienti che non esistono più (cancellate). Una seduta cancellata dal ripristino NON torna |
+| Sync: `link`, `sync`, conflitti, `resolveRestore('backup'|'cloud')`, record `chairSessions` scritto nel cloud da altri | mai inviate, mai ricevute, mai toccate. Con "riscarica dal cloud" le sedute restano e tornano visibili quando i pazienti tornano |
+| Scollega (`unlink`) / logout del cloud | nessun effetto (stessa cassaforte, dati locali invariati) |
+| Accesso con un altro account → `adoptRemoteVault` | cancellate (dati locali sostituiti); `isCurrent()` diventa false |
+| Offline | tutto locale: nessuna chiamata di rete (provato con `fetch` che fallisce) |
+| Log | nessun testo delle sedute in console (provato anche con errori); nessun audio |
+
+**Due schede sulla stessa seduta:** ogni scheda ha il suo manager; sulla stessa riga vince l'ultima scrittura
+(nessuna fusione, nessun BroadcastChannel per le sedute). Da evitare nella UI (es. avviso se la seduta è aperta
+altrove): decisione lasciata alla QA/UI.
+
+### API (per Codex)
+```ts
+import { store } from '../data'                     // da src/pages/
+import { openChairPersistence } from '../domain/chair/persistence'  // file autorizzato (vedi sotto)
+import { ChairError } from '../domain/chair/types'
+
+let cp = await openChairPersistence(store)        // app sbloccata; LockedError altrimenti
+const m = cp.manager                              // ChairSessionManager della Fase 1, ora persistente
+// Schermata di recupero (all'avvio di "In poltrona" o in Oggi):
+const list = await m.unfinished()                 // UnfinishedSession[]: visitId, patientId, status, createdAt,
+                                                  // updatedAt, segmentCount, clinicalCount, personalCount, ageDays,
+                                                  // reminder 'nessuno'|'avviso'(7 g)|'proposta-eliminazione'(30 g), pendingSave
+const s = await m.recover({ visitId, patientId }) // riapre com'era (pausa inclusa); se in pausa: m.resume(ref)
+await m.discard(ref)                              // scarta: tutto nel cestino + chiusa (esplicito)
+await m.deleteSession(ref)                        // definitiva, con le bozze (dopo conferma, es. proposta 30 g)
+// Nuova seduta: invariato
+await m.start(visitId, patientId)
+// Salvataggio:
+try { await m.segments.add(ref, input) } catch (e) {
+  if (e instanceof ChairError && (e.code === 'spazio-insufficiente' || e.code === 'errore-salvataggio')) {
+    // lo stato nuovo è già visibile (subscribe): mostrare "Non salvato: libera spazio" + pulsante Riprova
+  }
+}
+m.onSaveState((visitId, pending) => …)            // indicatore "non salvato"
+await m.retryPending()                            // pulsante Riprova / dopo lo sblocco → { saved, failed }
+// Bozze (Fase 3 ne definisce il contenuto):
+cp.drafts.save(ref, { status, payload }) / list / latest / head / setHead / previous / next / setStatus / deleteAll
+// Cambio di cassaforte (Cancella tutto, ripristino di un'altra agenda, altro account):
+if (!(await cp.isCurrent())) { cp.dispose(); /* chiudere la seduta aperta, poi */ cp = await openChairPersistence(store) }
+```
+- Aprire `openChairPersistence` una volta per sblocco (es. in un contesto React) e chiamare `cp.dispose()` al
+  blocco. Dopo lo sblocco chiamare `m.retryPending()` se `m.pendingSaves().length`.
+- La UI ascolta `store.subscribe` come oggi: dopo una cancellazione (paziente/visita) `m.get(visitId)` restituisce
+  `undefined` → chiudere la schermata. `m.forget()` è chiamato da `openChairPersistence`, non dalla UI.
+- `cp.unreadable()` > 0 → sedute danneggiate: mostrarlo, mai nasconderlo; `deleteSession` le può eliminare.
+- La schermata che importa `persistence`/`manager`/`session` va aggiunta in `allowed` alla chiamata di
+  `checkChairIsolation` in `src/domain/chair/visibility.test.ts` (regola della Fase 1 invariata).
+- Nessuna modifica a componenti, CSS o testi visibili in questa fase; `src/pages/Chair.tsx` non è ancora collegato.
+
+### Differenze rispetto al contratto
+1. Il recupero si chiama `recover(ref)` e non `resume(visitId)`: `resume(ref)` esiste già (riprende una seduta in
+   pausa, Fase 1). `recover` riceve anche il paziente (isolamento).
+2. Aggiunti `deleteSession(ref)` (cancellazione definitiva, per la proposta dei 30 giorni), `hasPendingSave`,
+   `pendingSaves`, `onSaveState`, `forget`, `ChairRepository.delete?`, costanti `UNFINISHED_WARN_DAYS = 7`,
+   `UNFINISHED_DELETE_PROPOSAL_DAYS = 30`. `discard` su una seduta già chiusa non fa niente (doppia pressione).
+3. `errore-salvataggio` ora vale anche per i comandi (non solo per la dettatura): scrittura fallita per un motivo
+   diverso dallo spazio; lo stato resta in sospeso come per `spazio-insufficiente`.
+4. L'archivio delle bozze ha una **testa** persistente (`head`/`setHead`) oltre a `previous`/`next`: annulla e
+   ripristina tra versioni non creano versioni. `version` cresce sempre (un ramo dopo annulla prende il numero
+   successivo, `parentId` = la testa).
+5. La DataStore espone `store.chairLocal` (archivio a contenuto opaco, senza tipi della seduta): la UI usa
+   `openChairPersistence(store)`.
+
+### Limiti noti
+- Cancellazione di una visita arrivata da un altro telefono: la seduta locale di quella visita NON viene
+  cancellata (una visita nuova può non esistere ancora quando la seduta parte); resta finché il paziente esiste.
+- Lapidi di pazienti senza versione (app vecchie): la seduta diventa invisibile ma la riga resta finché non arriva
+  un ripristino o la cancellazione del paziente su questo telefono.
+- Con lo stato in sospeso la seduta è in memoria in chiaro anche mentre l'app è bloccata (scelta: nessun testo
+  perso). Chiudere l'app in quel momento perde l'ultima modifica non salvata (la UI deve mostrarlo).
+- Verificato in simulazione (fake-indexeddb, Node); quota e blocco simulati. Da provare su dispositivi fisici:
+  quota reale di Safari/iOS, eviction dello storage, chiusura dell'app durante la scrittura.
+
+## Fase 3 — come è stata implementata
+
+Branch `claude/in-poltrona-fase3` (dipende da `claude/in-poltrona-fase2`, unito). Moduli puri in
+`src/domain/chair/organize/` (niente DOM, compilano con tsconfig.sw), tutti censiti in `KNOWN_CHAIR_FILES`:
+
+| File | Contenuto |
+|---|---|
+| `types.ts` | `Section` (8 cliniche + `personali`), `SECTION_ORDER`, `SECTION_TITLES`, `Flag`, `SourceRef`, `DraftItem`, `ChairDraft`, `ApprovalStatus`, `FieldProposal`, `NordicOutputs`, `DraftError` + `DraftErrorCode` |
+| `text.ts` | lettura del testo ORIGINALE con posizioni: frasi forti, separatori detti, negazioni/incertezze/correzioni, numeri (unità, decimali detti, "e mezzo", sospetti), denti FDI, termini diagnostici |
+| `classify.ts` | classificazione a punteggio (pari merito o punteggio basso → `da_classificare`) |
+| `engine.ts` | motore L1 v2 (`organizeItems`, `markRelations`, `safeDisplay`, `ENGINE`) |
+| `validate.ts` | `validateDraft` obbligatorio |
+| `fields.ts` | proposte `plaqueIndex`/`bleedingIndex`/`nextRecall`/`nextTime`, `recallMonth`, `itemLine` |
+| `draft.ts` | bozza versionata pura: `composeDraft` (ricomposizione con modifiche manuali preservate), comandi sulle voci, `undoDraft`/`redoDraft`, `pendingReview`, impronte |
+| `approve.ts` | `ApprovedNote`, `Visit.notes` (markdown), `notesHistory`, `computeApprovalStatus` (invalidazione) |
+| `outputs.ts` | output per Nordic Clinical |
+| `composer.ts` | **`ChairComposer`** (facciata asincrona per la UI) e `openChairComposer` |
+| `sha256.ts` | SHA-256 sincrono puro (impronte e hash) |
+
+Helper condivisi con la Fase 0: `tidyNotes.ts` e `spokenPunctuation.ts` ora **esportano** (senza cambiarle)
+`splitClause`, `startsWithCorrection`, `stripFillers`, `normalizeLine`, `NOT_DONE`, `FUTURE`, `ANSWER_START`,
+`ANSWER_ONLY`, `GUARD`, `PUNTO_COMMAND`, `NEW_LINE`. I 216 casi della Fase 0 restano verdi (nessuna riga di logica
+cambiata). `src/data/types.ts`: `Visit.approvedNote?: ApprovedNote` (payload cifrato, si sincronizza con la visita,
+nessun SQL, nessuna versione Dexie), tipi `ApprovedNote`, `ClinicalSection`, `ProposableField`, `AppliedField`;
+`NotesHistoryEntry.reason` accetta anche `'prima-dell-approvazione'`.
+
+### Come funziona il motore (classificare, non riscrivere)
+1. **Frasi**: si divide ogni appunto solo su a capo, `. `, `; `, `? `/`! ` (il segno resta) e sulla punteggiatura
+   detta ("punto", "punto e virgola", "a capo": restano fuori dalle voci, il validatore lo sa). "4.5" non si divide.
+2. **Unioni**: un numero d'elenco ("1.") va con la frase dopo; una frase che comincia con una correzione ("Anzi 4",
+   "No aspetta, il 46") o che è solo una risposta ("No.", "Dolore? No") si unisce alla precedente con la STESSA
+   visibilità, anche se è nell'appunto successivo (la voce ha allora due fonti, testo unito da uno spazio).
+3. **Divisione morbida** con `splitClause` della Fase 0; i connettori ("e poi") restano all'inizio del pezzo dopo
+   (copertura totale). Se una divisione separa una negazione/incertezza/correzione da ciò che segue (o una negazione
+   postfissa come "assente" dalla parola prima) la frase resta intera.
+4. **Voce** = span originali (`text`), `sources` per span con `segmentVersion`; `display` = forma sicura
+   (punteggiatura detta, numeri in cifre, unità, riempitivi iniziali tolti, maiuscola) solo se i numeri coincidono e
+   nessun numero è sospetto. Flag: `negazione`, `incertezza` (anche "?"), `correzione` (mai applicata), `numero`
+   (`original`, `normalized`, `value`, `unit`, `sospetto`), `dente` (FDI, `proposto` se detto a parole o cifra per
+   cifra, `valido` permanenti 11–48 / decidui 51–85, `dentizione`), `non_eseguito`, `ambiguo` (pari merito, dente
+   proposto o non valido, numero sospetto, "36, 5 mm"), `non_classificato`, `duplicato` (solo identici),
+   `contraddizione` (su entrambe: stesso termine con polarità opposta e denti compatibili, indici con valori
+   diversi, richiami con durate diverse), `fonte-cambiata`.
+5. **Sezioni** a punteggio; un trattamento negato/rimandato/rifiutato non è mai `prestazioni` (rimandato →
+   `monitorare`, rifiutato dal paziente → `riferito`); titolo dettato ("Prestazioni: …") ha la precedenza. Gli
+   appunti personali vanno SOLO in `personali` e mai insieme ai clinici.
+6. Nessun modello generativo, nessuna rete, nessuna parola o diagnosi aggiunta.
+
+### Validatore (`validateDraft(segments, items)`)
+Fonti attive con la stessa versione e span nei limiti; voci del motore: testo = span uniti; copertura di ogni
+lettera/cifra di ogni appunto attivo (anche dalle voci escluse a mano); ogni flag numero/dente = numero/dente
+dell'ingresso con lo stesso valore e unità, nessun numero senza flag; `display` senza numeri persi o inventati;
+negazioni/incertezze/correzioni segnalate e nella voce che copre la frase fino alla fine; nessun termine
+diagnostico (`DIAGNOSIS_TERMS`) assente dalle fonti; appunti personali solo in `personali` (anche per le voci
+manuali con fonte cambiata), appunti clinici mai nei personali per le voci del motore. Fallisce → `DraftError
+('validazione-bozza-fallita', …, details = errori)`, niente salvato.
+
+### Bozza, versioni, modifiche manuali
+- Ogni composizione/comando = nuova versione nell'archivio della Fase 2 (`ChairDraftRepository`, payload
+  `ChairDraft`, stato = `status`). Annulla/ripristina = **nuove versioni** che riportano il contenuto precedente/
+  successivo (`parentId`/`redoId` nel contenuto): la cronologia non si accorcia mai e la testa della Fase 2 è
+  sempre l'ultima versione (`setHead` non è usato dal composer).
+- Voci `origin: 'utente'` (spostate, modificate, aggiunte, escluse) restano a ogni ricomposizione; il motore
+  non rigenera voci sugli stessi span. Se l'appunto alla base cambia (testo, versione, visibilità, cestino) la voce
+  resta con `fonte-cambiata` e va ricontrollata; se l'appunto diventa personale, la voce passa in `personali`.
+  Le revisioni già fatte sulle voci del motore invariate restano.
+- Una voce non passa mai tra `personali` e sezioni cliniche (`voce-personale`): si riclassifica l'appunto (Fase 1).
+- Prima dell'approvazione vanno confermate/modificate/spostate le voci con contraddizione, correzione, dubbio,
+  `da_classificare` o fonte cambiata (`revisione-incompleta`, `details` = id).
+
+### Approvazione, invalidazione, rettifica
+- `approve` scrive con `store.visits.save`: `approvedNote` (solo cliniche: `version`, `text`, `sections`,
+  `approvedAt`, `fromDraftId/Version`, `sourceFingerprint` SHA-256 dei soli appunti clinici attivi con versione e
+  testo, `sources` per sezione, `segmentOrder`, `appliedFields`, `amends`, `amendReason`, `engine`, `hash` =
+  SHA-256 di text+sections), `notes` = testo approvato, campi confermati. Il testo precedente di `notes` va in
+  `notesHistory` (`prima-dell-approvazione`, max 10). Le note esistenti non vengono toccate finché non si approva.
+- `Visit.notes` è markdown minimo `**Titolo**` / `- voce`: `parseNotes`, `notesAsText`, `plainNotes` (PDF, giornale,
+  esportazione AI, MCP) funzionano senza modifiche; MAI `personali`.
+- `approvalStatus` è calcolato: `da-riapprovare` con `sections` interessate e `reasons` (`appunto-modificato`,
+  `appunto-nuovo`, `appunto-rimosso`, `visibilita`, `ordine`) quando cambia un appunto clinico, una visibilità o
+  l'ordine. Un appunto personale nuovo o modificato NON invalida la nota clinica. `Visit.notes` non cambia da sola.
+- Nuova approvazione quando ce n'è già una = nuova `ApprovedNote` con `amends` (motivo predefinito "Nuova
+  approvazione dopo modifiche"); `amend(ref, draftId, reason)` = rettifica con motivo obbligatorio. Doppia
+  pressione su "Approva" senza cambiamenti → la stessa nota, niente scritto.
+- Errore nel salvataggio della visita → nessuna nota, la versione 'approvata' della bozza diventa 'scartata', si
+  può riprovare. `spazio-insufficiente` dell'archivio bozze passa invariato (niente scritto).
+
+### Output per Nordic Clinical (`outputs(ref)` / `nordicOutputs(note, approvedDraft?)`)
+`notaStudio` (tutte le sezioni cliniche approvate in ordine), `riepilogoPaziente` (solo `domiciliari` + `richiamo`,
+testo approvato), `daMonitorare`, `campiStrutturati` (applicati), `promemoriaPersonali` (dalla bozza APPROVATA
+locale, SOLO per l'igienista: mai export, PDF, AI, MCP, PC, link). Ognuno ha `sections` + `text`.
+
+### Collegamento per Codex (esatto)
+```ts
+import { store } from '../data'                                         // da src/pages/
+import { openChairPersistence } from '../domain/chair/persistence'      // Fase 2
+import { openChairComposer } from '../domain/chair/organize/composer'   // Fase 3
+import { DraftError, SECTION_TITLES, SECTION_ORDER } from '../domain/chair/organize/types'
+
+const cp = await openChairPersistence(store)          // una volta per sblocco (vedi Fase 2)
+const chair = openChairComposer(cp, store)            // = new ChairComposer({ sessions: cp.manager, drafts: cp.drafts, visits: store.visits })
+const ref = { visitId, patientId }
+
+let d = await chair.compose(ref)                      // "Riordina": ChairDraft (nuova versione solo se gli appunti sono cambiati)
+// d.items: { id, section, text, display?, sources[{segmentId, segmentVersion, span}], flags, origin, visibility,
+//            reviewed?, excluded?, proposedField? } — mostrare display ?? text e, al tocco, lo span originale
+//            (cp.manager.get(visitId) → appunto, testo .slice(span)); d.warnings in testa.
+d = await chair.draft.moveItem(ref, d.id, itemId, 'osservazioni')
+d = await chair.draft.editItem(ref, d.id, itemId, 'testo')
+d = await chair.draft.addItem(ref, d.id, { section: 'domiciliari', text: '…' })
+d = await chair.draft.removeItem(ref, d.id, itemId)   // esclude (restoreItem per rimettere)
+d = await chair.draft.confirmItem(ref, d.id, itemId)  // "va bene così" su contraddizione/correzione/dubbio/da classificare
+d = await chair.draft.undo(ref) / await chair.draft.redo(ref)
+const pending = await chair.pendingReview(ref)        // id da risolvere prima di "Approva"
+const props = await chair.fieldProposals(ref)         // [{ field, value, original, itemIds, confirmed }]
+d = await chair.draft.confirmField(ref, d.id, 'plaqueIndex')   // conferma esplicita per ciascun campo
+if (await chair.isStale(ref)) d = await chair.compose(ref)    // appunti cambiati dopo la composizione
+const note = await chair.approve(ref, d.id, { applyFields: ['nextRecall'] })   // azione esplicita e separata
+const st = await chair.approvalStatus(ref)            // { state, sections, reasons, version, sessionAvailable, draftChanged }
+const n2 = await chair.amend(ref, d.id, 'motivo')     // rettifica dopo modifiche alla bozza
+await chair.applyField(ref, 'nextTime')               // dopo l'approvazione, uno per volta
+const out = await chair.outputs(ref)                  // NordicOutputs | undefined
+await chair.discard(ref)                              // cancella le versioni di bozza (la nota approvata resta)
+// errori: e instanceof DraftError → e.code (types.ts DraftErrorCode), e.details; ChairError('spazio-insufficiente') dall'archivio
+```
+- Ogni comando sulla bozza riceve `d.id` della versione mostrata: se è cambiata (altra scheda, doppio tocco) →
+  `bozza-non-corrente` (ricaricare con `chair.current(ref)`).
+- La schermata che importa `organize/*` (come `persistence`/`manager`) va aggiunta in `allowed` di
+  `checkChairIsolation` in `src/domain/chair/visibility.test.ts`. I moduli di esportazione (AI, PDF, giornale,
+  link, MCP) continuano a leggere SOLO `Visit.notes`: nessuna modifica necessaria.
+- Invarianti §9.2: negazione evidenziata con il reperto (flag `negazione` + span), voce → appunto originale
+  (`sources`), "da classificare"/contraddizioni/correzioni sempre visibili e da risolvere (`pendingReview`), forme
+  normalizzate con l'originale (`display` + `text`, flag `numero.original`), campi con conferma esplicita,
+  "Approva" separato. Nessun componente, CSS o testo visibile modificato in questa fase.
+
+### Differenze rispetto al §9.1 dell'architettura
+1. I comandi ricevono `ref = { visitId, patientId }` (isolamento) e i comandi sulla bozza anche `draftId`;
+   `draft.undo/redo(ref)` invece di `(visitId)`.
+2. `amend(ref, draftId, reason)` rettifica tramite la bozza (modificata con i comandi), non con testo libero.
+3. `approve(ref, draftId, { applyFields, reason })`; in più `applyField`, `confirmField`, `confirmItem`,
+   `restoreItem`, `pendingReview`, `fieldProposals`, `isStale`, `versions`, `current`, `outputs`, `approvalStatus`.
+4. Sezione `promemoria` dell'architettura = `monitorare`; aggiunte `personali` (Fase 1) — come nel contratto.
+5. Errori del motore: `DraftError` con codici propri (`validazione-bozza-fallita` come nel §9.1), separati da
+   `ChairErrorCode` per non toccare l'unione della Fase 1/2.
+6. Annulla/ripristina creano versioni (cronologia completa) invece di spostare la testa (`setHead` resta
+   disponibile nella Fase 2 ma non è usato).
+
+### Test
+`organize/engine.test.ts` (esempi di Mario come uno o cinque appunti, casi difficili dell'architettura, FDI con
+decidui, numeri, 216 casi della Fase 0 come appunti con invarianti di copertura/numeri/negazioni, gli stessi spezzati
+a caso in più appunti con visibilità casuale ×3 con seme fisso, il validatore che rifiuta 10 manomissioni, SHA-256,
+50 appunti lunghi), `organize/composer.test.ts` (percorso completo, modifiche manuali, annulla/ripristina,
+ricomposizione con `fonte-cambiata`, approvazione con revisione, bozza obsoleta, errori di salvataggio, quota,
+invalidazione per modifica/nuovo/visibilità/cestino/ordine, riapprovazione e rettifica, nota di un altro dispositivo,
+40 sedute casuali con riclassificazioni senza alcun personale negli output per terzi), `organize/integration.test.ts`
+(Dexie cifrato della Fase 2: bozza cifrata e mai in coda/backup, visita in coda, ricarica, invalidazione,
+cancellazione della visita).
+
+### Limiti noti
+- Copertura delle regole: frasi rare finiscono in `da_classificare` (comportamento voluto); la dettatura lunga senza
+  punteggiatura con una negazione a metà resta una voce sola dopo la negazione (prudenza).
+- Il punteggio delle sezioni è euristico e tarato su casi sintetici; nessun dato reale.
+- `nextTime` propone gli elementi da monitorare uniti da "; "; `nextRecall` richiede una sola durata senza dubbi.
+- Contraddizioni solo per termini noti (sanguinamento, placca, tartaro, carie, dolore, tasca, mobilità,
+  suppurazione, sensibilità, recessione), indici e richiami.
+- `approvalStatus` su un altro dispositivo (seduta assente) = `approvata` con `sessionAvailable: false`.
+- Due schede sulla stessa bozza: `bozza-non-corrente` protegge i comandi della stessa istanza; tra istanze diverse
+  vale l'ultima scrittura dell'archivio (come per le sedute, Fase 2).
+- Verificato solo in simulazione (Node, jsdom, fake-indexeddb): nessuna prova su dispositivi fisici.

@@ -82,9 +82,9 @@ function spokenDecimals(text: string): string {
 }
 
 /** "punto" usato come parte della frase, non come comando. */
-const PUNTO_COMMAND = /(?<![\p{L}])(?<!(?<![\p{L}])(?:in|a)\s+)punto(?![\p{L}])(?!\s+(?:di(?![\p{L}])|d['’]|bianco(?![\p{L}])|nero(?![\p{L}])|contatto(?![\p{L}])|vista(?![\p{L}])|e\s+virgola(?![\p{L}])))/giu
+export const PUNTO_COMMAND = /(?<![\p{L}])(?<!(?<![\p{L}])(?:in|a)\s+)punto(?![\p{L}])(?!\s+(?:di(?![\p{L}])|d['’]|bianco(?![\p{L}])|nero(?![\p{L}])|contatto(?![\p{L}])|vista(?![\p{L}])|e\s+virgola(?![\p{L}])))/giu
 
-const NEW_LINE = /(?<![\p{L}])(?:a capo|nuova riga|nuovo paragrafo)(?![\p{L}])/giu
+export const NEW_LINE = /(?<![\p{L}])(?:a capo|nuova riga|nuovo paragrafo)(?![\p{L}])/giu
 const isBlank = (c: string) => c === ' ' || c === '\t'
 
 /**
