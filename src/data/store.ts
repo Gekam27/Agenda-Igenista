@@ -20,6 +20,7 @@ import type {
   WorkDocInput,
   ConflictView,
 } from './types'
+import type { ChairLocalStore } from './chairLocal'
 
 /** Dati per creare o aggiornare un record: id/createdAt/updatedAt li gestisce lo store. */
 export type Draft<T extends { id: string }> = Omit<T, 'id' | 'createdAt' | 'updatedAt'> & {
@@ -195,6 +196,11 @@ export interface DataStore {
     undoRestore(id: string): Promise<void>
     isEmpty(): Promise<boolean>
   }
+  /**
+   * In poltrona v2, Fase 2: archivio SOLO LOCALE e cifrato delle sedute e delle bozze (contenuto opaco).
+   * La UI non lo usa direttamente: passa da `createChairPersistence(store)` (src/domain/chair/persistence.ts).
+   */
+  chairLocal: ChairLocalStore
   /** Notifica ogni modifica ai dati; ritorna la funzione per smettere di ascoltare. */
   subscribe(listener: () => void): () => void
 }

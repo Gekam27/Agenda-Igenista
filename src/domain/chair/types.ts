@@ -71,6 +71,12 @@ export type ChairErrorCode =
    * bug). Solo come esito di deliverDictation: il testo torna alla UI, che deve mostrarlo (mai perderlo).
    */
   | 'errore-salvataggio'
+  /**
+   * Fase 2: il dispositivo è pieno (QuotaExceededError o errore di transazione equivalente). Nei comandi del
+   * manager lo stato NUOVO resta in memoria (`manager.hasPendingSave(visitId)`) e viene ritentato al comando
+   * successivo o con `manager.retryPending()`: nessun testo perso. Nelle bozze: niente è stato scritto.
+   */
+  | 'spazio-insufficiente'
 
 export class ChairError extends Error {
   readonly code: ChairErrorCode
