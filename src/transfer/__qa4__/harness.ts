@@ -236,9 +236,10 @@ export class World {
         if (!v) throw new Error('visita inesistente')
         return structuredClone(v)
       },
-      // Solo finché payload.ts non esiste: costruttore provvisorio del banco. Con payload.ts presente NON si passa
-      // nulla (deps del contratto: remote, now, newId, loadVisit).
-      ...(this.api.hasPayload ? {} : { buildPayload: interimBuilder(this.api, this.hash) }),
+      // Deps del contratto: remote, now, newId, loadVisit. PhoneTransfer accetta anche `buildPayload`; il banco passa
+      // quello REALE di payload.ts (o, se manca, un costruttore provvisorio). Che il predefinito senza `buildPayload`
+      // sia payload.ts lo verifica a parte F0 (flow.qa.test.ts).
+      buildPayload: this.api.hasPayload ? this.api.buildTransferPayload : interimBuilder(this.api, this.hash),
     })
     const states: string[] = []
     const errors: unknown[] = []

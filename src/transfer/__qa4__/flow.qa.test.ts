@@ -33,6 +33,21 @@ beforeAll(async () => {
 const world = () => new World(api, hash)
 
 describe('QA4-F flusso', () => {
+  it('F0 PhoneTransfer costruito con le sole deps del contratto (senza buildPayload) invia la nota di payload.ts', async () => {
+    const w = world()
+    const P = w.pc()
+    const phone = new api.PhoneTransfer({
+      remote: w.server.phone(),
+      now: () => w.clock.now(),
+      newId: w.newId,
+      loadVisit: async (id: string) => structuredClone(w.visits.get(id)!),
+    })
+    const { inviteText } = await P.pc.start('Poltrona QA')
+    const paired = await phone.pair(phone.parseQr(inviteText))
+    phone.confirmStation(paired.code)
+    expect(await errCode(phone.send('vis-qa-1'))).toBeUndefined()
+  })
+
   it('F1 andata e ritorno valida: stesso codice, conferma, invio, ritiro, Mostra = sezioni approvate', async () => {
     const w = world()
     const r = await sendAndReceive(w)
