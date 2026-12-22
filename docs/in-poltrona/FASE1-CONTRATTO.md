@@ -32,7 +32,7 @@ interface ChairSegment {
   rawText: string             // come arrivato, mai modificato
   text: string                // testo corrente
   incomplete: boolean         // risultato provvisorio salvato all'uscita: da controllare
-  versions: { text: string; source: SegmentSource; engine?: EngineId; processing: Processing; at: number; reason: 'creato' | 'modificato' | 'ridettato' }[]  // cronologia, la prima = creazione
+  versions: { text: string; source: SegmentSource; engine?: EngineId; processing: Processing; at: number; reason: 'creato' | 'modificato' | 'ridettato' | 'annullato' | 'ripristinato' }[]  // cronologia, la prima = creazione; non si accorcia mai
   createdAt: number; updatedAt: number
   deleted: boolean            // cestino fino alla chiusura della seduta
 }
@@ -94,7 +94,7 @@ Differenze rispetto al §9.1 del documento di architettura e alle note di questo
    - La modifica a mano spegne `incomplete`; la modifica con testo identico su un appunto `incomplete` vale come conferma (annullabile, nessuna nuova versione). Sono modificabili anche gli appunti nel cestino.
    - `redictateSegment` è dettatura: rifiutata in pausa (`seduta-in-pausa`), come `addSegment` con sorgente vocale.
    - `restoreSegment` rimette l'appunto nella posizione che aveva (o in fondo se ora gli attivi sono meno).
-   - Annullare un'aggiunta toglie l'appunto dalla seduta (non lo mette nel cestino): l'annullamento totale riporta esattamente allo stato iniziale.
+   - ~~Annullare un'aggiunta toglie l'appunto dalla seduta~~ — **sostituito dalla revisione finale (punto 4)**: annullare un'aggiunta sposta l'appunto nel cestino; l'annullamento totale riporta allo stato ATTIVO iniziale.
    - Pausa/ripresa non sono annullabili; `closeSession` svuota le pile e **conserva** gli appunti nel cestino (`deleted: true`, non più ripristinabili). La loro eliminazione definitiva è da decidere in Fase 2/3.
    - `start` su una seduta chiusa la restituisce chiusa (nessuna riapertura in Fase 1).
    - I tempi della seduta non scendono mai, anche se l'orologio del telefono torna indietro.
@@ -103,9 +103,9 @@ Differenze rispetto al §9.1 del documento di architettura e alle note di questo
 ## Agente 2
 
 ### API (per Codex e per l'Agente 1)
-- `src/domain/chair/dictation.ts` (puro): `detectCapabilities(env)`, `processingOf`, `processingLabel`, `dictationError`/`errorMessage`, `KEYBOARD_HINT`, `DictationController` (`start({ runId, engine })`, `pause()`, `resume()`, `stop(): Promise<void>`, `cancel()` (QA giro 2), `handleHidden()`, `clearError()`, `setResultHandler()`, `subscribe`/`getSnapshot` adatti a `useSyncExternalStore`). Riconoscitore, preparazione, timer e visibilità sono iniettati.
+- `src/domain/chair/dictation.ts` (puro): `detectCapabilities(env)`, `processingOf`, `processingLabel`, `dictationError`/`errorMessage`, `KEYBOARD_HINT`, `DictationController` (`start({ runId, engine })`, `pause()`, `resume()`, `stop(): Promise<void>`, `cancel()` (QA giro 2), `stopNow()` (revisione finale), `handleHidden()`, `clearError()`, `setResultHandler()`, `subscribe`/`getSnapshot` adatti a `useSyncExternalStore`). Riconoscitore, preparazione, timer e visibilità sono iniettati.
 - `src/ui/dictation/webSpeech.ts`: `readDictationEnv`/`syncDictationEnv`, `platformOf`, `isStandalone`, `ensureLocalRecognition`, `probeAvailability`, `createWebSpeechRecognizer`, `watchPageVisibility`, `pageVisible`, consenso Safari (`ONLINE_KEY`, `onlineDictationAllowed`, `setOnlineDictation`).
-- `src/ui/useDictation.ts`: stessa forma di prima (`listening, interim, error, preparing, start, stop, supported, onlinePossible`) più `state, pause, resume, capabilities, processing`; `browserController(onResult)` per legare la dettatura a `ChairSessionManager` (`runId` = `beginDictation(...)`, `onResult` → `deliverDictation`).
+- `src/ui/useDictation.ts`: stessa forma di prima (`listening, interim, error, preparing, start, stop, supported, onlinePossible`) più `state, pause, resume, cancel, flushNow, capabilities, processing`; `browserController(onResult)` per legare la dettatura a `ChairSessionManager` (`runId` = `beginDictationSync(...)` nel tocco, `onResult` → `deliverDictation`; vedi "Revisione finale").
 - Finti per test e QA: `src/domain/chair/testing/fakeRecognizer.ts` (`FakeRecognizer`, `FakeClock`), `src/ui/dictation/testing/fakeWebSpeech.ts` (`fakeCtor`, `UA`).
 
 ### Compatibilità dispositivi
@@ -129,7 +129,7 @@ Non verificabile senza dispositivi: dove avviene davvero il riconoscimento (l'ap
 5. `useDictation`: `stop()` ora restituisce `Promise<void>`, `start()` `Promise<boolean>`; `onText(text, result)` riceve anche il `DictationResult` (Chair usa solo il testo). `onlineDictationPossible()`/`onlinePossible` valgono solo su WebKit e mai su Android; `supported` dopo la sonda di `available()` diventa falso se l'italiano locale non è disponibile né scaricabile.
 6. `src/pages/Chair.tsx`, solo per C9 e senza cambi visivi: "Fine" ed "Esci" fanno `await dict.stop()` e salvano lo stato più recente (`latest.current`) invece di quello catturato prima dello stop.
 7. Safari online è `preferred` solo se il consenso è già stato dato (scelta esplicita dell'utente); senza consenso non si usa mai.
-8. Limite noto: se la pagina viene chiusa dal sistema mentre l'ultima frase è ancora in corso, quella frase si perde finché la Fase 2 non salva i risultati su disco; i definitivi già arrivati sono nelle note e Chair li salva quando la pagina va in background.
+8. Limite noto: se la pagina viene chiusa dal sistema mentre l'ultima frase è ancora in corso, quella frase si perde finché la Fase 2 non salva i risultati su disco; i definitivi già arrivati sono nelle note e Chair li salva quando la pagina va in background. *Ridotto dalla revisione finale (punto 3): su pagehide/background anche l'intermedio viene consegnato (incompleto) e salvato subito; resta il caso in cui il sistema chiude la pagina senza alcun evento.*
 
 ### QA giro 2 — modifiche al contratto
 1. **`DictationController.cancel(): void`** (nuovo, richiesto dal design): scarta la frase in corso. Ferma il
@@ -137,7 +137,8 @@ Non verificabile senza dispositivi: dove avviene davvero il riconoscimento (l'ap
    intermedi già salvati come incompleti da una pausa) restano; gli eventi successivi del riconoscitore sono ignorati
    (`ignoredLate`). Sincrono: stato `inattivo` subito; una `stop()`/`pause()` in attesa si risolve; da `inattivo` o
    `errore` non fa niente. Esposto anche come `useDictation().cancel()`.
-2. **`start({ runId })` con un `runId` diverso da quello in corso** (preparazione, ascolto, pausa): chiude prima la
+2. **`start({ runId })` con un `runId` diverso da quello in corso** (preparazione, ascolto, pausa) — *aggiornato dalla
+   revisione finale (punto 1): la nuova corsa non aspetta più la chiusura della vecchia* — chiude prima la
    corsa in corso come `stop()` (C9, col vecchio `runId`), poi parte la nuova; risolve come la nuova `start`. Con lo
    **stesso** `runId` resta una doppia pressione senza effetto. La UI che lega la dettatura a `ChairSessionManager`
    chiama `beginDictation` sulla seduta nuova e poi `start` con quel `runId`; per il doppio tocco su "Detta" deve
@@ -149,4 +150,91 @@ Non verificabile senza dispositivi: dove avviene davvero il riconoscimento (l'ap
    API locale presente = si prova, come prima della Fase 1). Il punto 5 della sezione Agente 2 ("`supported` diventa
    falso dopo la sonda") resta vero, ma la sonda avviene al primo tocco: su un telefono senza italiano locale il
    primo tocco mostra il rimando alla tastiera, i successivi aprono la tastiera.
+
+## Revisione finale — modifiche al contratto e decisioni aperte
+
+### Correzioni (con test)
+1. **Nuovo tocco su "Detta" durante l'arresto (gesto di Safari).** `DictationController.start()` non aspetta più
+   `onend` né il tempo massimo: la vecchia corsa passa a un *riconoscitore in chiusura* che continua a consegnare i
+   suoi definitivi col **vecchio** `runId` (l'intermedio rimasto diventa incompleto a `onend`, a un errore o dopo
+   ~1,5 s), e il nuovo riconoscitore viene creato e avviato **nella stessa chiamata**, dentro il tocco. Se il nuovo
+   `start()` lancia perché il vecchio tiene ancora il microfono, il vecchio viene chiuso subito (intermedio salvato
+   come incompleto) e si riprova una volta. Vale anche per il cambio di corsa mentre si ascolta (cambio paziente) e
+   durante la preparazione. Le promesse di `stop()`/`pause()` della vecchia corsa si risolvono quando ha consegnato
+   tutto. Da verificare su iPhone: che Safari accetti un secondo riconoscitore mentre il primo sta chiudendo (se no
+   scatta il ripiego descritto).
+2. **`deliverDictation` non rifiuta mai.** Un errore del repository che non è un `ChairError` (quota, IndexedDB
+   chiuso, bug) diventa `{ ok: false, code: 'errore-salvataggio', text, result, error }` (nuovo codice in
+   `ChairErrorCode`). La coda della seduta non si blocca. `onResult` del controller (e `onText` di `useDictation`)
+   può restituire una promessa: un rifiuto va a `onDeliveryError` (in `useDictation`: `console.error`) e non diventa
+   mai un rifiuto non gestito. **La UI deve mostrare ogni esito `ok: false`** (il testo è in `text`): un esito
+   scartato in silenzio è testo perso.
+3. **C9 in Chair su pagehide/background.** `DictationController.stopNow()` (nuovo, sincrono) consegna subito
+   l'intermedio rimasto come `incomplete: true` (anche delle corse in chiusura), interrompe il riconoscitore e
+   risolve le attese; `handleHidden()` ora lo usa. `useDictation().flushNow()` (nuovo, stabile) lo espone; Chair lo
+   chiama all'inizio del suo salvataggio di pagehide/visibilitychange, e il risultato della dettatura aggiorna subito
+   anche `latest` (i salvataggi che non aspettano il disegno vedono le ultime parole). Solo logica, nessun cambio
+   visivo.
+4. **Annulla non distrugge testo.** Annullare un'aggiunta sposta l'appunto nel cestino (`deleted: true`,
+   ripristinabile con `restoreSegment`; redo lo rimette nella sua posizione). Undo/redo di modifica e ridettatura
+   riportano testo e provenienza aggiungendo una versione `'annullato'`/`'ripristinato'`: `versions` non si accorcia
+   mai, e `segmentUsedServer` continua a vedere un passaggio dai server anche dopo l'annullamento. Undo/redo
+   ripristinano esattamente lo **stato visibile** (appunti attivi, ordine, testo e provenienza correnti); il cestino
+   e la cronologia possono crescere. Undo totale = nessun appunto attivo in più rispetto all'inizio.
+5. **`beginDictationSync(visitId, patientId): string`** (nuovo): `runId` sincrono, così `controller.start` si
+   chiama nel tocco senza `await`. Non controlla la seduta: pausa, chiusura, paziente ed esistenza sono verificati a
+   ogni consegna, e `deliverDictation` restituisce il rifiuto **con il testo**. `beginDictation` (asincrona, con
+   controllo) resta. Sequenza consigliata nel tocco su "Detta":
+   ```ts
+   const cur = controller.getSnapshot()
+   const busy = cur.state === 'preparazione' || cur.state === 'ascolto' || cur.state === 'in-pausa'
+   const runId = busy && cur.runId ? cur.runId : manager.beginDictationSync(visitId, patientId) // doppio tocco = stessa corsa
+   void controller.start({ runId, engine })          // nessun await prima: Safari vuole start() dentro il tocco
+   // controller.setResultHandler((r) => manager.deliverDictation(r).then(showIfRejected))
+   ```
+6. **Doppio tocco durante l'arresto**: con la sequenza sopra (o `useDictation.start`) parte una sola corsa; un
+   secondo `start` con lo stesso `runId` non fa niente.
+7. **Smontaggio / gesto indietro mentre si detta**: la pulizia di `useDictation` chiama `stopNow()`, quindi
+   l'ultimo `onText` riceve l'intermedio **prima** che la pagina sparisca; gli eventi tardivi del riconoscitore
+   interrotto sono ignorati (niente doppioni). Chair, allo smontaggio, salva ciò che non era ancora in fila per il
+   salvataggio (senza toccare l'indirizzo della pagina successiva).
+8. **Testi**: `audio-capture` torna a "Nessun microfono trovato." (testo di prima della Fase 1).
+
+Test: `session.test.ts` ("revisione finale #4 …"), `manager.test.ts` ("revisione finale #2", "#5"),
+`dictation.test.ts` ("revisione finale #1/#6", "#2", "#3/#7", "#8"), `useDictation.test.tsx` ("revisione finale …"),
+`src/pages/Chair.test.tsx` (Salva ed esci, Esci, pagehide, visibilitychange, smontaggio).
+
+### Testi per Codex
+Ogni testo visibile all'utente **aggiunto o cambiato** in Fase 1 (Codex può riscriverli; i codici restano):
+
+| Dove | Chiave | Testo attuale | Stato |
+|---|---|---|---|
+| `dictation.ts` `errorMessage` | `troppi-riavvii` | La dettatura si è fermata più volte di seguito: tocca di nuovo per riprendere. | nuovo (prima non esisteva il caso) |
+| `dictation.ts` `processingLabel` | `dichiarato-dal-browser` | Sul dispositivo secondo il browser (l’app non può verificarlo) | nuovo, non ancora mostrato da Chair |
+| `dictation.ts` `processingLabel` | `server` | Passa da server esterni | nuovo, non ancora mostrato da Chair |
+| `dictation.ts` `processingLabel` | `sconosciuto` | Non verificabile dall’app | nuovo, non ancora mostrato da Chair |
+| `dictation.ts` `errorMessage` | `bad-grammar`, `phrases-not-supported` | La dettatura si è interrotta. | stesso testo di ripiego di prima |
+| `dictation.ts` `errorMessage` | `locale-non-disponibile` | `KEYBOARD_HINT` | stesso testo di prima |
+
+Invariati rispetto a prima: `not-allowed`, `service-not-allowed`, `audio-capture`, `network` (e la variante Safari),
+`language-not-supported`, `avvio-fallito`, `sconosciuto`, `KEYBOARD_HINT`, tutti i testi di `Chair.tsx`.
+I `message` di `ChairError` e di `DeliveryOutcome` (es. "La seduta è in pausa.", "Il risultato non è stato salvato:
+il testo va riproposto.") sono **tecnici**, non pensati per l'utente: la UI scelga il testo dal `code`.
+
+### Decisioni aperte (NON implementate) e note per l'integrazione
+- **(a) Categoria/visibilità degli appunti — decisione di Mario prima che Codex integri.** `ChairSegment` non ha
+  categoria né visibilità. Una nota "Solo personale" dettata o scritta come appunto finirebbe in `joinedText` e
+  quindi in `Visit.notes`. Finché non si decide (campo nel modello, seduta separata, o esclusione in UI), la UI non
+  deve offrire appunti "Solo personale" dentro la seduta.
+- **(c) Pausa e frasi successive.** `pause()` consegna l'intermedio (incompleto); un risultato arrivato dopo la
+  ripresa apre un **nuovo** appunto. Unire i frammenti di una stessa frase è una scelta di UI o della Fase 2/3.
+- **(d) "Annulla ultimo" (ultimo appunto dettato) usa `segments.remove(ref, lastId)`, non `undo()`:** `undo`
+  annulla l'ultima *operazione* della seduta, che può essere una modifica a mano o un riordino.
+- **(e) Tieni premuto per dettare:** l'avvio deve avvenire su `touchstart`/`pointerdown` (dentro il gesto), non dopo
+  un timer di pressione prolungata: Safari online rifiuta `start()` fuori dal gesto.
+- **(f) Misura / Sondaggio / Conferma / Simulazione** sono dati strutturati di fasi successive, **non** valori di
+  `SegmentSource` (che resta `voce-locale | voce-online | tastiera | frase-rapida`).
+- **(g) Telefono senza consenso alla dettatura online:** flusso tastiera (microfono della tastiera), per scelta.
+- **Da verificare su iPhone reale:** il limite di 5 riavvii automatici in 10 s (Safari chiude l'ascolto dopo il
+  silenzio con tempi propri: il limite potrebbe scattare durante pause normali di lavoro), e il punto 1 sopra.
 

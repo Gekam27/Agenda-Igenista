@@ -73,7 +73,7 @@ export interface QaVersion {
   engine?: EngineId
   processing: Processing
   at: number
-  reason: 'creato' | 'modificato' | 'ridettato'
+  reason: 'creato' | 'modificato' | 'ridettato' | 'annullato' | 'ripristinato'
 }
 export interface QaSegment {
   id: string

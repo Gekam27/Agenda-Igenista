@@ -652,7 +652,7 @@ describe('errori e interruzioni', () => {
       ['Sondaggio completato', false],
       ['Tasca di cinque millimetri sul ventisei', true],
     ])
-    expect(s.ctrl.getSnapshot().error?.message).toMatch(/Microfono non disponibile/)
+    expect(s.ctrl.getSnapshot().error?.message).toBe('Nessun microfono trovato.')
     expect(await s.ctrl.start({ runId: 'run-2', engine: 'webspeech-local' })).toBe(true)
     expect(s.recs).toHaveLength(2)
   })
@@ -982,5 +982,18 @@ describe('revisione finale #3/#7 — stopNow(): consegna sincrona (pagehide, smo
       ['A', 'Vecchia', true],
       ['B', 'Nuova', true],
     ])
+  })
+})
+
+describe('revisione finale #8 — testi: quelli di prima restano identici (i testi sono di Codex)', () => {
+  it('i messaggi che esistevano prima della Fase 1 non cambiano', () => {
+    expect(errorMessage('not-allowed')).toBe('Il microfono non è consentito: abilitalo nelle impostazioni del browser.')
+    expect(errorMessage('service-not-allowed')).toBe('La dettatura non è disponibile in questo browser.')
+    expect(errorMessage('audio-capture')).toBe('Nessun microfono trovato.')
+    expect(errorMessage('network')).toBe(KEYBOARD_HINT)
+    expect(errorMessage('network', 'safari-online')).toBe('Senza internet la dettatura di Safari non funziona: usa il microfono della tastiera.')
+    expect(errorMessage('language-not-supported')).toBe('Italiano non disponibile per la dettatura.')
+    expect(errorMessage('avvio-fallito')).toBe('La dettatura non è partita: riprova.')
+    expect(errorMessage('sconosciuto')).toBe('La dettatura si è interrotta.')
   })
 })

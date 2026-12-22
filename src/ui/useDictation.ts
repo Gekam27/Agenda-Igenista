@@ -64,7 +64,8 @@ function capsOf(env: DictationEnv): Capabilities {
 
 /**
  * Controller sulla Web Speech API reale del browser. Utile anche a Codex per legare la dettatura a
- * ChairSessionManager: `start({ runId: beginDictation(...), engine })` e `onResult` → `deliverDictation`.
+ * ChairSessionManager: `start({ runId: manager.beginDictationSync(...), engine })` nel tocco (senza await) e
+ * `onResult` → `deliverDictation` (la UI mostra ogni esito `ok: false`).
  * Il destinatario si cambia con `setResultHandler`.
  */
 export function browserController(onResult: (result: DictationResult) => unknown = () => {}): DictationController {

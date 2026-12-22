@@ -194,7 +194,7 @@ export function errorMessage(code: DictationErrorCode, engine?: EngineId): strin
     case 'service-not-allowed':
       return 'La dettatura non è disponibile in questo browser.'
     case 'audio-capture':
-      return 'Microfono non disponibile (assente, scollegato o usato da un’altra app). Il testo già dettato resta nelle note.'
+      return 'Nessun microfono trovato.' // testo di prima della Fase 1: i testi sono di Codex (revisione finale #8)
     case 'network':
       return engine === 'safari-online' ? 'Senza internet la dettatura di Safari non funziona: usa il microfono della tastiera.' : KEYBOARD_HINT
     case 'language-not-supported':
@@ -308,7 +308,7 @@ export interface DictationSnapshot {
 }
 
 export interface StartOptions {
-  /** Il "biglietto" della corsa (ChairSessionManager.beginDictation): ogni risultato lo porta con sé. */
+  /** Il "biglietto" della corsa (ChairSessionManager.beginDictationSync / beginDictation): ogni risultato lo porta con sé. */
   runId: string
   engine: EngineId
 }
