@@ -133,6 +133,21 @@ describe('QA4-F flusso', () => {
     expect(r.F.ctl.log.some((e) => e.method === 'putTransfer')).toBe(false)
   })
 
+  it('F7b appunti cambiati dopo l\'approvazione (stato da-riapprovare dato da loadVisit) → nota-cambiata', async () => {
+    const w = world()
+    const P = w.pc()
+    const phone = new api.PhoneTransfer({
+      remote: w.server.phone(),
+      now: () => w.clock.now(),
+      newId: w.newId,
+      loadVisit: async (id: string) => ({ ...structuredClone(w.visits.get(id)!), status: { state: 'da-riapprovare' } }),
+    })
+    const { inviteText } = await P.pc.start('Poltrona QA')
+    const paired = await phone.pair(phone.parseQr(inviteText))
+    phone.confirmStation(paired.code)
+    expect(await errCode(phone.send('vis-qa-1'))).toBe('nota-cambiata')
+  })
+
   it('F8 nota approvata corrotta con "personali": il marcatore non arriva al PC né al server', async () => {
     const w = world()
     w.addVisit(syntheticVisit(hash, { id: 'vis-corrotta', corruptPersonal: true }))
