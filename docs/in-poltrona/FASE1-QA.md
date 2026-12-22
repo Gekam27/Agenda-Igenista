@@ -206,7 +206,7 @@ prova a modello 10.000 operazioni ~1,7 s; 50 appunti dettati tramite controller 
 ## Visibilità degli appunti (22/12/2026, decisione di Mario)
 
 Regola: gli appunti "Solo personale" non compaiono mai nella documentazione per studio e paziente. Prove in
-`src/domain/chair/visibility.test.ts` (20 casi, dati sintetici):
+`src/domain/chair/visibility.test.ts` (49 casi, dati sintetici):
 
 | Area | Cosa si verifica |
 |---|---|
@@ -219,7 +219,8 @@ Regola: gli appunti "Solo personale" non compaiono mai nella documentazione per 
 | Dettatura | corsa `personale` (anche `beginDictationSync`), risultati in ritardo ereditano la visibilità, predefinito clinico |
 | Proprietà | 6 semi × 400 passi casuali: marcatore personale mai in uscita a nessun passo; l'ultima versione porta sempre la visibilità corrente |
 | Esportazioni | `Visit.notes` da `notesForVisit` → `visitText` (export AI) senza personali |
-| Guardia import | nessun file fuori da `src/domain/chair` (app e `mcp/src`) importa `session`/`manager` o usa le API degli appunti; i moduli di esportazione non importano `domain/chair` |
+| Guardia import | `checkChairIsolation` su tutto `src/` e `mcp/src`: import risolti (statici, dinamici, riesportazioni, require, glob, alias, estensioni), identificatori vietati, nuovi file in `src/domain/chair` controllati; 24 sonde sintetiche (una per scorciatoia) devono essere prese |
+| Revisione indipendente | #1 rifiuti di `deliverDictation` con visibilità (sconosciuta → personale) e riproposta che non esce; #3 `seq` rinumerato in `forThirdParties`; #4 `schema: 2` e `normalizeSession` (legacy → clinico, schema 2 resta fail-safe) |
 
 Validazione della prova: con `clinicalSegments` alterato per includere i personali, 14 casi su 20 falliscono
 (incluse tutte le proprietà casuali). Verificato solo in simulazione (Node/Vitest), nessun dispositivo fisico.

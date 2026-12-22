@@ -81,6 +81,15 @@ non nell'interfaccia.
 - **Dettatura:** `beginDictation(visitId, patientId, { visibility? })` e `beginDictationSync(…, { visibility? })`:
   la corsa porta la visibilità (predefinito `'clinico'`) e ogni risultato consegnato, anche in ritardo, la eredita.
   `DictationRun.visibility` la espone.
+- **Rifiuti della dettatura:** ogni esito `ok: false` di `deliverDictation` porta `visibility` (quella della corsa;
+  corsa sconosciuta → `'personale'`, perché non si può sapere: si sbaglia dalla parte della riservatezza). **Se la UI
+  ripropone il testo rifiutato, DEVE ripassarla:** `segments.add(ref, { text: o.text, source: 'tastiera', visibility: o.visibility })`.
+  Senza, il testo diventerebbe clinico per difetto.
+- **Formato e caricamento (per la Fase 2):** `createSession` imposta `schema: 2` (`SESSION_SCHEMA`). Chi carica una
+  seduta da un archivio passa da `normalizeSession(raw)`: `schema: 2` → invariata (un appunto senza `visibility`
+  resta trattato come personale, mai "riparato" in clinico); `schema` assente → seduta della Fase 1 (in memoria,
+  prima della visibilità, tutto clinico): appunti, versioni e pile ricevono `'clinico'`; schema sconosciuto o
+  seduta malformata → `Error`.
 
 **Composizione (⚠️ cambia il significato di `joinedText`):**
 
@@ -88,7 +97,7 @@ non nell'interfaccia.
 |---|---|---|
 | `joinedText(session)` / `manager.joinedText(visitId)` | **solo clinici** attivi, uno per riga | come prima, ora senza personali |
 | `notesForVisit(session)` / `manager.notesForVisit(visitId)` | = `forThirdParties(session).text` | **l'unico** modo di comporre `Visit.notes` dalla seduta |
-| `forThirdParties(session)` / `manager.forThirdParties(visitId)` | `{ visitId, patientId, segments: {id, seq, text}[], text }`, congelato, solo clinici attivi, **senza** `versions`/`rawText`/provenienza | **guardia unica** verso terzi |
+| `forThirdParties(session)` / `manager.forThirdParties(visitId)` | `{ visitId, patientId, segments: {id, seq, text}[], text }`, congelato, solo clinici attivi, **senza** `versions`/`rawText`/provenienza; `seq` **rinumerato 0..n-1** tra i clinici (le posizioni originali rivelerebbero i personali) | **guardia unica** verso terzi |
 | `clinicalSegments(session)` / `personalSegments(session)` | appunti attivi per visibilità | UI locale |
 | `personalText(session)` / `manager.personalText(visitId)` | solo personali | **solo** per mostrarli separati nella seduta |
 
@@ -102,10 +111,16 @@ Prove (`src/domain/chair/visibility.test.ts`): composizione, riclassificazione, 
 annulla/ripristina, dettatura personale, proprietà con 6 semi × 400 passi casuali (aggiunte, modifiche,
 ridettature, riclassificazioni, annulla, ripristina, cestino, riordino, pausa) in cui un marcatore presente solo
 negli appunti personali non compare mai in `joinedText`/`notesForVisit`/`forThirdParties` a nessun passo; export AI
-alimentato da `notesForVisit`; **guardia sugli import**: fuori da `src/domain/chair` nessun file (app e `mcp/src`)
-importa `session`/`manager` o nomina `ChairSegment`/`ChairSession`/`personalText`/`personalSegments`, salvo
-l'elenco `ALLOWED` del test (oggi vuoto), e i moduli di esportazione (`aiExport`, `brief`, `giornale`, `recap`,
-`src/share/*`, `mcp/src/*`) non importano nulla da `domain/chair`. Oggi nessun file dell'app scrive gli appunti della
+alimentato da `notesForVisit`; rifiuti della dettatura con visibilità; `normalizeSession`.
+**Guardia sugli import** (`src/domain/chair/testing/importGuard.ts`, funzione pura `checkChairIsolation(sources, { allowed })`
+applicata a tutte le sorgenti di `src/` e `mcp/src`): risolve ogni import statico, `import()`, riesportazione,
+`require`, `import.meta.glob` (relativo, `@/`, `/src/`, `src/`; estensioni .ts/.tsx/.js/.jsx/.mjs/.cjs/.mts; `index`)
+e vieta ogni bersaglio in `src/domain/chair` diverso da `types`, `dictation`, `testing/fakeRecognizer`; vieta anche
+`import()` non letterale, stringhe che nominano `domain/chair/...` non pubblico, gli identificatori `activeSegments`,
+`clinicalSegments`, `personalSegments`, `personalText`, `rawText`, `ChairSegment`, `ChairSession`, `ChairSessionManager`
+e l'accesso `.versions` (commenti esclusi). Esenti: i file interni elencati in `KNOWN_CHAIR_FILES`, i test (`*.test.*`,
+fuori dal build) e l'elenco `allowed` (oggi vuoto). Un **nuovo** file dentro `src/domain/chair` non censito è
+controllato. 24 sonde sintetiche in memoria provano ogni scorciatoia. Oggi nessun file dell'app scrive gli appunti della
 seduta in `Visit.notes` o in un'esportazione: la guardia impedisce che succeda senza passare dal dominio.
 
 ## Motore di dettatura (Agente 2)
@@ -302,5 +317,8 @@ il testo va riproposto.") sono **tecnici**, non pensati per l'utente: la UI scel
    - Mostrare i personali **separati** dagli appunti clinici (`personalSegments(session)` / `clinicalSegments(session)`),
      con un'indicazione chiara "Solo personale"; mai mescolati nell'anteprima della nota per lo studio.
    - Per salvare in `Visit.notes` usare **solo** `notesForVisit` (o `forThirdParties(...).text`), mai `activeSegments`
-     né `personalText`. La schermata "In poltrona" che importa `session`/`manager` va aggiunta all'elenco `ALLOWED` in
-     `src/domain/chair/visibility.test.ts`; un modulo di esportazione non va mai aggiunto lì.
+     né `personalText`. La schermata "In poltrona" che importa `session`/`manager` va passata in `allowed` alla
+     chiamata di `checkChairIsolation` in `src/domain/chair/visibility.test.ts`; un modulo di esportazione non va mai
+     aggiunto lì.
+   - Testo rifiutato da `deliverDictation` (`ok: false`): riproporlo con `visibility: o.visibility`.
+   - Fase 2: ogni seduta letta dall'archivio passa da `normalizeSession`.

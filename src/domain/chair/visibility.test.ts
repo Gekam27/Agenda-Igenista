@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { Anonymizer, visitText } from '../aiExport'
 import type { Visit } from '../../data/types'
 import { ChairSessionManager, InMemoryChairRepository } from './manager'
+import { KNOWN_CHAIR_FILES, checkChairIsolation } from './testing/importGuard'
 import {
   activeSegments,
   addSegment,
@@ -18,6 +19,7 @@ import {
   findSegment,
   forThirdParties,
   joinedText,
+  normalizeSession,
   notesForVisit,
   pauseSession,
   personalSegments,
@@ -309,46 +311,165 @@ describe('visibilità: Visit.notes ed esportazioni ricevono solo il testo clinic
   })
 })
 
+describe('visibilità: revisione indipendente', () => {
+  function setup() {
+    let t = 1_000
+    let n = 0
+    return new ChairSessionManager({ repo: new InMemoryChairRepository(), now: () => ++t, newId: () => `id-${++n}` })
+  }
+  const res = (runId: string, text: string): DictationResult => ({
+    text,
+    engine: 'webspeech-local',
+    processing: 'dichiarato-dal-browser',
+    incomplete: false,
+    runId,
+    at: 9_000,
+  })
+
+  it('#1 ogni rifiuto di deliverDictation porta la visibilità della corsa (sconosciuta → personale)', async () => {
+    const m = setup()
+    await m.start(REF.visitId, REF.patientId)
+    const run = await m.beginDictation(REF.visitId, REF.patientId, { visibility: 'personale' })
+    const clin = await m.beginDictation(REF.visitId, REF.patientId)
+    await m.pause(REF)
+    const o1 = await m.deliverDictation(res(run, 'PERSONALE-EPS in pausa'))
+    expect(o1.ok).toBe(false)
+    expect(!o1.ok && o1.code).toBe('seduta-in-pausa')
+    expect(!o1.ok && o1.visibility).toBe('personale')
+    const o2 = await m.deliverDictation(res(clin, 'Clinico in pausa'))
+    expect(!o2.ok && o2.visibility).toBe('clinico')
+    const o3 = await m.deliverDictation(res('nessuna-corsa', 'testo orfano'))
+    expect(!o3.ok && o3.code).toBe('corsa-sconosciuta')
+    expect(!o3.ok && o3.visibility).toBe('personale')
+    await m.resume(REF)
+    await m.close(REF)
+    const o4 = await m.deliverDictation(res(run, 'PERSONALE-EPS dopo chiusura'))
+    expect(!o4.ok && o4.code).toBe('seduta-chiusa')
+    expect(!o4.ok && o4.visibility).toBe('personale')
+    // errore-salvataggio: il repository lancia.
+    const repo = new InMemoryChairRepository()
+    const m2 = new ChairSessionManager({ repo, now: () => 5, newId: (() => { let k = 0; return () => `k${++k}` })() })
+    await m2.start(REF.visitId, REF.patientId)
+    const r2 = await m2.beginDictation(REF.visitId, REF.patientId, { visibility: 'personale' })
+    repo.put = async () => {
+      throw new Error('quota')
+    }
+    const o5 = await m2.deliverDictation(res(r2, 'PERSONALE-EPS quota'))
+    expect(!o5.ok && o5.code).toBe('errore-salvataggio')
+    expect(!o5.ok && o5.visibility).toBe('personale')
+  })
+
+  it('#1 riproporre il testo rifiutato con la sua visibilità non lo fa uscire', async () => {
+    const m = setup()
+    await m.start(REF.visitId, REF.patientId)
+    const run = await m.beginDictation(REF.visitId, REF.patientId, { visibility: 'personale' })
+    await m.pause(REF)
+    const o = await m.deliverDictation(res(run, 'PERSONALE-EPS riproposto'))
+    if (o.ok) throw new Error('atteso rifiuto')
+    await m.segments.add(REF, { text: o.text, source: 'tastiera', visibility: o.visibility })
+    expect(await m.notesForVisit(REF.visitId)).toBe('')
+    expect(await m.personalText(REF.visitId)).toBe('PERSONALE-EPS riproposto')
+  })
+
+  it('#3 forThirdParties rinumera 0..n-1: le posizioni non rivelano appunti nascosti', () => {
+    const v = forThirdParties(base())
+    expect(v.segments.map((x) => x.seq)).toEqual([0, 1])
+  })
+
+  it('#4 createSession marca schema 2; normalizeSession: legacy senza schema → clinico, schema 2 resta fail-safe', () => {
+    const s = base()
+    expect(s.schema).toBe(2)
+    expect(normalizeSession(s)).toBe(s)
+    const strip = <T extends object>(o: T): T => {
+      const c = { ...o } as Record<string, unknown>
+      delete c.visibility
+      if (Array.isArray(c.versions)) c.versions = (c.versions as object[]).map(strip)
+      return c as T
+    }
+    const legacyRaw = { ...s, segments: s.segments.map(strip), undo: [], redo: [] } as Record<string, unknown>
+    delete legacyRaw.schema
+    const legacy = normalizeSession(legacyRaw)
+    expect(legacy.schema).toBe(2)
+    expect(legacy.segments.every((x) => x.visibility === 'clinico' && x.versions.every((v) => v.visibility === 'clinico'))).toBe(true)
+    // Anche gli appunti nelle pile di annullamento vengono normalizzati.
+    const withOps = { ...legacyRaw, undo: [{ kind: 'aggiunta', at: 1, segment: strip(s.segments[0]) }] }
+    const n2 = normalizeSession(withOps)
+    expect(n2.undo[0].kind === 'aggiunta' && n2.undo[0].segment.visibility).toBe('clinico')
+    // Sessione schema 2 con campo mancante: NON si inventa 'clinico' (resta escluso verso terzi).
+    const broken = { ...s, segments: s.segments.map((x) => (x.id === 'c1' ? strip(x) : x)) }
+    const nb = normalizeSession(broken)
+    expect(joinedText(nb)).not.toContain('Placca interprossimale 36')
+    expect(() => normalizeSession({ visitId: 'x' })).toThrow()
+  })
+})
+
 describe('visibilità: guardia sugli import (nessuna uscita verso terzi legge la seduta)', () => {
-  // Sorgenti dell'app e del server MCP (esclusi i test).
-  const app = import.meta.glob(['/src/**/*.{ts,tsx}', '!/src/**/*.test.{ts,tsx}', '!/src/domain/chair/**'], {
-    query: '?raw',
-    import: 'default',
-    eager: true,
-  }) as Record<string, string>
-  const mcp = import.meta.glob(['/mcp/src/**/*.ts', '!/mcp/src/**/*.test.ts'], { query: '?raw', import: 'default', eager: true }) as Record<
-    string,
-    string
-  >
-  /**
-   * File fuori da src/domain/chair autorizzati a importare session/manager (la UI della seduta). Oggi nessuno.
-   * Codex: aggiungere QUI la schermata "In poltrona" quando la collega, mai un modulo di esportazione.
-   */
-  const ALLOWED: string[] = []
-  const SESSION_IMPORT = /from\s+['"][^'"]*domain\/chair\/(session|manager)['"]/
-  const PERSONAL_API = /\b(personalText|personalSegments|ChairSegment|ChairSession)\b/
+  // TUTTE le sorgenti dell'app e del server MCP. La guardia decide da sola cosa è interno al motore.
+  const app = import.meta.glob(['/src/**/*.{ts,tsx,js,jsx,mjs,cjs,mts}'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>
+  const mcp = import.meta.glob(['/mcp/src/**/*.{ts,tsx,js,mjs}'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>
 
   it('le sorgenti sono state trovate (la guardia non è vuota)', () => {
-    expect(Object.keys(app)).toContain('/src/domain/aiExport.ts')
-    expect(Object.keys(app)).toContain('/src/share/patientPdf.ts')
-    expect(Object.keys(app)).toContain('/src/share/link.ts')
-    expect(Object.keys(app)).toContain('/src/domain/brief.ts')
+    for (const f of ['/src/domain/aiExport.ts', '/src/share/patientPdf.ts', '/src/share/link.ts', '/src/domain/brief.ts', '/src/domain/chair/session.ts'])
+      expect(Object.keys(app)).toContain(f)
     expect(Object.keys(mcp).length).toBeGreaterThan(3)
   })
 
-  it('fuori da src/domain/chair nessun file importa session/manager o usa API degli appunti, salvo autorizzati', () => {
-    const offenders = Object.entries({ ...app, ...mcp })
-      .filter(([f]) => !ALLOWED.includes(f))
-      .filter(([, src]) => SESSION_IMPORT.test(src) || PERSONAL_API.test(src))
-      .map(([f]) => f)
-    expect(offenders).toEqual([])
+  it('il codice reale non viola la guardia', () => {
+    expect(checkChairIsolation({ ...app, ...mcp })).toEqual([])
+  })
+
+  it('l\'elenco dei file interni conosciuti corrisponde ai file presenti (nessun file interno sparito)', () => {
+    for (const f of KNOWN_CHAIR_FILES) expect(Object.keys(app), f).toContain(f)
   })
 
   it('i moduli di esportazione (AI, giornale, PDF, link, consegna, MCP) non importano nulla da domain/chair', () => {
-    const exportFiles = Object.entries({ ...app, ...mcp }).filter(([f]) =>
-      /^\/(src\/domain\/(aiExport|brief|giornale|recap)|src\/share\/|mcp\/src\/)/.test(f),
+    const exportFiles = Object.entries({ ...app, ...mcp }).filter(
+      ([f]) => /^\/(src\/domain\/(aiExport|brief|giornale|recap)|src\/share\/|mcp\/src\/)/.test(f) && !/\.test\./.test(f),
     )
     expect(exportFiles.length).toBeGreaterThan(8)
     for (const [f, src] of exportFiles) expect(/domain\/chair/.test(src), f).toBe(false)
+  })
+
+  describe('sonde sintetiche: ogni scorciatoia viene presa', () => {
+    const probes: [string, string, string][] = [
+      ['relativo con ./..', '/src/domain/zz/probe.ts', "import { activeSegments } from './../chair/session'"],
+      ['relativo con estensione .ts', '/src/domain/zz/probe.ts', "import { createSession } from '../chair/session.ts'"],
+      ['estensione .js', '/src/share/probe.ts', "import { createSession } from '../domain/chair/session.js'"],
+      ['estensione .mjs da file .mjs', '/src/share/probe.mjs', "import { createSession } from '../domain/chair/manager.mjs'"],
+      ['import dinamico', '/src/share/probe.tsx', "const m = await import('../domain/chair/manager')"],
+      ['import dinamico con template', '/src/share/probe.ts', 'const m = await import(`../domain/chair/manager`)'],
+      ['import dinamico non letterale', '/src/share/probe.ts', "const p = '../domain/chair/' + 'session'; const m = await import(p)"],
+      ['riesportazione', '/src/domain/reexport.ts', "export { joinedText } from './chair/session'"],
+      ['riesportazione *', '/src/domain/reexport.ts', "export * from './chair/manager'"],
+      ['import di tipo', '/src/domain/zz/probe.ts', "import type { ChairOp } from '../chair/session'"],
+      ['alias @/', '/src/pages/Probe.tsx', "import { forThirdParties } from '@/domain/chair/session'"],
+      ['percorso assoluto /src', '/src/pages/Probe.tsx', "import { forThirdParties } from '/src/domain/chair/session'"],
+      ['require', '/src/share/probe.js', "const s = require('../domain/chair/session')"],
+      ['import.meta.glob', '/src/share/probe.ts', "const all = import.meta.glob('../domain/chair/*.ts')"],
+      ['MCP', '/mcp/src/probe.ts', "import { createSession } from '../../src/domain/chair/session'"],
+      ['index della cartella', '/src/share/probe.ts', "import * as chair from '../domain/chair'"],
+      ['nuovo file DENTRO chair non censito', '/src/domain/chair/export.ts', "import { activeSegments } from './session'\nexport const x = activeSegments"],
+      ['identificatore activeSegments', '/src/share/probe.ts', 'const t = activeSegments(s)'],
+      ['identificatore personalSegments', '/src/share/probe.ts', 'const t = personalSegments(s)'],
+      ['identificatore personalText', '/src/share/probe.ts', 'const t = personalText(s)'],
+      ['accesso a .versions', '/src/share/probe.ts', 'const v = seg.versions.map((x) => x.text)'],
+      ['accesso a rawText', '/src/share/probe.ts', 'const r = seg.rawText'],
+      ['tipo ChairSegment', '/src/share/probe.ts', 'let x: ChairSegment | undefined'],
+    ]
+    for (const [name, file, src] of probes) {
+      it(name, () => {
+        const v = checkChairIsolation({ [file]: src })
+        expect(v.length, `${name}: ${src}`).toBeGreaterThan(0)
+        expect(v[0].file).toBe(file)
+      })
+    }
+
+    it('consentiti: dictation/types per la dettatura, file autorizzati, test, moduli esterni', () => {
+      expect(checkChairIsolation({ '/src/ui/useDictation.ts': "import { DictationController } from '../domain/chair/dictation'\nimport type { DictationResult } from '../domain/chair/types'" })).toEqual([])
+      expect(checkChairIsolation({ '/src/pages/Chair.tsx': "import { activeSegments } from '../domain/chair/session'" }, { allowed: ['/src/pages/Chair.tsx'] })).toEqual([])
+      expect(checkChairIsolation({ '/src/pages/Other.test.tsx': "import { activeSegments } from '../domain/chair/session'" })).toEqual([])
+      expect(checkChairIsolation({ '/src/share/x.ts': "import { jsPDF } from 'jspdf'\nimport { a } from './session'" })).toEqual([])
+      expect(checkChairIsolation({ '/src/domain/chair/session.ts': 'export function activeSegments() {}' })).toEqual([])
+    })
   })
 })

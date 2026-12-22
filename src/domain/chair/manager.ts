@@ -149,6 +149,11 @@ export type DeliveryOutcome =
       /** Seduta e paziente della corsa, se la corsa è nota. */
       visitId?: string
       patientId?: string
+      /**
+       * Visibilità della corsa: la UI che ripropone il testo DEVE ripassarla a `segments.add(ref, { …, visibility })`.
+       * Corsa sconosciuta (non si può sapere) → 'personale': un nuovo inserimento sbaglia dalla parte della riservatezza.
+       */
+      visibility: Visibility
       /** Solo per 'errore-salvataggio': l'errore originale del repository (da registrare, non da mostrare). */
       error?: unknown
     }
@@ -512,6 +517,7 @@ export class ChairSessionManager {
       message,
       text: result.text,
       result,
+      visibility: run ? run.visibility : 'personale',
       ...(run ? { visitId: run.visitId, patientId: run.patientId } : {}),
       ...(error !== undefined ? { error } : {}),
     })

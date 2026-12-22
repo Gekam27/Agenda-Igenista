@@ -94,8 +94,13 @@ export type ChairOp =
     }
   | { kind: 'riordino'; at: number; orderBefore: string[]; orderAfter: string[] }
 
+/** Versione del formato della seduta. 2 = appunti con `visibility` (creata da createSession). */
+export const SESSION_SCHEMA = 2
+
 /** La seduta "In poltrona" di una visita. */
 export interface ChairSession {
+  /** Formato: 2 = ogni appunto e versione ha `visibility`. Assente = seduta della Fase 1 senza visibilità (vedi normalizeSession). */
+  schema: typeof SESSION_SCHEMA
   visitId: string
   patientId: string
   status: SessionStatus
@@ -212,6 +217,7 @@ export function personalText(session: ChairSession): string {
 /** Un appunto come può uscire verso terzi: solo testo corrente, nessuna cronologia né provenienza. */
 export interface ThirdPartySegment {
   readonly id: string
+  /** Posizione tra gli appunti CLINICI (0..n-1), non il `seq` della seduta. */
   readonly seq: number
   readonly text: string
 }
@@ -233,7 +239,8 @@ export interface ThirdPartyView {
  * può contenere testo scritto quando era personale) e niente provenienza. Il risultato è congelato.
  */
 export function forThirdParties(session: ChairSession): ThirdPartyView {
-  const segments = clinicalSegments(session).map((s) => Object.freeze({ id: s.id, seq: s.seq, text: s.text }))
+  // seq rinumerato 0..n-1: le posizioni originali rivelerebbero quanti appunti personali ci sono e dove.
+  const segments = clinicalSegments(session).map((s, i) => Object.freeze({ id: s.id, seq: i, text: s.text }))
   return Object.freeze({
     visitId: session.visitId,
     patientId: session.patientId,
@@ -354,7 +361,41 @@ function commit(session: ChairSession, segments: ChairSegment[], op: ChairOp, at
  */
 export function createSession(visitId: string, patientId: string, now: number): ChairSession {
   if (!visitId || !patientId) throw new Error('createSession: visitId e patientId sono obbligatori')
-  return { visitId, patientId, status: 'attiva', segments: [], undo: [], redo: [], createdAt: now, updatedAt: now }
+  return { schema: SESSION_SCHEMA, visitId, patientId, status: 'attiva', segments: [], undo: [], redo: [], createdAt: now, updatedAt: now }
+}
+
+/**
+ * Normalizza una seduta letta da un archivio (Fase 2, caricamento da Dexie / ripristino).
+ * - `schema === 2`: restituita così com'è (stesso oggetto). Un appunto senza `visibility` NON viene corretto:
+ *   resta trattato come personale (escluso verso terzi) — un dato rotto non diventa mai clinico.
+ * - `schema` assente: seduta della Fase 1, quando la visibilità non esisteva e ogni appunto era clinico. Gli
+ *   appunti (anche nelle pile annulla/ripristina) e le versioni senza `visibility` diventano 'clinico'; `schema: 2`.
+ * - Qualsiasi altra cosa (schema sconosciuto, campi obbligatori mancanti) → Error: meglio non caricare che indovinare.
+ */
+export function normalizeSession(raw: unknown): ChairSession {
+  const r = raw as Partial<ChairSession> & { schema?: unknown }
+  if (!r || typeof r !== 'object' || typeof r.visitId !== 'string' || typeof r.patientId !== 'string' || !Array.isArray(r.segments)) {
+    throw new Error('normalizeSession: seduta non valida')
+  }
+  if (r.schema === SESSION_SCHEMA) return r as ChairSession
+  if (r.schema !== undefined) throw new Error(`normalizeSession: schema sconosciuto ${String(r.schema)}`)
+  const seg = (s: ChairSegment): ChairSegment => ({
+    ...s,
+    visibility: s.visibility ?? 'clinico',
+    versions: (s.versions ?? []).map((v) => ({ ...v, visibility: v.visibility ?? 'clinico' })),
+  })
+  const op = (o: ChairOp): ChairOp => {
+    if (o.kind === 'aggiunta') return { ...o, segment: seg(o.segment) }
+    if (o.kind === 'riordino') return o
+    return { ...o, before: seg(o.before), after: seg(o.after) }
+  }
+  return {
+    ...(r as ChairSession),
+    schema: SESSION_SCHEMA,
+    segments: r.segments.map(seg),
+    undo: (r.undo ?? []).map(op),
+    redo: (r.redo ?? []).map(op),
+  }
 }
 
 /**

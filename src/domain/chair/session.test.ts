@@ -80,7 +80,7 @@ const ids = (s: ChairSession) => activeSegments(s).map((x) => x.id)
 describe('createSession', () => {
   it('crea una seduta vuota e attiva', () => {
     const s = createSession('v-1', 'p-1', T0)
-    expect(s).toEqual({ visitId: 'v-1', patientId: 'p-1', status: 'attiva', segments: [], undo: [], redo: [], createdAt: T0, updatedAt: T0 })
+    expect(s).toEqual({ schema: 2, visitId: 'v-1', patientId: 'p-1', status: 'attiva', segments: [], undo: [], redo: [], createdAt: T0, updatedAt: T0 })
     expect(joinedText(s)).toBe('')
   })
   it('rifiuta id vuoti', () => {
