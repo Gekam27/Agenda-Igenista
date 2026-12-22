@@ -116,6 +116,28 @@ describe('Fase 2: la sincronizzazione non tocca le sedute', () => {
     expect(chairInCloud(cloud)).toEqual([])
   })
 
+  it('risurrezione (P2, QA23): A cancella il paziente, B aggiunge una visita: la seduta di B sulla visita conosciuta resta finché B non conferma', async () => {
+    const { cloud, a, b, p } = await setup()
+    const v = await a.store.visits.save({ ...VISIT, patientId: p.id, notes: '' } as never)
+    await syncAll(cloud, [a, b])
+    const cpB = await openChairPersistence(b.store)
+    const ref = { visitId: v.id, patientId: p.id }
+    await cpB.manager.start(ref.visitId, ref.patientId)
+    await cpB.manager.segments.add(ref, { text: 'Seduta su B', source: 'tastiera' })
+    await a.store.patients.remove(p.id)
+    await b.store.visits.save({ ...VISIT, patientId: p.id, notes: 'nuova su B', date: '2026-12-23' } as never)
+    await syncAll(cloud, [a, b])
+    expect(await b.store.patients.get(p.id)).toBeTruthy()
+    expect(await b.store.visits.get(v.id)).toBeUndefined() // visita conosciuta: cancellata anche su B
+    expect(joinedText((await cpB.manager.get(ref.visitId))!)).toBe('Seduta su B')
+    expect(await a.store.db.chairSessions.where('patientId').equals(p.id).count()).toBe(0)
+    // B conferma la cancellazione del paziente: la seduta se ne va con lui.
+    const [c] = (await b.store.conflicts.list()).filter((x) => x.tbl === 'patients')
+    await b.store.conflicts.resolve(c.id, 'apply-lost')
+    expect(await b.store.db.chairSessions.get(ref.visitId)).toBeUndefined()
+    expect(chairInCloud(cloud)).toEqual([])
+  })
+
   it('risurrezione (P2): il paziente torna perché qui c’erano dati nuovi, la seduta resta', async () => {
     const { cloud, a, b, p, cp } = await setup()
     await b.store.patients.remove(p.id)
