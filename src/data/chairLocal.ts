@@ -34,6 +34,11 @@ export interface ChairSessionRecord {
   createdAt: number
   /** ms epoch. */
   updatedAt: number
+  /**
+   * Revisione della riga (1, 2, 3…; 0 per righe senza revisione): cresce a ogni scrittura. Serve alla concorrenza
+   * ottimistica tra schede (vedi putSession). Ignorata in ingresso.
+   */
+  rev?: number
   /** La seduta intera (opaca qui): cifrata a riposo. */
   data: unknown
 }
@@ -68,11 +73,13 @@ export interface ChairLocalStore {
    */
   getSession(visitId: string, expectOwner?: string): Promise<ChairSessionRecord | undefined>
   /**
-   * Crea o sostituisce la seduta. Rifiuta: paziente non più presente o visita cancellata in questa scheda
-   * ({@link ChairRecordGoneError}), owner cambiato ({@link ChairOwnerChangedError}), spazio pieno (errore
-   * originale, riconoscibile con {@link isQuotaError}). In ogni rifiuto niente è stato scritto.
+   * Crea o sostituisce la seduta e restituisce la nuova revisione. Rifiuta: paziente non più presente, visita
+   * cancellata in questa scheda o seduta cancellata altrove ({@link ChairRecordGoneError}), owner cambiato
+   * ({@link ChairOwnerChangedError}), riga cambiata da un'altra scheda ({@link ChairConflictError}), spazio pieno
+   * (errore originale, riconoscibile con {@link isQuotaError}). In ogni rifiuto niente è stato scritto.
+   * `expectRev`: `null` = la riga non deve esistere; un numero = la revisione letta; `undefined` = nessun controllo.
    */
-  putSession(rec: ChairSessionRecord, expectOwner?: string): Promise<void>
+  putSession(rec: ChairSessionRecord, expectOwner?: string, expectRev?: number | null): Promise<number>
   /** Le sedute visibili (dell'owner attuale, paziente presente); `unreadable` = righe che non si decifrano. */
   listSessions(expectOwner?: string): Promise<{ records: ChairSessionRecord[]; unreadable: number }>
   /** Cancella definitivamente la seduta e tutte le sue versioni di bozza. */
@@ -95,6 +102,19 @@ export interface ChairLocalStore {
   count(): Promise<{ sessions: number; drafts: number }>
   /** Avvisa (in questa scheda) quando sedute vengono cancellate da fuori del manager. */
   onDeleted(listener: (d: ChairDeletion) => void): () => void
+  /**
+   * Avvisa quando un'ALTRA scheda ha scritto o cancellato una seduta (BroadcastChannel, dove esiste). Il messaggio
+   * porta solo l'id della visita, mai testo.
+   */
+  onExternalChange(listener: (visitId: string) => void): () => void
+}
+
+/** La seduta è stata scritta da un'altra scheda dopo la lettura: niente è stato scritto. */
+export class ChairConflictError extends Error {
+  constructor() {
+    super("La seduta è stata modificata in un'altra scheda.")
+    this.name = 'ChairConflictError'
+  }
 }
 
 /** Il paziente della seduta non c'è più, o la visita è stata cancellata: niente è stato scritto. */
@@ -139,6 +159,8 @@ export interface ChairSessionRow {
   createdAt: number
   updatedAt: number
   owner: string
+  /** Revisione (concorrenza ottimistica tra schede); assente = 0. Non indicizzata (nessuna nuova versione Dexie). */
+  rev?: number
   payload: string
 }
 
@@ -221,13 +243,38 @@ export async function deleteVisitChairIn(db: AgendaDB, visitId: string): Promise
 export interface ChairLocalDeps {
   db: AgendaDB
   vault: Vault
+  /** Nome del database: canale `<dbName>-chair` per avvisare le altre schede. */
+  dbName?: string
 }
 
 /** Archivio locale sopra Dexie. Le cancellazioni fatte dallo store chiamano `emitDeleted`. */
-export function createChairLocal({ db, vault }: ChairLocalDeps): ChairLocalStore & {
+export function createChairLocal({ db, vault, dbName }: ChairLocalDeps): ChairLocalStore & {
   emitDeleted(d: ChairDeletion): void
 } {
   const listeners = new Set<(d: ChairDeletion) => void>()
+  const external = new Set<(visitId: string) => void>()
+  const channel = dbName && typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(`${dbName}-chair`) : null
+  if (channel) {
+    channel.onmessage = (ev: MessageEvent) => {
+      const v = (ev.data as { v?: unknown } | undefined)?.v
+      if (typeof v !== 'string') return
+      for (const l of [...external]) {
+        try {
+          l(v)
+        } catch {
+          // Un ascoltatore difettoso non blocca gli altri.
+        }
+      }
+    }
+  }
+  /** Solo l'id della visita, mai testo. */
+  const broadcast = (visitId: string) => {
+    try {
+      channel?.postMessage({ v: visitId })
+    } catch {
+      // Canale chiuso: le altre schede rileggono comunque al prossimo conflitto.
+    }
+  }
   /** Visite cancellate in questa scheda: una scrittura in ritardo (salvataggio in sospeso) non le fa risorgere. */
   const deletedVisits = new Set<string>()
 
@@ -255,7 +302,7 @@ export function createChairLocal({ db, vault }: ChairLocalDeps): ChairLocalStore
     const secret = await decryptJson<SessionSecret>(vault.key(), row.payload, aad('chairSessions', row.id))
     // Il payload deve dichiarare lo stesso owner della colonna in chiaro (riga copiata o manomessa: illeggibile).
     if (secret.owner !== owner) throw new Error('Seduta di un altro proprietario.')
-    return { visitId: row.id, patientId: row.patientId, status: row.status, createdAt: row.createdAt, updatedAt: row.updatedAt, data: secret.data }
+    return { visitId: row.id, patientId: row.patientId, status: row.status, createdAt: row.createdAt, updatedAt: row.updatedAt, rev: row.rev ?? 0, data: secret.data }
   }
 
   async function decodeDraft(row: ChairDraftRow, owner: string): Promise<ChairDraftRecord | undefined> {
@@ -296,10 +343,11 @@ export function createChairLocal({ db, vault }: ChairLocalDeps): ChairLocalStore
       return decodeSession(row, owner)
     },
 
-    async putSession(rec: ChairSessionRecord, expectOwner?: string) {
+    async putSession(rec: ChairSessionRecord, expectOwner?: string, expectRev?: number | null) {
       const owner = await currentOwner(expectOwner)
       if (deletedVisits.has(rec.visitId)) throw new ChairRecordGoneError()
       const secret: SessionSecret = { owner, data: rec.data }
+      let rev = 0
       // JSON: niente undefined né riferimenti condivisi nel payload.
       const payload = await encryptJson(vault.key(), JSON.parse(JSON.stringify(secret)), aad('chairSessions', rec.visitId))
       const row: ChairSessionRow = {
@@ -320,8 +368,17 @@ export function createChairLocal({ db, vault }: ChairLocalDeps): ChairLocalStore
         // Mai sovrascrivere la seduta di un altro owner o di un altro paziente con la stessa chiave.
         if (prev && prev.owner !== owner) throw new ChairOwnerChangedError()
         if (prev && prev.patientId !== rec.patientId) throw new Error('Seduta di un altro paziente con lo stesso id.')
-        await db.chairSessions.put(row)
+        // Concorrenza ottimistica: un'altra scheda ha scritto (o cancellato) dopo la lettura.
+        if (expectRev === null && prev) throw new ChairConflictError()
+        if (typeof expectRev === 'number') {
+          if (!prev) throw new ChairRecordGoneError()
+          if ((prev.rev ?? 0) !== expectRev) throw new ChairConflictError()
+        }
+        rev = (prev?.rev ?? 0) + 1
+        await db.chairSessions.put({ ...row, rev })
       })
+      broadcast(rec.visitId)
+      return rev
     },
 
     async listSessions(expectOwner?: string) {
@@ -348,6 +405,7 @@ export function createChairLocal({ db, vault }: ChairLocalDeps): ChairLocalStore
         await deleteVisitChairIn(db, visitId)
       })
       emitDeleted({ visitIds: [visitId] })
+      broadcast(visitId)
     },
 
     async listDrafts(visitId: string, expectOwner?: string) {
@@ -432,6 +490,13 @@ export function createChairLocal({ db, vault }: ChairLocalDeps): ChairLocalStore
 
     async count() {
       return { sessions: await db.chairSessions.count(), drafts: await db.chairDrafts.count() }
+    },
+
+    onExternalChange(listener: (visitId: string) => void) {
+      external.add(listener)
+      return () => {
+        external.delete(listener)
+      }
     },
 
     onDeleted(listener: (d: ChairDeletion) => void) {

@@ -71,6 +71,7 @@ anche sull'implementazione Dexie), `src/sync/chair-local.test.ts`, `src/data/mig
 | Paziente cancellato qui (`patients.remove`, anche col percorso PR 42 e le istantanee PR 44) | sedute e bozze del paziente cancellate nella stessa transazione; gli stati in sospeso scartati; una scrittura tardiva è rifiutata (`seduta-inesistente`) |
 | Paziente cancellato su un altro telefono (lapide della sync) | la seduta diventa subito invisibile (paziente assente) e viene cancellata dalla pulizia (`purge`, all'apertura e a ogni elenco) grazie alla lapide locale (`graves`). Se il paziente risorge (P2) la seduta resta |
 | Visita cancellata qui (`visits.remove`) | seduta e bozze della visita cancellate nella stessa transazione; ricrearla in questa scheda è rifiutato |
+| Visita cancellata su un altro telefono (lapide della sync) | seduta e bozze di quella visita cancellate nella stessa transazione in cui la sync applica la lapide (unica scrittura della sync sulle tabelle locali: solo cancellazione); uno stato tardivo non la ricrea |
 | "Cancella tutto" (`wipe()`) | cancellate (con le istantanee) |
 | Wipe automatico (`wipe({ snapshot: 'adopt', keepSnapshots })`: collegare un'altra agenda) | cancellate; NON entrano nell'istantanea: "annulla" non le riporta |
 | Backup (`exportAll`) | mai incluse |
@@ -82,9 +83,24 @@ anche sull'implementazione Dexie), `src/sync/chair-local.test.ts`, `src/data/mig
 | Offline | tutto locale: nessuna chiamata di rete (provato con `fetch` che fallisce) |
 | Log | nessun testo delle sedute in console (provato anche con errori); nessun audio |
 
-**Due schede sulla stessa seduta:** ogni scheda ha il suo manager; sulla stessa riga vince l'ultima scrittura
-(nessuna fusione, nessun BroadcastChannel per le sedute). Da evitare nella UI (es. avviso se la seduta è aperta
-altrove): decisione lasciata alla QA/UI.
+**Due schede sulla stessa seduta (correzione QA D1):** "accettato = salvato" vale anche con più schede.
+- Ogni riga di `chairSessions` ha una revisione in chiaro `rev` (non indicizzata: nessuna nuova versione Dexie).
+  `putSession(rec, owner, expectRev)` la controlla DENTRO la transazione: `null` = la riga non deve esistere,
+  numero = revisione letta; riga cambiata → `ChairConflictError`, riga sparita → `ChairRecordGoneError`.
+- `LocalChairRepository.put(session, base)` ricorda la revisione di ogni seduta letta (per oggetto) e la passa.
+- Il manager, su `conflitto-scheda`, rilegge la seduta dal disco e **riapplica il comando** (rebase): aggiunte,
+  modifiche, ridettature, cestino/ripristino, riclassificazioni, pausa/ripresa/chiusura, dettatura, creazione della
+  seduta (due `start` contemporanei → una sola seduta). Se il comando non vale più sullo stato nuovo (es. seduta
+  chiusa dall'altra scheda) rifiuta con il suo errore (`seduta-chiusa`…); annulla/ripristina, riordino e `discard`
+  non si riapplicano da soli: rifiutano con il nuovo codice **`ChairError('conflitto-scheda')`**. In entrambi i casi
+  gli ascoltatori ricevono prima lo stato del disco; niente di ciò che l'altra scheda ha salvato viene sovrascritto.
+- Gli stati in sospeso (spazio pieno) conservano la base e i comandi: al nuovo tentativo vengono riapplicati sullo
+  stato del disco; seduta cancellata altrove → scartati (`seduta-inesistente`).
+- **BroadcastChannel** `<dbName>-chair` (dove esiste): dopo ogni scrittura o cancellazione si invia SOLO l'id della
+  visita; `openChairPersistence` collega il messaggio a `manager.refresh(visitId)`, che rilegge e notifica.
+- Prove: `persistence.test.ts` "due schede" (10 + 10 aggiunte contemporanee tutte sul disco — falliva prima della
+  correzione —, dettatura + modifica, annulla in conflitto, chiusura dall'altra scheda, notifica, stato in sospeso
+  con riapplicazione, seduta cancellata altrove); anche `__qa23__/p2-faults.test.ts` della QA passa (13/13).
 
 ### API (per Codex)
 ```ts
@@ -128,7 +144,7 @@ if (!(await cp.isCurrent())) { cp.dispose(); /* chiudere la seduta aperta, poi *
 ### Differenze rispetto al contratto
 1. Il recupero si chiama `recover(ref)` e non `resume(visitId)`: `resume(ref)` esiste già (riprende una seduta in
    pausa, Fase 1). `recover` riceve anche il paziente (isolamento).
-2. Aggiunti `deleteSession(ref)` (cancellazione definitiva, per la proposta dei 30 giorni), `hasPendingSave`,
+2. Aggiunti `refresh(visitId)`, il codice `conflitto-scheda`, `ChairRepository.put(session, base?)`, `deleteSession(ref)` (cancellazione definitiva, per la proposta dei 30 giorni), `hasPendingSave`,
    `pendingSaves`, `onSaveState`, `forget`, `ChairRepository.delete?`, costanti `UNFINISHED_WARN_DAYS = 7`,
    `UNFINISHED_DELETE_PROPOSAL_DAYS = 30`. `discard` su una seduta già chiusa non fa niente (doppia pressione).
 3. `errore-salvataggio` ora vale anche per i comandi (non solo per la dettatura): scrittura fallita per un motivo
@@ -140,8 +156,6 @@ if (!(await cp.isCurrent())) { cp.dispose(); /* chiudere la seduta aperta, poi *
    `openChairPersistence(store)`.
 
 ### Limiti noti
-- Cancellazione di una visita arrivata da un altro telefono: la seduta locale di quella visita NON viene
-  cancellata (una visita nuova può non esistere ancora quando la seduta parte); resta finché il paziente esiste.
 - Lapidi di pazienti senza versione (app vecchie): la seduta diventa invisibile ma la riga resta finché non arriva
   un ripristino o la cancellazione del paziente su questo telefono.
 - Con lo stato in sospeso la seduta è in memoria in chiaro anche mentre l'app è bloccata (scelta: nessun testo

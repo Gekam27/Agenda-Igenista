@@ -20,6 +20,7 @@ import { BLOB_TABLES, PATIENT_CHILD_TABLES, SYNC_TABLES, lineage, spaceError, tr
 import { aad, decryptBytes, decryptJson, encryptJson, fromB64Url, importRawKey } from '../data/crypto/crypto'
 import { newId, nextStamp } from '../data/util'
 import { validateKdf, type VaultRecord } from '../data/crypto/vault'
+import { deleteVisitChairIn } from '../data/chairLocal'
 
 /**
  * Protocollo di sincronizzazione di questa versione dell'app. Si alza solo per
@@ -1251,7 +1252,10 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       })
     }
 
-    return db.transaction('rw', [table, db.outbox, db.syncMeta, db.conflicts, db.graves, db.recovery, db.recoveryRows], async () => {
+    // Visita cancellata su un altro telefono: anche la seduta In poltrona e le bozze locali di quella visita (Fase 2,
+    // tabelle solo locali: si cancellano qui, non viaggiano mai).
+    const chairToo = r.deleted && r.tbl === 'visits'
+    return db.transaction('rw', [table, db.outbox, db.syncMeta, db.conflicts, db.graves, db.recovery, db.recoveryRows, ...(chairToo ? [db.chairSessions, db.chairDrafts] : [])], async () => {
       const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
       if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
       const local = (await table.get(r.id)) as LocalRow | undefined
@@ -1270,6 +1274,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         // Solo le cancellazioni fatte con "Elimina paziente" portano l'elenco dei figli (P2): le
         // lapidi di un ripristino "vince il backup" no, e quelle si devono poter annullare.
         if (r.tbl === 'patients' && Array.isArray(rLin?.children)) await store.purgePatientFromSnapshots(r.id)
+        if (chairToo) await deleteVisitChairIn(db, r.id)
         if (!local) return false
         await table.delete(r.id)
         touched = true

@@ -50,7 +50,7 @@ describe('Fase 2: persistenza delle sedute', () => {
     const dump = JSON.stringify({ s: await store.db.chairSessions.toArray(), d: await store.db.chairDrafts.toArray() })
     for (const secret of ['Sanguinamento', 'MARCATORE', 'fornitore', 'Bozza']) expect(dump).not.toContain(secret)
     const [row] = await store.db.chairSessions.toArray()
-    expect(Object.keys(row).sort()).toEqual(['createdAt', 'id', 'owner', 'patientId', 'payload', 'status', 'updatedAt'])
+    expect(Object.keys(row).sort()).toEqual(['createdAt', 'id', 'owner', 'patientId', 'payload', 'rev', 'status', 'updatedAt'])
     expect(row.payload).toMatch(/^v1\./)
     expect(row.owner).toBe(await store.chairLocal.owner())
     const [draft] = await store.db.chairDrafts.toArray()
@@ -553,6 +553,122 @@ describe('Fase 2: persistenza delle sedute', () => {
         expect(/getUserMedia|MediaRecorder|AudioContext|\bfetch\(|XMLHttpRequest|WebSocket|console\./.test(s), f).toBe(false)
       }
     })
+  })
+})
+
+describe('Fase 2 (QA D1): due schede sulla stessa seduta', () => {
+  /** Due "schede": due store sullo stesso database, entrambi sbloccati, ognuno con il suo manager. */
+  async function twoTabs() {
+    const { store, dbName } = await newStore()
+    const p = await patient(store)
+    const storeB = createDexieStore({ dbName, fastKdfForTests: true })
+    await storeB.vault.unlock(PASS)
+    const A = await openChairPersistence(store)
+    const B = await openChairPersistence(storeB)
+    const ref = { visitId: 'v-tabs', patientId: p.id }
+    return { store, storeB, dbName, p, A, B, ref }
+  }
+  const diskTexts = async (dbName: string, visitId: string) => {
+    const s = createDexieStore({ dbName, fastKdfForTests: true })
+    await s.vault.unlock(PASS)
+    const cp = await openChairPersistence(s)
+    const out = activeSegments((await cp.manager.get(visitId))!).map((x) => x.text)
+    s.db.close()
+    return out
+  }
+
+  it('10 + 10 aggiunte contemporanee: ogni appunto accettato è sul disco (rebase automatico)', async () => {
+    const { dbName, A, B, ref } = await twoTabs()
+    await A.manager.start(ref.visitId, ref.patientId)
+    const jobs: Promise<string | undefined>[] = []
+    for (let i = 0; i < 10; i++) {
+      jobs.push(A.manager.segments.add(ref, { id: `A${i}`, text: `A ${i}`, source: 'tastiera' }).then(() => `A ${i}`, () => undefined))
+      jobs.push(B.manager.segments.add(ref, { id: `B${i}`, text: `B ${i}`, source: 'tastiera' }).then(() => `B ${i}`, () => undefined))
+    }
+    const accepted = (await Promise.all(jobs)).filter((x): x is string => !!x)
+    expect(accepted.length).toBe(20)
+    expect((await diskTexts(dbName, ref.visitId)).sort()).toEqual(accepted.sort())
+  })
+
+  it('dettatura e modifiche in due schede: niente perso; creazione contemporanea della seduta: una sola', async () => {
+    const { dbName, A, B, ref } = await twoTabs()
+    const [sa, sb] = await Promise.all([A.manager.start(ref.visitId, ref.patientId), B.manager.start(ref.visitId, ref.patientId)])
+    expect(sa.createdAt).toBe(sb.createdAt)
+    await A.manager.segments.add(ref, { id: 'x', text: 'da correggere', source: 'tastiera' })
+    const runId = B.manager.beginDictationSync(ref.visitId, ref.patientId)
+    const [, out] = await Promise.all([
+      A.manager.segments.update(ref, 'x', 'corretto in A'),
+      B.manager.deliverDictation({ text: 'dettato in B', engine: 'webspeech-local', processing: 'dichiarato-dal-browser', incomplete: false, runId, at: 1 }),
+    ])
+    expect(out.ok).toBe(true)
+    expect((await diskTexts(dbName, ref.visitId)).sort()).toEqual(['corretto in A', 'dettato in B'])
+  })
+
+  it('annulla su una seduta cambiata dall’altra scheda: conflitto-scheda, niente sovrascritto, stato nuovo notificato', async () => {
+    const { storeB, dbName, A, B, ref } = await twoTabs()
+    await A.manager.start(ref.visitId, ref.patientId)
+    await A.manager.segments.add(ref, { id: 'a', text: 'di A', source: 'tastiera' })
+    // Gara deterministica: tra la lettura e la scrittura di B, A scrive.
+    const orig = storeB.chairLocal.putSession.bind(storeB.chairLocal)
+    vi.spyOn(storeB.chairLocal, 'putSession').mockImplementationOnce(async (...args) => {
+      await A.manager.segments.add(ref, { id: 'a2', text: 'scritto da A durante', source: 'tastiera' })
+      return orig(...args)
+    })
+    const seen: string[][] = []
+    B.manager.subscribe(ref.visitId, (st) => seen.push(activeSegments(st).map((x) => x.text)))
+    await expect(B.manager.undo(ref)).rejects.toMatchObject({ code: 'conflitto-scheda' })
+    expect(await diskTexts(dbName, ref.visitId)).toEqual(['di A', 'scritto da A durante'])
+    expect(seen.at(-1)).toEqual(['di A', 'scritto da A durante'])
+    expect(B.manager.hasPendingSave(ref.visitId)).toBe(false)
+    // Ripetuto dall'utente sullo stato nuovo: annulla l'ultima operazione (quella di A, visibile ora).
+    await B.manager.undo(ref)
+    expect(await diskTexts(dbName, ref.visitId)).toEqual(['di A'])
+  })
+
+  it('seduta chiusa da un’altra scheda: l’aggiunta tardiva è rifiutata (seduta-chiusa) e la seduta resta chiusa', async () => {
+    const { dbName, A, B, ref } = await twoTabs()
+    await A.manager.start(ref.visitId, ref.patientId)
+    await A.manager.segments.add(ref, { text: 'Uno', source: 'tastiera' })
+    await B.manager.get(ref.visitId)
+    await Promise.all([A.manager.close(ref), B.manager.segments.add(ref, { text: 'Scritto dopo la chiusura', source: 'tastiera' }).catch((e) => e)])
+    const s = createDexieStore({ dbName, fastKdfForTests: true })
+    await s.vault.unlock(PASS)
+    const st = (await (await openChairPersistence(s)).manager.get(ref.visitId))!
+    expect(st.status).toBe('chiusa')
+    expect(activeSegments(st).map((x) => x.text)).not.toContain('Scritto dopo la chiusura')
+  })
+
+  it('BroadcastChannel: l’altra scheda riceve subito lo stato nuovo (solo l’id della visita nel messaggio)', async () => {
+    const { A, B, ref } = await twoTabs()
+    await A.manager.start(ref.visitId, ref.patientId)
+    const got: string[][] = []
+    B.manager.subscribe(ref.visitId, (s) => got.push(activeSegments(s).map((x) => x.text)))
+    await A.manager.segments.add(ref, { text: 'nuovo da A', source: 'tastiera' })
+    for (let i = 0; i < 50 && !got.some((g) => g.includes('nuovo da A')); i++) await new Promise((r) => setTimeout(r, 10))
+    expect(got.some((g) => g.includes('nuovo da A'))).toBe(true)
+  })
+
+  it('stato in sospeso (spazio pieno) in una scheda mentre l’altra scrive: al nuovo tentativo si riapplica, niente perso', async () => {
+    const { store, dbName, A, B, ref } = await twoTabs()
+    await A.manager.start(ref.visitId, ref.patientId)
+    const spy = vi.spyOn(store.db.chairSessions, 'put').mockRejectedValue(quota())
+    await expect(A.manager.segments.add(ref, { id: 'q', text: 'in sospeso in A', source: 'tastiera' })).rejects.toMatchObject({ code: 'spazio-insufficiente' })
+    spy.mockRestore()
+    await B.manager.segments.add(ref, { id: 'b', text: 'scritto da B', source: 'tastiera' })
+    expect(await A.manager.retryPending()).toEqual({ saved: [ref.visitId], failed: [] })
+    expect((await diskTexts(dbName, ref.visitId)).sort()).toEqual(['in sospeso in A', 'scritto da B'])
+  })
+
+  it('seduta cancellata in un’altra scheda: lo stato in sospeso non la ricrea', async () => {
+    const { store, A, B, ref } = await twoTabs()
+    await A.manager.start(ref.visitId, ref.patientId)
+    const spy = vi.spyOn(store.db.chairSessions, 'put').mockRejectedValue(quota())
+    await expect(A.manager.segments.add(ref, { text: 'in sospeso', source: 'tastiera' })).rejects.toMatchObject({ code: 'spazio-insufficiente' })
+    spy.mockRestore()
+    await B.manager.deleteSession(ref)
+    const r = await A.manager.retryPending()
+    expect(r.failed).toEqual([{ visitId: ref.visitId, code: 'seduta-inesistente' }])
+    expect(await store.db.chairSessions.get(ref.visitId)).toBeUndefined()
   })
 })
 

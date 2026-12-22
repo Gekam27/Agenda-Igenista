@@ -727,7 +727,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     return false
   }
 
-  const chairLocal = createChairLocal({ db, vault })
+  const chairLocal = createChairLocal({ db, vault, dbName })
 
   const store: AgendaStore = {
     db,
