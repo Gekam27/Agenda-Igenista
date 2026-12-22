@@ -148,45 +148,35 @@ describe('C9 — niente testo perso', () => {
     ])
   })
 
-  it('smontaggio durante l’ascolto: il riconoscitore si ferma e i risultati in arrivo vanno comunque a onText', async () => {
+  it('revisione finale #7 — smontaggio durante l’ascolto: l’intermedio arriva a onText DENTRO la pulizia (sincrono)', async () => {
     const f = fakeCtor({ available: ['available'] })
     const h = hook(UA.desktopChrome, f)
     await act(() => h.result.current.start())
+    act(() => f.instances[0].final('placca 20%'))
     act(() => f.instances[0].interim('frase a metà'))
     h.unmount()
-    expect(f.instances[0].calls).toContain('stop')
+    // nessuna attesa: alla fine di unmount() il testo è già stato consegnato all'ultimo onText
+    expect(h.got.map(([t, r]) => [t, r.incomplete])).toEqual([
+      ['Placca 20%', false],
+      ['Frase a metà', true],
+    ])
+    expect(f.instances[0].calls).toContain('abort')
+    // eventi tardivi del riconoscitore interrotto: ignorati (niente doppioni)
     f.instances[0].final('frase a metà completa')
     f.instances[0].end()
-    expect(h.texts()).toEqual(['Frase a metà completa'])
+    expect(h.got).toHaveLength(2)
   })
 
-  it('smontaggio senza onend: dopo il tempo massimo l’intermedio arriva come incompleto', async () => {
-    vi.useFakeTimers()
-    try {
-      const f = fakeCtor({ available: ['available'] })
-      const h = hook(UA.desktopChrome, f)
-      await act(() => h.result.current.start())
-      act(() => f.instances[0].interim('frase sospesa'))
-      h.unmount()
-      vi.advanceTimersByTime(1500)
-      expect(h.got.map(([t, r]) => [t, r.incomplete])).toEqual([['Frase sospesa', true]])
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('pagehide (app chiusa o in background): si consegna e si ferma', async () => {
+  it('revisione finale #7 — smontaggio durante un arresto in corso (gesto indietro dopo "stop"): niente atteso, niente perso', async () => {
     const f = fakeCtor({ available: ['available'] })
     const h = hook(UA.desktopChrome, f)
     await act(() => h.result.current.start())
-    act(() => f.instances[0].interim('appunto prima di uscire'))
-    act(() => void window.dispatchEvent(new Event('pagehide')))
-    // revisione finale #3: consegna SINCRONA (la pagina può essere chiusa subito dopo), riconoscitore interrotto
-    expect(h.got.map(([t, r]) => [t, r.incomplete])).toEqual([['Appunto prima di uscire', true]])
-    expect(f.instances[0].calls).toContain('abort')
-    act(() => f.instances[0].end())
-    expect(h.got).toHaveLength(1)
-    expect(h.result.current.listening).toBe(false)
+    act(() => f.instances[0].interim('frase sospesa'))
+    let stopped!: Promise<void>
+    act(() => void (stopped = h.result.current.stop()))
+    h.unmount()
+    expect(h.got.map(([t, r]) => [t, r.incomplete])).toEqual([['Frase sospesa', true]])
+    await stopped
   })
 
   /** Stesso schema di src/pages/Chair.tsx: note nello stato, ref "latest" aggiornato in un effetto, "Fine" che salva. */
@@ -336,5 +326,61 @@ describe('browser senza Web Speech (Firefox desktop, Firefox Android…)', () =>
     expect(h.result.current).toMatchObject({ supported: false, onlinePossible: false })
     await act(() => h.result.current.start())
     expect(h.result.current.error).toBe(KEYBOARD_HINT)
+  })
+})
+
+describe('revisione finale — flushNow, doppio tocco durante l’arresto, promesse rifiutate', () => {
+  it('#3 flushNow(): consegna subito l’intermedio come incompleto e ferma', async () => {
+    const f = fakeCtor({ available: ['available'] })
+    const h = hook(UA.desktopChrome, f)
+    await act(() => h.result.current.start())
+    act(() => f.instances[0].interim('BOP 12%'))
+    act(() => h.result.current.flushNow())
+    expect(h.got.map(([t, r]) => [t, r.incomplete])).toEqual([['BOP 12%', true]])
+    expect(h.result.current.listening).toBe(false)
+  })
+
+  it('#1/#6 Safari online: "Detta" durante l’arresto avvia il riconoscitore DENTRO il tocco; doppio tocco = una sola corsa', () => {
+    const f = fakeCtor({ available: null })
+    install(UA.iphoneSafari, f.ctor, true)
+    localStorage.setItem(ONLINE_KEY, '1')
+    const got: DictationResult[] = []
+    const h = renderHook(() => useDictation(useCallback((_t: string, r: DictationResult) => void got.push(r), [])))
+    act(() => void h.result.current.start())
+    expect(f.instances).toHaveLength(1)
+    act(() => f.instances[0].interim('placca al'))
+    act(() => void h.result.current.stop())
+    expect(h.result.current.state).toBe('arresto')
+    // secondo tocco su "Detta" prima di onend (e prima di 1,5 s): nessun await
+    act(() => void h.result.current.start())
+    expect(f.instances).toHaveLength(2)
+    expect(f.instances[1].calls).toEqual(['start'])
+    // terzo tocco ravvicinato: stessa corsa, nessun riconoscitore in più
+    act(() => void h.result.current.start())
+    expect(f.instances).toHaveLength(2)
+    act(() => f.instances[0].final('placca al 16'))
+    act(() => f.instances[1].final('tasca 5 mm'))
+    act(() => f.instances[0].end())
+    expect(got.map((r) => r.text)).toEqual(['Placca al 16', 'Tasca 5 mm'])
+    expect(got[0].runId).not.toBe(got[1].runId)
+    expect(new Set(got.map((r) => r.runId)).size).toBe(2)
+  })
+
+  it('#2 onText che restituisce una promessa rifiutata: nessun rifiuto non gestito, errore registrato', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const f = fakeCtor({ available: ['available'] })
+      install(UA.desktopChrome, f.ctor)
+      const h = renderHook(() => useDictation(useCallback(() => Promise.reject(new Error('salvataggio fallito (sintetico)')), [])))
+      await act(() => h.result.current.start())
+      await act(async () => {
+        f.instances[0].final('placca 30%')
+        await new Promise((r) => setTimeout(r, 0))
+      })
+      expect(err).toHaveBeenCalledWith('Dettatura: risultato non consegnato', expect.any(Error))
+      expect(h.result.current.listening).toBe(true)
+    } finally {
+      err.mockRestore()
+    }
   })
 })

@@ -28,8 +28,12 @@ import {
  * (ONLINE_KEY). Spegnibile. Su Android non viene mai proposta (lì i server sarebbero di Google).
  *
  * C9: `stop()` restituisce una promessa che si risolve dopo che gli ultimi risultati sono stati consegnati a
- * `onText` (anche l'intermedio rimasto, marcato incompleto); lo stesso allo smontaggio e quando la pagina
- * va in background.
+ * `onText` (anche l'intermedio rimasto, marcato incompleto). Allo smontaggio, quando la pagina va in background
+ * (visibilitychange hidden, pagehide, freeze) e con `flushNow()` la consegna è SINCRONA (revisione finale
+ * #3/#7): l'intermedio rimasto arriva a `onText` come incompleto prima che la chiamata ritorni.
+ *
+ * `onText` può restituire una promessa (es. `deliverDictation`): un rifiuto viene registrato e non diventa un
+ * rifiuto non gestito. La UI deve mostrare ogni testo non salvato (esito `ok: false`), mai perderlo.
  */
 
 export { tidyDictation } from '../domain/tidyDictation'
@@ -63,7 +67,7 @@ function capsOf(env: DictationEnv): Capabilities {
  * ChairSessionManager: `start({ runId: beginDictation(...), engine })` e `onResult` → `deliverDictation`.
  * Il destinatario si cambia con `setResultHandler`.
  */
-export function browserController(onResult: (result: DictationResult) => void = () => {}): DictationController {
+export function browserController(onResult: (result: DictationResult) => unknown = () => {}): DictationController {
   return new DictationController({
     createRecognizer: (engine) => {
       const C = speechCtor()
@@ -91,6 +95,11 @@ export interface UseDictation {
   start(): Promise<boolean>
   /** Ferma; si risolve quando gli ultimi risultati sono arrivati a `onText` (C9). */
   stop(): Promise<void>
+  /**
+   * Revisione finale #3: ferma SUBITO e consegna in modo sincrono a `onText` l'intermedio rimasto (incompleto).
+   * Da chiamare prima di salvare quando non si può aspettare (pagehide, app in background). Stabile tra i render.
+   */
+  flushNow(): void
   /** Il motore locale si può usare (o scaricare), secondo il browser. */
   supported: boolean
   /** Si può proporre la dettatura online di Safari (solo WebKit, mai Android). */
@@ -109,7 +118,7 @@ export interface UseDictation {
  * Hook della dettatura. `onText(text, result)` riceve ogni risultato già passato da tidyDictation; `result`
  * dice motore, trattamento (`processing`) e se è un intermedio salvato all'uscita (`incomplete`).
  */
-export function useDictation(onText: (text: string, result: DictationResult) => void): UseDictation {
+export function useDictation(onText: (text: string, result: DictationResult) => unknown): UseDictation {
   const [ctrl] = useState(() => browserController())
   // Consegna a React. Durante l'arresto la pagina (Chair) aspetta stop() e poi salva: il testo deve essere
   // già nello stato, quindi flushSync. Smontata la pagina, l'ultimo onText riceve comunque i risultati.
@@ -118,13 +127,16 @@ export function useDictation(onText: (text: string, result: DictationResult) => 
     ctrl.setResultHandler((r) => {
       if (mounted && ctrl.getSnapshot().state === 'arresto') {
         try {
-          flushSync(() => onText(r.text, r))
-          return
+          let ret: unknown
+          flushSync(() => {
+            ret = onText(r.text, r)
+          })
+          return ret
         } catch {
           /* flushSync non ammesso qui: consegna normale */
         }
       }
-      onText(r.text, r)
+      return onText(r.text, r)
     })
     return () => {
       mounted = false
@@ -149,8 +161,9 @@ export function useDictation(onText: (text: string, result: DictationResult) => 
   const snap = useSyncExternalStore(ctrl.subscribe, ctrl.getSnapshot, ctrl.getSnapshot)
 
   useEffect(() => watchPageVisibility(() => void ctrl.handleHidden()), [ctrl])
-  // Smontaggio: si ferma, e i risultati in arrivo vanno comunque all'ultimo onText (C9).
-  useEffect(() => () => void ctrl.stop(), [ctrl])
+  // Smontaggio (anche gesto "indietro" mentre si detta): consegna SINCRONA all'ultimo onText prima di
+  // smontare, niente risultati che arrivano a una pagina già chiusa (revisione finale #7).
+  useEffect(() => () => ctrl.stopNow(), [ctrl])
 
   const envRef = useRef(env)
   useEffect(() => {
@@ -174,6 +187,7 @@ export function useDictation(onText: (text: string, result: DictationResult) => 
     return started
   }, [ctrl, probe])
   const stop = useCallback(() => ctrl.stop(), [ctrl])
+  const flushNow = useCallback(() => ctrl.stopNow(), [ctrl])
   const pause = useCallback(() => ctrl.pause(), [ctrl])
   const resume = useCallback(() => ctrl.resume(), [ctrl])
   const cancel = useCallback(() => ctrl.cancel(), [ctrl])
@@ -186,6 +200,7 @@ export function useDictation(onText: (text: string, result: DictationResult) => 
     preparing: snap.state === 'preparazione' && snap.downloading,
     start,
     stop,
+    flushNow,
     supported: capabilities.localPossible,
     onlinePossible: capabilities.onlinePossible,
     state: snap.state,
