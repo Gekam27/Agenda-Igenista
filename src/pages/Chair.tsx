@@ -328,8 +328,9 @@ export function Chair() {
           <TidyNotesButton
             big
             notes={form.notes ?? ''}
-            onApply={(notes) => {
-              upd({ notes })
+            notesHistory={form.notesHistory}
+            onApply={(next) => {
+              upd(next)
               setEditNotes(false)
             }}
           />

@@ -15,6 +15,9 @@ describe('tidyNotes', () => {
       '- **Sanguinamento** al sondaggio',
       '- La paziente riferisce sensibilità al freddo',
       '- **Tasche** di **5 mm** **zona 36**',
+      // Fase0-impl: C1 — "placca" detto in fondo non è identico a "Placca interprossimale abbondante":
+      // prima veniva assorbito dal doppione per sottostringa (perdita silenziosa), ora resta.
+      '- Placca',
       '',
       '**Trattamento eseguito**',
       '- Ho fatto ultrasuoni e curette',
