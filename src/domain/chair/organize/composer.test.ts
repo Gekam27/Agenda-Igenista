@@ -139,6 +139,11 @@ describe('ChairComposer: percorso completo con gli esempi di Mario', () => {
       { field: 'nextRecall', value: '2027-04' },
     ])
     expect((await composer.approvalStatus(ref)).state).toBe('approvata')
+    // doppia pressione su "Approva": stessa nota, nessuna nuova versione, visita non riscritta
+    const savesBefore = visits.saves
+    const again = await composer.approve(ref, (await composer.current(ref))!.id)
+    expect(again.version).toBe(1)
+    expect(visits.saves).toBe(savesBefore)
     // applyField dopo l'approvazione: nextTime, esplicito e idempotente
     const af = await composer.applyField(ref, 'nextTime')
     expect(af.value).toBe('Controllare il 36 alla prossima seduta')

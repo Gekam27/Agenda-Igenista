@@ -22,6 +22,7 @@ import type { ChairSession, SessionRef } from '../session'
 import { clinicalLines, buildApprovedNote, computeApprovalStatus, visitWithApproval } from './approve'
 import {
   addItem,
+  clinicalFingerprint,
   composeDraft,
   confirmItem,
   editItem,
@@ -342,6 +343,17 @@ export class ChairComposer {
       const p = proposals.find((x) => x.field === f)
       if (!p) throw new DraftError('campo-non-proposto', `Il campo ${f} non è proposto da questa bozza.`)
       applied.push({ field: f, value: p.value, at })
+    }
+    // doppia pressione: stessa nota, stessi appunti, nessun campo nuovo → la nota già approvata, niente scritto
+    const prev = visit.approvedNote
+    if (
+      prev &&
+      !opts.reason &&
+      prev.sourceFingerprint === clinicalFingerprint(segs) &&
+      JSON.stringify(prev.sections) === JSON.stringify(clinicalLines(head)) &&
+      applied.every((a) => prev.appliedFields.some((f) => f.field === a.field && String(f.value) === String(a.value)))
+    ) {
+      return prev
     }
     const ctx = this.ctx()
     const approvedDraft = markApproved(head, ctx)

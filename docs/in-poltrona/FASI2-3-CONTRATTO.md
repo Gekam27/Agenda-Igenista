@@ -148,3 +148,173 @@ if (!(await cp.isCurrent())) { cp.dispose(); /* chiudere la seduta aperta, poi *
   perso). Chiudere l'app in quel momento perde l'ultima modifica non salvata (la UI deve mostrarlo).
 - Verificato in simulazione (fake-indexeddb, Node); quota e blocco simulati. Da provare su dispositivi fisici:
   quota reale di Safari/iOS, eviction dello storage, chiusura dell'app durante la scrittura.
+
+## Fase 3 — come è stata implementata
+
+Branch `claude/in-poltrona-fase3` (dipende da `claude/in-poltrona-fase2`, unito). Moduli puri in
+`src/domain/chair/organize/` (niente DOM, compilano con tsconfig.sw), tutti censiti in `KNOWN_CHAIR_FILES`:
+
+| File | Contenuto |
+|---|---|
+| `types.ts` | `Section` (8 cliniche + `personali`), `SECTION_ORDER`, `SECTION_TITLES`, `Flag`, `SourceRef`, `DraftItem`, `ChairDraft`, `ApprovalStatus`, `FieldProposal`, `NordicOutputs`, `DraftError` + `DraftErrorCode` |
+| `text.ts` | lettura del testo ORIGINALE con posizioni: frasi forti, separatori detti, negazioni/incertezze/correzioni, numeri (unità, decimali detti, "e mezzo", sospetti), denti FDI, termini diagnostici |
+| `classify.ts` | classificazione a punteggio (pari merito o punteggio basso → `da_classificare`) |
+| `engine.ts` | motore L1 v2 (`organizeItems`, `markRelations`, `safeDisplay`, `ENGINE`) |
+| `validate.ts` | `validateDraft` obbligatorio |
+| `fields.ts` | proposte `plaqueIndex`/`bleedingIndex`/`nextRecall`/`nextTime`, `recallMonth`, `itemLine` |
+| `draft.ts` | bozza versionata pura: `composeDraft` (ricomposizione con modifiche manuali preservate), comandi sulle voci, `undoDraft`/`redoDraft`, `pendingReview`, impronte |
+| `approve.ts` | `ApprovedNote`, `Visit.notes` (markdown), `notesHistory`, `computeApprovalStatus` (invalidazione) |
+| `outputs.ts` | output per Nordic Clinical |
+| `composer.ts` | **`ChairComposer`** (facciata asincrona per la UI) e `openChairComposer` |
+| `sha256.ts` | SHA-256 sincrono puro (impronte e hash) |
+
+Helper condivisi con la Fase 0: `tidyNotes.ts` e `spokenPunctuation.ts` ora **esportano** (senza cambiarle)
+`splitClause`, `startsWithCorrection`, `stripFillers`, `normalizeLine`, `NOT_DONE`, `FUTURE`, `ANSWER_START`,
+`ANSWER_ONLY`, `GUARD`, `PUNTO_COMMAND`, `NEW_LINE`. I 216 casi della Fase 0 restano verdi (nessuna riga di logica
+cambiata). `src/data/types.ts`: `Visit.approvedNote?: ApprovedNote` (payload cifrato, si sincronizza con la visita,
+nessun SQL, nessuna versione Dexie), tipi `ApprovedNote`, `ClinicalSection`, `ProposableField`, `AppliedField`;
+`NotesHistoryEntry.reason` accetta anche `'prima-dell-approvazione'`.
+
+### Come funziona il motore (classificare, non riscrivere)
+1. **Frasi**: si divide ogni appunto solo su a capo, `. `, `; `, `? `/`! ` (il segno resta) e sulla punteggiatura
+   detta ("punto", "punto e virgola", "a capo": restano fuori dalle voci, il validatore lo sa). "4.5" non si divide.
+2. **Unioni**: un numero d'elenco ("1.") va con la frase dopo; una frase che comincia con una correzione ("Anzi 4",
+   "No aspetta, il 46") o che è solo una risposta ("No.", "Dolore? No") si unisce alla precedente con la STESSA
+   visibilità, anche se è nell'appunto successivo (la voce ha allora due fonti, testo unito da uno spazio).
+3. **Divisione morbida** con `splitClause` della Fase 0; i connettori ("e poi") restano all'inizio del pezzo dopo
+   (copertura totale). Se una divisione separa una negazione/incertezza/correzione da ciò che segue (o una negazione
+   postfissa come "assente" dalla parola prima) la frase resta intera.
+4. **Voce** = span originali (`text`), `sources` per span con `segmentVersion`; `display` = forma sicura
+   (punteggiatura detta, numeri in cifre, unità, riempitivi iniziali tolti, maiuscola) solo se i numeri coincidono e
+   nessun numero è sospetto. Flag: `negazione`, `incertezza` (anche "?"), `correzione` (mai applicata), `numero`
+   (`original`, `normalized`, `value`, `unit`, `sospetto`), `dente` (FDI, `proposto` se detto a parole o cifra per
+   cifra, `valido` permanenti 11–48 / decidui 51–85, `dentizione`), `non_eseguito`, `ambiguo` (pari merito, dente
+   proposto o non valido, numero sospetto, "36, 5 mm"), `non_classificato`, `duplicato` (solo identici),
+   `contraddizione` (su entrambe: stesso termine con polarità opposta e denti compatibili, indici con valori
+   diversi, richiami con durate diverse), `fonte-cambiata`.
+5. **Sezioni** a punteggio; un trattamento negato/rimandato/rifiutato non è mai `prestazioni` (rimandato →
+   `monitorare`, rifiutato dal paziente → `riferito`); titolo dettato ("Prestazioni: …") ha la precedenza. Gli
+   appunti personali vanno SOLO in `personali` e mai insieme ai clinici.
+6. Nessun modello generativo, nessuna rete, nessuna parola o diagnosi aggiunta.
+
+### Validatore (`validateDraft(segments, items)`)
+Fonti attive con la stessa versione e span nei limiti; voci del motore: testo = span uniti; copertura di ogni
+lettera/cifra di ogni appunto attivo (anche dalle voci escluse a mano); ogni flag numero/dente = numero/dente
+dell'ingresso con lo stesso valore e unità, nessun numero senza flag; `display` senza numeri persi o inventati;
+negazioni/incertezze/correzioni segnalate e nella voce che copre la frase fino alla fine; nessun termine
+diagnostico (`DIAGNOSIS_TERMS`) assente dalle fonti; appunti personali solo in `personali` (anche per le voci
+manuali con fonte cambiata), appunti clinici mai nei personali per le voci del motore. Fallisce → `DraftError
+('validazione-bozza-fallita', …, details = errori)`, niente salvato.
+
+### Bozza, versioni, modifiche manuali
+- Ogni composizione/comando = nuova versione nell'archivio della Fase 2 (`ChairDraftRepository`, payload
+  `ChairDraft`, stato = `status`). Annulla/ripristina = **nuove versioni** che riportano il contenuto precedente/
+  successivo (`parentId`/`redoId` nel contenuto): la cronologia non si accorcia mai e la testa della Fase 2 è
+  sempre l'ultima versione (`setHead` non è usato dal composer).
+- Voci `origin: 'utente'` (spostate, modificate, aggiunte, escluse) restano a ogni ricomposizione; il motore
+  non rigenera voci sugli stessi span. Se l'appunto alla base cambia (testo, versione, visibilità, cestino) la voce
+  resta con `fonte-cambiata` e va ricontrollata; se l'appunto diventa personale, la voce passa in `personali`.
+  Le revisioni già fatte sulle voci del motore invariate restano.
+- Una voce non passa mai tra `personali` e sezioni cliniche (`voce-personale`): si riclassifica l'appunto (Fase 1).
+- Prima dell'approvazione vanno confermate/modificate/spostate le voci con contraddizione, correzione, dubbio,
+  `da_classificare` o fonte cambiata (`revisione-incompleta`, `details` = id).
+
+### Approvazione, invalidazione, rettifica
+- `approve` scrive con `store.visits.save`: `approvedNote` (solo cliniche: `version`, `text`, `sections`,
+  `approvedAt`, `fromDraftId/Version`, `sourceFingerprint` SHA-256 dei soli appunti clinici attivi con versione e
+  testo, `sources` per sezione, `segmentOrder`, `appliedFields`, `amends`, `amendReason`, `engine`, `hash` =
+  SHA-256 di text+sections), `notes` = testo approvato, campi confermati. Il testo precedente di `notes` va in
+  `notesHistory` (`prima-dell-approvazione`, max 10). Le note esistenti non vengono toccate finché non si approva.
+- `Visit.notes` è markdown minimo `**Titolo**` / `- voce`: `parseNotes`, `notesAsText`, `plainNotes` (PDF, giornale,
+  esportazione AI, MCP) funzionano senza modifiche; MAI `personali`.
+- `approvalStatus` è calcolato: `da-riapprovare` con `sections` interessate e `reasons` (`appunto-modificato`,
+  `appunto-nuovo`, `appunto-rimosso`, `visibilita`, `ordine`) quando cambia un appunto clinico, una visibilità o
+  l'ordine. Un appunto personale nuovo o modificato NON invalida la nota clinica. `Visit.notes` non cambia da sola.
+- Nuova approvazione quando ce n'è già una = nuova `ApprovedNote` con `amends` (motivo predefinito "Nuova
+  approvazione dopo modifiche"); `amend(ref, draftId, reason)` = rettifica con motivo obbligatorio. Doppia
+  pressione su "Approva" senza cambiamenti → la stessa nota, niente scritto.
+- Errore nel salvataggio della visita → nessuna nota, la versione 'approvata' della bozza diventa 'scartata', si
+  può riprovare. `spazio-insufficiente` dell'archivio bozze passa invariato (niente scritto).
+
+### Output per Nordic Clinical (`outputs(ref)` / `nordicOutputs(note, approvedDraft?)`)
+`notaStudio` (tutte le sezioni cliniche approvate in ordine), `riepilogoPaziente` (solo `domiciliari` + `richiamo`,
+testo approvato), `daMonitorare`, `campiStrutturati` (applicati), `promemoriaPersonali` (dalla bozza APPROVATA
+locale, SOLO per l'igienista: mai export, PDF, AI, MCP, PC, link). Ognuno ha `sections` + `text`.
+
+### Collegamento per Codex (esatto)
+```ts
+import { store } from '../data'                                         // da src/pages/
+import { openChairPersistence } from '../domain/chair/persistence'      // Fase 2
+import { openChairComposer } from '../domain/chair/organize/composer'   // Fase 3
+import { DraftError, SECTION_TITLES, SECTION_ORDER } from '../domain/chair/organize/types'
+
+const cp = await openChairPersistence(store)          // una volta per sblocco (vedi Fase 2)
+const chair = openChairComposer(cp, store)            // = new ChairComposer({ sessions: cp.manager, drafts: cp.drafts, visits: store.visits })
+const ref = { visitId, patientId }
+
+let d = await chair.compose(ref)                      // "Riordina": ChairDraft (nuova versione solo se gli appunti sono cambiati)
+// d.items: { id, section, text, display?, sources[{segmentId, segmentVersion, span}], flags, origin, visibility,
+//            reviewed?, excluded?, proposedField? } — mostrare display ?? text e, al tocco, lo span originale
+//            (cp.manager.get(visitId) → appunto, testo .slice(span)); d.warnings in testa.
+d = await chair.draft.moveItem(ref, d.id, itemId, 'osservazioni')
+d = await chair.draft.editItem(ref, d.id, itemId, 'testo')
+d = await chair.draft.addItem(ref, d.id, { section: 'domiciliari', text: '…' })
+d = await chair.draft.removeItem(ref, d.id, itemId)   // esclude (restoreItem per rimettere)
+d = await chair.draft.confirmItem(ref, d.id, itemId)  // "va bene così" su contraddizione/correzione/dubbio/da classificare
+d = await chair.draft.undo(ref) / await chair.draft.redo(ref)
+const pending = await chair.pendingReview(ref)        // id da risolvere prima di "Approva"
+const props = await chair.fieldProposals(ref)         // [{ field, value, original, itemIds, confirmed }]
+d = await chair.draft.confirmField(ref, d.id, 'plaqueIndex')   // conferma esplicita per ciascun campo
+if (await chair.isStale(ref)) d = await chair.compose(ref)    // appunti cambiati dopo la composizione
+const note = await chair.approve(ref, d.id, { applyFields: ['nextRecall'] })   // azione esplicita e separata
+const st = await chair.approvalStatus(ref)            // { state, sections, reasons, version, sessionAvailable, draftChanged }
+const n2 = await chair.amend(ref, d.id, 'motivo')     // rettifica dopo modifiche alla bozza
+await chair.applyField(ref, 'nextTime')               // dopo l'approvazione, uno per volta
+const out = await chair.outputs(ref)                  // NordicOutputs | undefined
+await chair.discard(ref)                              // cancella le versioni di bozza (la nota approvata resta)
+// errori: e instanceof DraftError → e.code (types.ts DraftErrorCode), e.details; ChairError('spazio-insufficiente') dall'archivio
+```
+- Ogni comando sulla bozza riceve `d.id` della versione mostrata: se è cambiata (altra scheda, doppio tocco) →
+  `bozza-non-corrente` (ricaricare con `chair.current(ref)`).
+- La schermata che importa `organize/*` (come `persistence`/`manager`) va aggiunta in `allowed` di
+  `checkChairIsolation` in `src/domain/chair/visibility.test.ts`. I moduli di esportazione (AI, PDF, giornale,
+  link, MCP) continuano a leggere SOLO `Visit.notes`: nessuna modifica necessaria.
+- Invarianti §9.2: negazione evidenziata con il reperto (flag `negazione` + span), voce → appunto originale
+  (`sources`), "da classificare"/contraddizioni/correzioni sempre visibili e da risolvere (`pendingReview`), forme
+  normalizzate con l'originale (`display` + `text`, flag `numero.original`), campi con conferma esplicita,
+  "Approva" separato. Nessun componente, CSS o testo visibile modificato in questa fase.
+
+### Differenze rispetto al §9.1 dell'architettura
+1. I comandi ricevono `ref = { visitId, patientId }` (isolamento) e i comandi sulla bozza anche `draftId`;
+   `draft.undo/redo(ref)` invece di `(visitId)`.
+2. `amend(ref, draftId, reason)` rettifica tramite la bozza (modificata con i comandi), non con testo libero.
+3. `approve(ref, draftId, { applyFields, reason })`; in più `applyField`, `confirmField`, `confirmItem`,
+   `restoreItem`, `pendingReview`, `fieldProposals`, `isStale`, `versions`, `current`, `outputs`, `approvalStatus`.
+4. Sezione `promemoria` dell'architettura = `monitorare`; aggiunte `personali` (Fase 1) — come nel contratto.
+5. Errori del motore: `DraftError` con codici propri (`validazione-bozza-fallita` come nel §9.1), separati da
+   `ChairErrorCode` per non toccare l'unione della Fase 1/2.
+6. Annulla/ripristina creano versioni (cronologia completa) invece di spostare la testa (`setHead` resta
+   disponibile nella Fase 2 ma non è usato).
+
+### Test
+`organize/engine.test.ts` (esempi di Mario come uno o cinque appunti, casi difficili dell'architettura, FDI con
+decidui, numeri, 216 casi della Fase 0 come appunti con invarianti di copertura/numeri/negazioni, gli stessi spezzati
+a caso in più appunti con visibilità casuale ×3 con seme fisso, il validatore che rifiuta 11 manomissioni, SHA-256,
+50 appunti lunghi), `organize/composer.test.ts` (percorso completo, modifiche manuali, annulla/ripristina,
+ricomposizione con `fonte-cambiata`, approvazione con revisione, bozza obsoleta, errori di salvataggio, quota,
+invalidazione per modifica/nuovo/visibilità/cestino/ordine, riapprovazione e rettifica, nota di un altro dispositivo,
+40 sedute casuali con riclassificazioni senza alcun personale negli output per terzi), `organize/integration.test.ts`
+(Dexie cifrato della Fase 2: bozza cifrata e mai in coda/backup, visita in coda, ricarica, invalidazione,
+cancellazione della visita).
+
+### Limiti noti
+- Copertura delle regole: frasi rare finiscono in `da_classificare` (comportamento voluto); la dettatura lunga senza
+  punteggiatura con una negazione a metà resta una voce sola dopo la negazione (prudenza).
+- Il punteggio delle sezioni è euristico e tarato su casi sintetici; nessun dato reale.
+- `nextTime` propone gli elementi da monitorare uniti da "; "; `nextRecall` richiede una sola durata senza dubbi.
+- Contraddizioni solo per termini noti (sanguinamento, placca, tartaro, carie, dolore, tasca, mobilità,
+  suppurazione, sensibilità, recessione), indici e richiami.
+- `approvalStatus` su un altro dispositivo (seduta assente) = `approvata` con `sessionAvailable: false`.
+- Due schede sulla stessa bozza: `bozza-non-corrente` protegge i comandi della stessa istanza; tra istanze diverse
+  vale l'ultima scrittura dell'archivio (come per le sedute, Fase 2).
+- Verificato solo in simulazione (Node, jsdom, fake-indexeddb): nessuna prova su dispositivi fisici.
