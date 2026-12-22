@@ -115,6 +115,9 @@ describe('Fase 2: persistenza delle sedute', () => {
     expect((await cp.manager.list()).map((x) => x.visitId)).toEqual(['old'])
     expect(cp.unreadable()).toBe(1)
     expect(await store.db.chairSessions.get('rotta')).toBeDefined()
+    // Solo una scelta esplicita la cancella.
+    await cp.manager.deleteSession({ visitId: 'rotta', patientId: p.id })
+    expect(await store.db.chairSessions.get('rotta')).toBeUndefined()
   })
 
   describe('spazio insufficiente', () => {
