@@ -77,3 +77,25 @@ Ogni file esporta tipi documentati con JSDoc. La UI chiama solo `ChairSessionMan
 
 ## Modifiche al contratto §9
 (da compilare dagli agenti)
+
+### Agente 1 — motore degli appunti (`session.ts`, `manager.ts`)
+
+Differenze rispetto al §9.1 del documento di architettura e alle note di questo contratto:
+
+1. **Ogni comando riceve `{ visitId, patientId }` (`SessionRef`).** Il §9.1 indicava `segments.update(id, text)`, `remove(id)`, `pause(visitId)`… Ora: `segments.add(ref, input)`, `segments.update(ref, id, text | { text, source? })`, `segments.redictate(ref, id, { text, source, engine?, processing?, incomplete? })`, `segments.remove(ref, id)`, `segments.restore(ref, id)`, `segments.reorder(ref, ids)`, `pause(ref)`, `resume(ref)`, `close(ref)`, `undo(ref)`, `redo(ref)`. `start(visitId, patientId)` (il §9.1 aveva solo `visitId`). Motivo: regola 1 (isolamento) e pazienti omonimi.
+2. **`previous?: string` sostituito da `versions[]`** (già previsto da questo contratto): cronologia completa con `source`, `engine`, `processing`, `at`, `reason` per ogni versione; `rawText` non cambia mai.
+3. **`source`/`engine`/`processing` dell'appunto = provenienza del testo corrente** (l'ultima versione). Per l'invariante UI 8 ("sorgente online indicata") usare `segmentUsedServer(segment)`, che guarda anche le versioni precedenti.
+4. **Nuovo codice di errore `id-duplicato`** in `types.ts` (unica modifica a quel file): `addSegment` con un id già usato da un appunto con contenuto diverso. Senza, la scelta era tra sovrascrivere un appunto o ignorare silenziosamente un testo: entrambe perdite di dati.
+5. **`segments.remove/restore` restituiscono l'appunto, `segments.reorder` e i comandi di seduta la seduta.** I comandi puri restituiscono sempre la seduta; se non c'è effetto restituiscono lo stesso oggetto (`next === prev`).
+6. **`deliverDictation(result)` non lancia mai per i casi previsti**: restituisce `DeliveryOutcome` (`{ ok: true, segment, duplicate }` oppure `{ ok: false, code, message, text, result, visitId?, patientId? }`). Sorgente: `'voce-locale'` solo con `processing: 'dichiarato-dal-browser'`, altrimenti `'voce-online'` (anche con `'sconosciuto'`: non si dichiara locale ciò che non si sa); `processing` resta registrato tale e quale. Lo stesso risultato consegnato due volte (stessi `runId`, `at`, `text`, `incomplete`) crea un solo appunto. I risultati dopo `endDictation` sono accettati (servono a C9). Le corse ricordate sono al massimo `maxRuns` (100); oltre → `corsa-sconosciuta` con il testo.
+7. **Altre API aggiunte**: `list()`, `activeRun()`, `getRun(runId)`, `endDictation(runId)`; funzioni pure `findSegment`, `canUndo`, `canRedo`, `isVoiceSource`, `defaultProcessing`, `sourceForDictation`; costante `UNDO_LIMIT = 200`.
+8. **Regole di dettaglio scelte** (non specificate prima):
+   - `joinedText` unisce gli appunti attivi con `\n` (uno per riga).
+   - La modifica a mano spegne `incomplete`; la modifica con testo identico su un appunto `incomplete` vale come conferma (annullabile, nessuna nuova versione). Sono modificabili anche gli appunti nel cestino.
+   - `redictateSegment` è dettatura: rifiutata in pausa (`seduta-in-pausa`), come `addSegment` con sorgente vocale.
+   - `restoreSegment` rimette l'appunto nella posizione che aveva (o in fondo se ora gli attivi sono meno).
+   - Annullare un'aggiunta toglie l'appunto dalla seduta (non lo mette nel cestino): l'annullamento totale riporta esattamente allo stato iniziale.
+   - Pausa/ripresa non sono annullabili; `closeSession` svuota le pile e **conserva** gli appunti nel cestino (`deleted: true`, non più ripristinabili). La loro eliminazione definitiva è da decidere in Fase 2/3.
+   - `start` su una seduta chiusa la restituisce chiusa (nessuna riapertura in Fase 1).
+   - I tempi della seduta non scendono mai, anche se l'orologio del telefono torna indietro.
+   - `InMemoryChairRepository` congela in profondità le sedute salvate: una mutazione accidentale dalla UI lancia un errore.
