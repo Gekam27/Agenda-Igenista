@@ -17,8 +17,12 @@ import { ChairError, type EngineId, type Processing, type SegmentSource } from '
 /** Numero massimo di operazioni conservate in ciascuna pila (annulla / ripristina). */
 export const UNDO_LIMIT = 200
 
-/** Perché è nata una versione del testo di un appunto. */
-export type VersionReason = 'creato' | 'modificato' | 'ridettato'
+/**
+ * Perché è nata una versione del testo di un appunto.
+ * 'annullato' / 'ripristinato': il testo è tornato a una versione precedente (undo) o successiva (redo) di
+ * una modifica o ridettatura; la cronologia non si accorcia mai (revisione finale #4).
+ */
+export type VersionReason = 'creato' | 'modificato' | 'ridettato' | 'annullato' | 'ripristinato'
 
 /** Una versione del testo di un appunto, con la sua provenienza. La prima è sempre la creazione. */
 export interface SegmentVersion {
@@ -494,19 +498,74 @@ export function closeSession(session: ChairSession, ref: SessionRef, now: number
   return { ...session, status: 'chiusa', undo: [], redo: [], updatedAt: clock(session, now) }
 }
 
-/** Applica l'operazione all'indietro (`dir = 'undo'`) o in avanti (`dir = 'redo'`). */
-function applyOp(segments: ChairSegment[], op: ChairOp, dir: 'undo' | 'redo'): ChairSegment[] {
+/**
+ * Riporta il TESTO corrente di un appunto a quello di `target` (undo/redo di modifica o ridettatura) partendo
+ * dall'appunto com'è ORA: la cronologia `versions` si allunga (voce 'annullato'/'ripristinato'), mai si accorcia.
+ */
+function revertText(cur: ChairSegment, target: ChairSegment, reason: 'annullato' | 'ripristinato', at: number): ChairSegment {
+  const changed =
+    cur.text !== target.text || cur.source !== target.source || cur.engine !== target.engine || cur.processing !== target.processing
+  const next: ChairSegment = {
+    ...cur,
+    text: target.text,
+    source: target.source,
+    processing: target.processing,
+    incomplete: target.incomplete,
+    versions: changed
+      ? [
+          ...cur.versions,
+          {
+            text: target.text,
+            source: target.source,
+            ...(target.engine ? { engine: target.engine } : {}),
+            processing: target.processing,
+            at,
+            reason,
+          },
+        ]
+      : cur.versions,
+    updatedAt: at,
+  }
+  if (target.engine) next.engine = target.engine
+  else delete next.engine
+  return next
+}
+
+/** Cambia solo cestino/posizione dell'appunto corrente (la cronologia resta quella attuale). */
+function setDeleted(segments: ChairSegment[], id: string, deleted: boolean, order: string[], at: number): ChairSegment[] {
+  const cur = segments.find((s) => s.id === id)
+  if (!cur) return segments
+  return applyOrder(replaceSegment(segments, { ...cur, deleted, updatedAt: at }), order)
+}
+
+/**
+ * Applica l'operazione all'indietro (`dir = 'undo'`) o in avanti (`dir = 'redo'`) sugli appunti ATTUALI.
+ * Niente testo distrutto (revisione finale #4): annullare un'aggiunta sposta l'appunto nel cestino, annullare
+ * una modifica aggiunge una versione. Quello che torna esattamente com'era è lo stato visibile (appunti attivi,
+ * ordine, testo e provenienza correnti).
+ */
+function applyOp(segments: ChairSegment[], op: ChairOp, dir: 'undo' | 'redo', at: number): ChairSegment[] {
   switch (op.kind) {
-    case 'aggiunta':
-      return dir === 'undo' ? segments.filter((s) => s.id !== op.segment.id) : [...segments, op.segment]
+    case 'aggiunta': {
+      const id = op.segment.id
+      const order = activeOrder(segments).filter((x) => x !== id)
+      if (dir === 'redo') order.splice(Math.min(op.segment.seq, order.length), 0, id)
+      return setDeleted(segments, id, dir === 'undo', order, at)
+    }
     case 'modifica':
-    case 'ridettatura':
-      return replaceSegment(segments, dir === 'undo' ? op.before : op.after)
+    case 'ridettatura': {
+      const cur = segments.find((s) => s.id === op.before.id)
+      if (!cur) return segments
+      return replaceSegment(
+        segments,
+        dir === 'undo' ? revertText(cur, op.before, 'annullato', at) : revertText(cur, op.after, 'ripristinato', at),
+      )
+    }
     case 'cancellazione':
-    case 'ripristino':
-      return dir === 'undo'
-        ? applyOrder(replaceSegment(segments, op.before), op.orderBefore)
-        : applyOrder(replaceSegment(segments, op.after), op.orderAfter)
+    case 'ripristino': {
+      const target = dir === 'undo' ? op.before : op.after
+      return setDeleted(segments, target.id, target.deleted, dir === 'undo' ? op.orderBefore : op.orderAfter, at)
+    }
     case 'riordino':
       return applyOrder(segments, dir === 'undo' ? op.orderBefore : op.orderAfter)
   }
@@ -514,7 +573,9 @@ function applyOp(segments: ChairSegment[], op: ChairOp, dir: 'undo' | 'redo'): C
 
 /**
  * Annulla l'ultima operazione sugli appunti (aggiunta, modifica, ridettatura, cancellazione, ripristino, riordino).
- * Consentito anche in pausa. Annullare un'aggiunta toglie l'appunto dalla seduta (resta nella pila `redo`).
+ * Consentito anche in pausa. Nessun testo viene distrutto (revisione finale #4): annullare un'aggiunta sposta
+ * l'appunto nel cestino (ripristinabile con {@link restoreSegment} o con redo); annullare una modifica o una
+ * ridettatura riporta il testo precedente aggiungendo una versione 'annullato' (`versions` non si accorcia).
  * @throws ChairError seduta-inesistente | paziente-diverso | seduta-chiusa | niente-da-annullare
  */
 export function undo(session: ChairSession, ref: SessionRef, now: number): ChairSession {
@@ -524,7 +585,7 @@ export function undo(session: ChairSession, ref: SessionRef, now: number): Chair
   if (!op) throw new ChairError('niente-da-annullare', 'Niente da annullare.')
   return {
     ...session,
-    segments: applyOp(session.segments, op, 'undo'),
+    segments: applyOp(session.segments, op, 'undo', clock(session, now)),
     undo: session.undo.slice(0, -1),
     redo: pushBounded(session.redo, op),
     updatedAt: clock(session, now),
@@ -542,7 +603,7 @@ export function redo(session: ChairSession, ref: SessionRef, now: number): Chair
   if (!op) throw new ChairError('niente-da-ripristinare', 'Niente da ripristinare.')
   return {
     ...session,
-    segments: applyOp(session.segments, op, 'redo'),
+    segments: applyOp(session.segments, op, 'redo', clock(session, now)),
     undo: pushBounded(session.undo, op),
     redo: session.redo.slice(0, -1),
     updatedAt: clock(session, now),

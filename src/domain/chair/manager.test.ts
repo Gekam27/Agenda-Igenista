@@ -226,7 +226,8 @@ describe('concorrenza e doppia pressione', () => {
     const r = await Promise.allSettled([m.undo(A), m.undo(A), m.undo(A)])
     expect(r.map((x) => x.status)).toEqual(['fulfilled', 'fulfilled', 'rejected'])
     s = (await m.get(A.visitId))!
-    expect(s.segments).toHaveLength(0)
+    // undo dell'aggiunta: l'appunto va nel cestino, il testo resta (revisione finale #4)
+    expect(s.segments.map((x) => [x.text, x.deleted])).toEqual([['x', true]])
   })
 
   it('sedute diverse non si bloccano a vicenda', async () => {

@@ -50,6 +50,13 @@ function expectCode(fn: () => unknown, code: ChairErrorCode): void {
   throw new Error(`atteso ChairError ${code}, nessun errore`)
 }
 
+/**
+ * Stato VISIBILE della seduta: appunti attivi in ordine con testo e provenienza correnti. Dopo la revisione
+ * finale #4 undo/redo riportano esattamente questo; la cronologia (`versions`) e il cestino possono crescere.
+ */
+const view = (s: ChairSession) =>
+  activeSegments(s).map(({ id, seq, text, source, engine, processing, incomplete }) => ({ id, seq, text, source, engine, processing, incomplete }))
+
 const manual = (id: string, text: string): NewSegmentInput => ({ id, text, source: 'tastiera' })
 const voice = (id: string, text: string, incomplete = false): NewSegmentInput => ({
   id,
@@ -446,20 +453,55 @@ describe('undo / redo', () => {
       expect(after, name).not.toBe(base)
       const u = deepFreeze(undo(after, REF, T0 + 30))
       const expected = name === 'ripristino' ? removeSegment(base, REF, 's1', T0 + 15) : base
-      expect(u.segments, name).toEqual(expected.segments)
+      expect(view(u), name).toEqual(view(expected))
+      // niente testo distrutto: ogni appunto di prima c'è ancora, con la cronologia almeno lunga come prima
+      for (const seg of after.segments) expect(findSegment(u, seg.id)!.versions.length, name).toBeGreaterThanOrEqual(seg.versions.length)
       expect(canRedo(u), name).toBe(true)
       const r = redo(u, REF, T0 + 31)
-      expect(r.segments, name).toEqual(after.segments)
+      expect(view(r), name).toEqual(view(after))
       expect(r.undo, name).toEqual(after.undo)
       expect(r.redo, name).toEqual([])
     }
   })
 
-  it('annullare l’aggiunta toglie l’appunto; ripristinare lo rimette', () => {
-    const s = addSegment(withSegments('a'), REF, manual('n', 'b'), T0 + 5)
+  it('revisione finale #4: annullare l’aggiunta sposta l’appunto nel cestino (il testo resta); redo lo rimette', () => {
+    const s = addSegment(withSegments('a'), REF, manual('n', 'Tasca 6 mm sul 17, non sanguina'), T0 + 5)
     const u = undo(s, REF, T0 + 6)
-    expect(findSegment(u, 'n')).toBeUndefined()
-    expect(findSegment(redo(u, REF, T0 + 7), 'n')!.text).toBe('b')
+    const trashed = findSegment(u, 'n')!
+    expect(trashed).toMatchObject({ deleted: true, text: 'Tasca 6 mm sul 17, non sanguina' })
+    expect(joinedText(u)).toBe('a')
+    const r = redo(u, REF, T0 + 7)
+    expect(findSegment(r, 'n')).toMatchObject({ deleted: false, seq: 1, text: 'Tasca 6 mm sul 17, non sanguina' })
+    // dal cestino si può anche ripristinare a mano (nuovo comando, svuota redo)
+    const back = restoreSegment(u, REF, 'n', T0 + 8)
+    expect(joinedText(back)).toBe('a\nTasca 6 mm sul 17, non sanguina')
+    expect(back.redo).toEqual([])
+  })
+
+  it('revisione finale #4: annullare una modifica o una ridettatura non accorcia mai `versions`', () => {
+    let s = addSegment(withSegments(), REF, voice('v', 'Tasca 6 mm sul 17'), T0 + 1)
+    s = editSegment(s, REF, 'v', { text: 'Tasca 5 mm sul 17' }, T0 + 2)
+    s = redictateSegment(s, REF, 'v', { text: 'Tasca 4 mm sul 17', source: 'voce-online' }, T0 + 3)
+    expect(findSegment(s, 'v')!.versions).toHaveLength(3)
+    s = undo(s, REF, T0 + 4)
+    let v = findSegment(s, 'v')!
+    expect(v.text).toBe('Tasca 5 mm sul 17')
+    expect(v.versions.map((x) => [x.text, x.reason])).toEqual([
+      ['Tasca 6 mm sul 17', 'creato'],
+      ['Tasca 5 mm sul 17', 'modificato'],
+      ['Tasca 4 mm sul 17', 'ridettato'],
+      ['Tasca 5 mm sul 17', 'annullato'],
+    ])
+    s = undo(s, REF, T0 + 5)
+    v = findSegment(s, 'v')!
+    expect(v).toMatchObject({ text: 'Tasca 6 mm sul 17', source: 'voce-locale', engine: 'webspeech-local', processing: 'dichiarato-dal-browser' })
+    expect(v.versions).toHaveLength(5)
+    s = redo(s, REF, T0 + 6)
+    v = findSegment(s, 'v')!
+    expect(v.text).toBe('Tasca 5 mm sul 17')
+    expect(v.versions.map((x) => x.reason)).toEqual(['creato', 'modificato', 'ridettato', 'annullato', 'annullato', 'ripristinato'])
+    // il server usato una volta resta visibile nella cronologia anche dopo l'annullamento
+    expect(segmentUsedServer(v)).toBe(true)
   })
 
   it('sequenza: undo multipli e redo multipli', () => {
@@ -472,12 +514,12 @@ describe('undo / redo', () => {
     s = removeSegment(s, REF, 'b', T0 + 5); snapshots.push(s)
     for (let i = snapshots.length - 2; i >= 0; i--) {
       s = undo(s, REF, T0 + 100)
-      expect(s.segments).toEqual(snapshots[i].segments)
+      expect(view(s)).toEqual(view(snapshots[i]))
     }
     expectCode(() => undo(s, REF, T0), 'niente-da-annullare')
     for (let i = 1; i < snapshots.length; i++) {
       s = redo(s, REF, T0 + 200)
-      expect(s.segments).toEqual(snapshots[i].segments)
+      expect(view(s)).toEqual(view(snapshots[i]))
     }
     expectCode(() => redo(s, REF, T0), 'niente-da-ripristinare')
   })
@@ -550,7 +592,10 @@ describe('carico', () => {
     s = reorderSegments(s, REF, reversed, T0 + 100)
     expect(joinedText(s).split('\n')[0]).toBe('Appunto 49: tasca 4 mm')
     while (canUndo(s)) s = undo(s, REF, T0 + 200)
-    expect(s.segments).toEqual([])
+    // undo totale: nessun appunto attivo, ma i 50 testi restano nel cestino (revisione finale #4)
+    expect(activeSegments(s)).toEqual([])
+    expect(s.segments).toHaveLength(50)
+    expect(s.segments.every((x) => x.deleted)).toBe(true)
   })
 })
 
@@ -640,9 +685,11 @@ describe('proprietà (sequenze casuali con seme)', () => {
         undos++
         checkInvariants(s, initial)
       }
-      expect(s.segments).toEqual(start.segments)
+      // undo totale = stato ATTIVO iniziale (i cancellati possono restare nel cestino, mai testo perso)
+      expect(view(s)).toEqual(view(start))
+      for (const seg of final.segments) expect(findSegment(s, seg.id), seg.id).toBeDefined()
       for (let i = 0; i < undos; i++) s = redo(s, REF, now)
-      expect(s.segments).toEqual(final.segments)
+      expect(view(s)).toEqual(view(final))
     })
   }
 })
