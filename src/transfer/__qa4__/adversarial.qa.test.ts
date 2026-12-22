@@ -6,7 +6,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { approvedNoteHash } from '../../domain/chair/organize/approve'
 import { loadQa, type Obj, type QaApi } from './adapter'
-import { CLINICAL, World, errCode, last, pairUp, sendAndReceive, settle, syntheticVisit, type Hasher } from './harness'
+import { CLINICAL, World, errCode, last, newCtl, pairUp, sendAndReceive, settle, syntheticVisit, wrapRemote, type Hasher } from './harness'
 
 let api: QaApi
 const hash = approvedNoteHash as unknown as Hasher
@@ -281,6 +281,83 @@ describe('QA4-N rete assente e interruzioni', () => {
     await r.F.phone.revoke()
     await w.until(() => last(r.P.states) === 'revocata', 10_000)
     expect(last(r.P.states)).toBe('revocata')
+  })
+})
+
+describe('QA4-T doppio tocco e gare', () => {
+  // DIFETTO QA4-D1 (basso): il secondo send() fallisce con gia-inviata e riporta lo stato a 'confermato' anche se il
+  // primo è andato a buon fine (phone.ts, send: fail(err, before)). Si corregge da solo al refresh successivo.
+  // it.fails finché non è corretto: quando passa, togliere .fails.
+  it.fails('T1 due send() contemporanei (doppio tocco su Invia): un solo trasferimento, stato finale inviata', async () => {
+    const w = world()
+    const r = await pairUp(w)
+    r.F.phone.confirmStation(r.paired.code)
+    r.P.ctl.down.add('*')
+    const res = await Promise.allSettled([r.F.phone.send('vis-qa-1'), r.F.phone.send('vis-qa-1')])
+    expect(res.filter((x) => x.status === 'fulfilled').length).toBe(1)
+    const rejected = res.find((x) => x.status === 'rejected') as PromiseRejectedResult | undefined
+    expect((rejected?.reason as Obj)?.code).toBe('gia-inviata')
+    expect(r.F.ctl.log.filter((e) => e.method === 'putTransfer' && !e.error).length).toBe(1)
+    expect(r.F.phone.state).toBe('inviata')
+    r.P.ctl.down.clear()
+    await w.until(() => last(r.P.states) === 'nota-pronta')
+    expect(last(r.P.states)).toBe('nota-pronta')
+  })
+
+  it('T2 revoca mentre l\'invio è in corso: alla fine nessuna nota ritirabile e il PC non mostra nulla', async () => {
+    const w = world()
+    const r = await pairUp(w)
+    r.F.phone.confirmStation(r.paired.code)
+    r.P.ctl.down.add('*')
+    await Promise.allSettled([r.F.phone.send('vis-qa-1'), r.F.phone.revoke()])
+    const st = await w.server.phone().phoneStatus(r.invite.sessionId)
+    expect(st === null || (st.revoked && st.pending === 0)).toBe(true)
+    r.P.ctl.down.clear()
+    await w.until(() => ['revocata', 'nota-pronta'].includes(last(r.P.states)!), 10_000)
+    expect(last(r.P.states)).toBe('revocata')
+  })
+})
+
+describe('QA4-K orologi non allineati', () => {
+  // DIFETTO QA4-D2 (basso, robustezza): il PC confronta la scadenza del server (expires_at) con il PROPRIO orologio.
+  // Un PC avanti di oltre 10 minuti passa subito a "scaduta" dopo l'abbinamento (pc.ts, pollInvites/tick).
+  // Proposta: scadenza locale = ora locale + (expires_at − ora del server) o al più SESSION_TTL_MS dall'abbinamento.
+  it.fails('K1 PC con l\'orologio avanti di 11 minuti: resta abbinato', async () => {
+    const w = world()
+    const ctl = newCtl()
+    const states: string[] = []
+    const pc = new api.PcReceiver({
+      remote: wrapRemote(api, w.server.pc(), ctl),
+      now: () => w.clock.now() + 11 * 60_000,
+      setTimer: w.timers.setTimer,
+      clearTimer: w.timers.clearTimer,
+    })
+    pc.subscribe((s: string) => states.push(s))
+    const { inviteText } = await pc.start('PC con orologio avanti')
+    const F = w.phone()
+    await F.phone.pair(F.phone.parseQr(inviteText))
+    await w.until(() => last(states) === 'abbinato', 6_000)
+    await w.timers.tick(4_000)
+    expect(last(states)).toBe('abbinato')
+  })
+
+  it('K2 PC con l\'orologio indietro di 11 minuti: abbinato (la scadenza la decide comunque il server)', async () => {
+    const w = world()
+    const states: string[] = []
+    const pc = new api.PcReceiver({
+      remote: wrapRemote(api, w.server.pc(), newCtl()),
+      now: () => w.clock.now() - 11 * 60_000,
+      setTimer: w.timers.setTimer,
+      clearTimer: w.timers.clearTimer,
+    })
+    pc.subscribe((s: string) => states.push(s))
+    const { inviteText } = await pc.start('PC indietro')
+    const F = w.phone()
+    await F.phone.pair(F.phone.parseQr(inviteText))
+    await w.until(() => last(states) === 'abbinato', 6_000)
+    expect(last(states)).toBe('abbinato')
+    await w.timers.tick(api.T.SESSION_TTL_MS + 5_000)
+    expect(['scaduta', 'revocata']).toContain(last(states))
   })
 })
 
