@@ -127,9 +127,11 @@ La prova tra due browser avvia da sola lo stack (porte 54371–54373), costruisc
   la impone il server (K1 ora è un test normale).
 - **D3** — risposta persa all'abbinamento: il nuovo tentativo riusa le stesse chiavi e, se la sessione esiste già ed è
   nostra e valida, prosegue con lo stesso codice del PC (N2 ora lo richiede).
-- **D4** — la pagina di prova passa lo stato dell'approvazione (`approvalStatus`) anche per le visite reali.
+- **D4 resta aperto di proposito sulla pagina di prova**: per calcolare `approvalStatus` serve leggere la seduta, e la
+  guardia degli import vieta a ogni pagina che invia a terzi di importare sedute o composer. La UI definitiva (Codex)
+  ha già il composer nella schermata In poltrona e deve passare `status` a `loadVisit` (contratto, F7b).
 
-### Difetti aperti al momento della revisione (gravità) — D1–D4 poi corretti, vedi sopra
+### Difetti aperti al momento della revisione (gravità) — D1–D3 poi corretti, vedi sopra
 - **D1 basso** — `phone.ts` `send`: due `send()` contemporanei (doppio tocco) → un solo trasferimento (giusto), ma
   il secondo fallisce con `gia-inviata` e riporta lo stato a `confermato` anche se la nota è partita; si corregge al
   `refresh` successivo (≤ 3 s nella pagina di prova, che disabilita comunque il pulsante). Test T1 (`it.fails`).
