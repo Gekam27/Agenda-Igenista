@@ -8,6 +8,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { approvedNoteHash } from '../../domain/chair/organize/approve'
 import { PcPage } from '../../pc/PcPage'
+import type { TransferRemote } from '../remote'
 import { loadQa, type QaApi } from './adapter'
 import { CLINICAL, PERSONAL, World, newCtl, wrapRemote, type Hasher } from './harness'
 
@@ -52,7 +53,7 @@ async function step(w: World, ms = 2_000) {
 async function waitUntil(w: World, pred: () => boolean, max = 30) {
   for (let i = 0; i < max && !pred(); i++) {
     await act(async () => {
-      await new Promise((r) => setImmediate(r))
+      await Promise.resolve()
     })
     await step(w, 1_000)
   }
@@ -64,7 +65,7 @@ const hasNoteText = () => NOTE_LINES.some((l) => html().includes(l))
 
 async function toNoteReady(w: World) {
   const pcCtl = newCtl()
-  render(<PcPage remote={wrapRemote(api, w.server.pc(), pcCtl)} now={() => w.clock.now()} />)
+  render(<PcPage remote={wrapRemote(api, w.server.pc(), pcCtl) as unknown as TransferRemote} now={() => w.clock.now()} />)
   fireEvent.click(screen.getByRole('button', { name: 'Mostra il codice QR' }))
   await waitUntil(w, () => !!screen.queryByTestId('invito'))
   const invite = screen.getByTestId('invito').textContent!.trim()
@@ -143,7 +144,7 @@ describe('QA4-D pagina PC (DOM)', () => {
   it('D5 revoca dal telefono prima del ritiro: il PC non mostra nulla e lo dice', async () => {
     const w = new World(api, hash)
     const pcCtl = newCtl()
-    render(<PcPage remote={wrapRemote(api, w.server.pc(), pcCtl)} now={() => w.clock.now()} />)
+    render(<PcPage remote={wrapRemote(api, w.server.pc(), pcCtl) as unknown as TransferRemote} now={() => w.clock.now()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Mostra il codice QR' }))
     await waitUntil(w, () => !!screen.queryByTestId('invito'))
     const F = w.phone()
@@ -173,7 +174,7 @@ describe('QA4-D pagina PC (DOM)', () => {
   it('D7 smontaggio della pagina: niente timer di polling che restano attivi', async () => {
     const w = new World(api, hash)
     const pcCtl = newCtl()
-    const { unmount } = render(<PcPage remote={wrapRemote(api, w.server.pc(), pcCtl)} now={() => w.clock.now()} />)
+    const { unmount } = render(<PcPage remote={wrapRemote(api, w.server.pc(), pcCtl) as unknown as TransferRemote} now={() => w.clock.now()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Mostra il codice QR' }))
     await waitUntil(w, () => !!screen.queryByTestId('invito'))
     unmount()
