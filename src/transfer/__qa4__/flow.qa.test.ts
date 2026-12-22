@@ -10,6 +10,8 @@ import {
   CLINICAL,
   PERSONAL,
   World,
+  b64uDecode,
+  b64uEncode,
   errCode,
   last,
   pairUp,
@@ -196,6 +198,18 @@ describe('QA4-F flusso', () => {
       await w.timers.tick(10_000)
       expect(P.pc.code).toBeUndefined()
     } else expect(code).toBe('qr-scaduto')
+  })
+
+  it('F16 invito con punto fuori dalla curva P-256: l\'abbinamento lo rifiuta (qr-non-valido), nessuna sessione', async () => {
+    const w = world()
+    const P = w.pc()
+    const { inviteText } = await P.pc.start('Poltrona QA')
+    const b = b64uDecode(inviteText.slice(5))
+    for (let i = 17; i < 81; i++) b[i] = 0x11
+    const F = w.phone()
+    const code = await errCode(async () => F.phone.pair(F.phone.parseQr('AIP1.' + b64uEncode(b))))
+    expect(code).toBe('qr-non-valido')
+    expect(F.ctl.log.some((e) => e.method === 'createSession')).toBe(false)
   })
 
   it('F15 il PC fa polling ogni ~2 s (non più spesso)', async () => {

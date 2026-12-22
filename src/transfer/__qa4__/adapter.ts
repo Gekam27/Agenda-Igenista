@@ -87,27 +87,28 @@ export async function loadQa(): Promise<QaApi> {
     MAX_CIPHERTEXT: must(pick('MAX_CIPHERTEXT'), 'MAX_CIPHERTEXT'),
     TransferError: must(pick('TransferError'), 'TransferError'),
   }
+  // A5 (verificata all'unione): FakeTransferServer(now) con client({ id, aal }) per il telefono e client() anonimo
+  // per il PC.
   const makeServer = (clock: Clock): QaServer => {
     const f = must(fake, 'fakeRemote.ts')
-    const Ctor = f.FakeTransferServer ?? f.FakeServer ?? f.FakeTransferRemote ?? f.FakeRemote
-    const factory = f.createFakeServer ?? f.createFakeRemote ?? f.createFakeTransferRemote
-    const raw: Obj = factory ? factory({ now: () => clock.now() }) : new (must(Ctor, 'Fake remoto'))({ now: () => clock.now() })
-    const phoneFor = (user = 'utente-a'): Obj => {
-      for (const k of ['phone', 'asUser', 'forUser', 'remoteFor', 'as']) if (typeof raw[k] === 'function') return raw[k](user)
-      return raw
+    const raw: Obj = new (must(f.FakeTransferServer, 'FakeTransferServer'))(() => clock.now())
+    return {
+      phone: (user = 'utente-a') => raw.client({ id: user, aal: 'aal2' }),
+      pc: () => raw.client(),
+      raw,
     }
-    const pcFor = (): Obj => {
-      for (const k of ['pc', 'anon', 'asAnon', 'forPc']) if (typeof raw[k] === 'function') return raw[k]()
-      return raw
-    }
-    return { phone: phoneFor, pc: pcFor, raw }
   }
   cached = {
     T,
     crypto: must(crypto, 'crypto.ts'),
-    buildTransferPayload: must(payload?.buildTransferPayload, 'buildTransferPayload'),
-    PhoneTransfer: must(phone?.PhoneTransfer, 'PhoneTransfer'),
-    PcReceiver: must(pc?.PcReceiver, 'PcReceiver'),
+    // Moduli che possono arrivare più tardi: l'errore scatta solo nello scenario che li usa.
+    buildTransferPayload: (i: Obj) => must(payload?.buildTransferPayload, 'buildTransferPayload')(i),
+    get PhoneTransfer() {
+      return must(phone?.PhoneTransfer, 'PhoneTransfer')
+    },
+    get PcReceiver() {
+      return must(pc?.PcReceiver, 'PcReceiver')
+    },
     makeServer,
     currentInvite: (p) => p.inviteText ?? p.invite?.inviteText ?? p.currentInvite,
   }
