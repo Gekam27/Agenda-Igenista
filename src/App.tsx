@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { store, vault } from './data'
 import { ensureDefaultTreatments } from './domain/seed'
@@ -28,6 +28,9 @@ import { DeadlinesPage, DocsPage, EcmPage, Work } from './pages/Work'
 import { ToastProvider } from './ui/Feedback'
 import { useUnlocked } from './ui/hooks'
 import { TabBar } from './ui/TabBar'
+
+// Prova tecnica del trasferimento al PC (In poltrona, Fase 4): caricata solo quando serve.
+const InviaPcProva = lazy(() => import('./pages/InviaPcProva').then((m) => ({ default: m.InviaPcProva })))
 
 function ScrollTop() {
   const { pathname } = useLocation()
@@ -109,6 +112,7 @@ function Gate() {
         <Route path="/richiami" element={<Recalls />} />
         <Route path="/impostazioni" element={<Settings />} />
         <Route path="/esporta-ai" element={<AiExport />} />
+        <Route path="/prova/invia-pc" element={<Suspense fallback={null}><InviaPcProva /></Suspense>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       {!pathname.endsWith('/vista') && <TabBar />}
