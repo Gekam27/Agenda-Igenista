@@ -29,6 +29,7 @@ export const KNOWN_CHAIR_FILES: readonly string[] = [
   '/src/domain/chair/session.ts',
   '/src/domain/chair/manager.ts',
   '/src/domain/chair/drafts.ts',
+  '/src/domain/chair/persistence.ts',
   '/src/domain/chair/dictation.ts',
   '/src/domain/chair/testing/fakeRecognizer.ts',
   '/src/domain/chair/testing/importGuard.ts',
