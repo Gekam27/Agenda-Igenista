@@ -5,7 +5,7 @@ Fase 1 = **motore degli appunti** + **motore di dettatura** + correzione C9/C10,
 
 ## Fuori dalla Fase 1 (non anticipare)
 - Persistenza in Dexie, nuova versione v8, recupero dopo chiusura, esclusione dal backup: **Fase 2**. In Fase 1 lo stato vive in memoria dietro l'interfaccia `ChairRepository`, con un'implementazione in memoria; la Fase 2 aggiungerà quella Dexie senza cambiare le API.
-- Bozza, riordino L1 v2, approvazione, `ApprovedNote`: Fase 3. In Fase 1 esiste solo `joinedText(session)` (testo degli appunti attivi in ordine, per l'attuale `Visit.notes` e "Sistema le note").
+- Bozza, riordino L1 v2, approvazione, `ApprovedNote`: Fase 3. In Fase 1 esiste solo `joinedText(session)` (testo degli appunti attivi **clinici** in ordine, per l'attuale `Visit.notes` e "Sistema le note"; vedi "Visibilità").
 - Trasferimento al PC: Fase 4.
 - Nessun servizio a pagamento, nessuna API AI, nessuna modifica a Supabase, `min_protocol`, `LEGACY_BLOB_WRITE`.
 
@@ -35,6 +35,7 @@ interface ChairSegment {
   versions: { text: string; source: SegmentSource; engine?: EngineId; processing: Processing; at: number; reason: 'creato' | 'modificato' | 'ridettato' | 'annullato' | 'ripristinato' }[]  // cronologia, la prima = creazione; non si accorcia mai
   createdAt: number; updatedAt: number
   deleted: boolean            // cestino fino alla chiusura della seduta
+  visibility: 'clinico' | 'personale'   // vedi "Visibilità"; ogni versione porta anche la sua `visibility`
 }
 interface ChairSession {
   visitId: string; patientId: string
@@ -57,6 +58,55 @@ Regole:
 `ChairSessionManager` (API in §9.1 del documento di architettura, nome `store.chair.*` in futuro):
 `start(visitId, patientId)` (crea o riprende), `get(visitId)`, `segments.add/update/redictate/remove/restore/reorder`, `pause/resume/close`, `undo/redo`, `joinedText`, `subscribe(visitId, listener)`.
 **Instradamento dettatura:** `beginDictation(visitId, patientId) → runId` lega la corsa alla seduta; `deliverDictation(result)` mette il risultato nella seduta del suo `runId`, **mai** in quella aperta al momento; `runId` sconosciuto → `corsa-sconosciuta`; seduta in pausa o chiusa → il risultato non va perso: torna come rifiuto con il testo, da proporre alla UI. Una sola corsa attiva per volta: `beginDictation` su un'altra seduta chiude la corsa precedente (i risultati in ritardo della vecchia corsa vanno comunque alla vecchia seduta).
+
+## Visibilità degli appunti ("Clinico" / "Solo personale")
+
+Decisione di Mario (22/12/2026): **gli appunti classificati "Solo personale" sono SEMPRE esclusi dalla
+documentazione destinata allo studio e al paziente.** La regola vive nel dominio (`src/domain/chair/session.ts`),
+non nell'interfaccia.
+
+- `type Visibility = 'clinico' | 'personale'` (`types.ts`). `ChairSegment.visibility`, predefinito `'clinico'`;
+  `NewSegmentInput.visibility?`. Ogni `SegmentVersion` porta la `visibility` valida da quella versione in poi.
+- **Riclassificazione:** `setSegmentVisibility(session, ref, id, visibility, now)` / `manager.segments.setVisibility(ref, id, visibility)`.
+  Annullabile (operazione `riclassificazione`), stessa visibilità = nessun effetto (`next === prev`), versione
+  `reason: 'riclassificato'` in `versions` (testo invariato). Ammessa in pausa e sugli appunti nel cestino; in seduta
+  chiusa → `seduta-chiusa`.
+- **Correzioni:** `editSegment`/`redictateSegment` conservano la visibilità dell'appunto. **Annulla/ripristina:**
+  annullare una modifica/ridettatura riporta il testo e NON tocca la visibilità; annullare una riclassificazione
+  riporta esattamente la visibilità precedente (versione `annullato`/`ripristinato` con la visibilità risultante).
+- **Doppia pressione:** `addSegment` con stesso id e contenuto ma visibilità diversa → `id-duplicato` (mai perdere
+  in silenzio l'intenzione "personale").
+- **Valori sconosciuti:** rifiutati in ingresso (`Error`, errore di programmazione); in uscita tutto ciò che non è
+  esattamente `'clinico'` (anche un campo mancante) è trattato come personale: si sbaglia dalla parte della riservatezza.
+- **Dettatura:** `beginDictation(visitId, patientId, { visibility? })` e `beginDictationSync(…, { visibility? })`:
+  la corsa porta la visibilità (predefinito `'clinico'`) e ogni risultato consegnato, anche in ritardo, la eredita.
+  `DictationRun.visibility` la espone.
+
+**Composizione (⚠️ cambia il significato di `joinedText`):**
+
+| Funzione | Contenuto | Uso |
+|---|---|---|
+| `joinedText(session)` / `manager.joinedText(visitId)` | **solo clinici** attivi, uno per riga | come prima, ora senza personali |
+| `notesForVisit(session)` / `manager.notesForVisit(visitId)` | = `forThirdParties(session).text` | **l'unico** modo di comporre `Visit.notes` dalla seduta |
+| `forThirdParties(session)` / `manager.forThirdParties(visitId)` | `{ visitId, patientId, segments: {id, seq, text}[], text }`, congelato, solo clinici attivi, **senza** `versions`/`rawText`/provenienza | **guardia unica** verso terzi |
+| `clinicalSegments(session)` / `personalSegments(session)` | appunti attivi per visibilità | UI locale |
+| `personalText(session)` / `manager.personalText(visitId)` | solo personali | **solo** per mostrarli separati nella seduta |
+
+**Regola per ogni uscita futura:** `Visit.notes`, riepilogo paziente, PDF e stampa per terzi, esportazioni AI, MCP,
+trasferimento telefono-PC (Fase 4), link condivisi devono essere alimentati **soltanto** da `forThirdParties` /
+`notesForVisit`. `forThirdParties` non porta la cronologia perché le versioni di un appunto possono contenere testo
+scritto quando era personale. Gli appunti personali restano nella seduta locale e, in Fase 3, in "Promemoria
+personali", che non viene mai esportato.
+
+Prove (`src/domain/chair/visibility.test.ts`): composizione, riclassificazione, correzioni, cronologia,
+annulla/ripristina, dettatura personale, proprietà con 6 semi × 400 passi casuali (aggiunte, modifiche,
+ridettature, riclassificazioni, annulla, ripristina, cestino, riordino, pausa) in cui un marcatore presente solo
+negli appunti personali non compare mai in `joinedText`/`notesForVisit`/`forThirdParties` a nessun passo; export AI
+alimentato da `notesForVisit`; **guardia sugli import**: fuori da `src/domain/chair` nessun file (app e `mcp/src`)
+importa `session`/`manager` o nomina `ChairSegment`/`ChairSession`/`personalText`/`personalSegments`, salvo
+l'elenco `ALLOWED` del test (oggi vuoto), e i moduli di esportazione (`aiExport`, `brief`, `giornale`, `recap`,
+`src/share/*`, `mcp/src/*`) non importano nulla da `domain/chair`. Oggi nessun file dell'app scrive gli appunti della
+seduta in `Visit.notes` o in un'esportazione: la guardia impedisce che succeda senza passare dal dominio.
 
 ## Motore di dettatura (Agente 2)
 
@@ -222,10 +272,8 @@ I `message` di `ChairError` e di `DeliveryOutcome` (es. "La seduta è in pausa."
 il testo va riproposto.") sono **tecnici**, non pensati per l'utente: la UI scelga il testo dal `code`.
 
 ### Decisioni aperte (NON implementate) e note per l'integrazione
-- **(a) Categoria/visibilità degli appunti — decisione di Mario prima che Codex integri.** `ChairSegment` non ha
-  categoria né visibilità. Una nota "Solo personale" dettata o scritta come appunto finirebbe in `joinedText` e
-  quindi in `Visit.notes`. Finché non si decide (campo nel modello, seduta separata, o esclusione in UI), la UI non
-  deve offrire appunti "Solo personale" dentro la seduta.
+- **(a) Visibilità degli appunti — DECISA e implementata** (vedi "Visibilità degli appunti"). La categoria
+  clinica (prestazioni, osservazioni…) resta della Fase 3.
 - **(c) Pausa e frasi successive.** `pause()` consegna l'intermedio (incompleto); un risultato arrivato dopo la
   ripresa apre un **nuovo** appunto. Unire i frammenti di una stessa frase è una scelta di UI o della Fase 2/3.
 - **(d) "Annulla ultimo" (ultimo appunto dettato) usa `segments.remove(ref, lastId)`, non `undo()`:** `undo`
@@ -238,3 +286,21 @@ il testo va riproposto.") sono **tecnici**, non pensati per l'utente: la UI scel
 - **Da verificare su iPhone reale:** il limite di 5 riavvii automatici in 10 s (Safari chiude l'ascolto dopo il
   silenzio con tempi propri: il limite potrebbe scattare durante pause normali di lavoro), e il punto 1 sopra.
 
+### Visibilità — modifiche al contratto §9 e istruzioni per Codex
+1. **Nuovi campi:** `ChairSegment.visibility`, `SegmentVersion.visibility`, `VersionReason` + `'riclassificato'`,
+   `ChairOp` + `{ kind: 'riclassificazione', before, after }`, `DictationRun.visibility`, tipo `DictationRunOptions`.
+2. **Nuove API:** `manager.segments.setVisibility(ref, id, 'clinico' | 'personale')`, `manager.notesForVisit(visitId)`,
+   `manager.forThirdParties(visitId)`, `manager.personalText(visitId)`; pure `setSegmentVisibility`, `isClinical`,
+   `clinicalSegments`, `personalSegments`, `personalText`, `forThirdParties`, `notesForVisit`; tipi
+   `ThirdPartyView`, `ThirdPartySegment`.
+3. **Cambiato:** `joinedText` ora esclude i personali.
+4. **Come collegare la UI:**
+   - Scrivere un promemoria personale: `segments.add(ref, { text, source: 'tastiera', visibility: 'personale' })`.
+   - Pulsante "Detta promemoria personale": `const runId = m.beginDictationSync(visitId, patientId, { visibility: 'personale' })`
+     nel tocco, poi `controller.start({ runId, engine })` come per la dettatura normale.
+   - Segnare/riportare un appunto: `segments.setVisibility(ref, id, 'personale' | 'clinico')` (annullabile con `undo(ref)`).
+   - Mostrare i personali **separati** dagli appunti clinici (`personalSegments(session)` / `clinicalSegments(session)`),
+     con un'indicazione chiara "Solo personale"; mai mescolati nell'anteprima della nota per lo studio.
+   - Per salvare in `Visit.notes` usare **solo** `notesForVisit` (o `forThirdParties(...).text`), mai `activeSegments`
+     né `personalText`. La schermata "In poltrona" che importa `session`/`manager` va aggiunta all'elenco `ALLOWED` in
+     `src/domain/chair/visibility.test.ts`; un modulo di esportazione non va mai aggiunto lì.

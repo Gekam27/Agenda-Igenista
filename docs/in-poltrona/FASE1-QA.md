@@ -203,3 +203,26 @@ prova a modello 10.000 operazioni ~1,7 s; 50 appunti dettati tramite controller 
 - Posizione dopo "ripristina": quella che l'appunto aveva (o in fondo), Agente 1 punto 8.
 - `add` con id esistente e contenuto diverso: `id-duplicato`, l'originale resta.
 
+## Visibilità degli appunti (22/12/2026, decisione di Mario)
+
+Regola: gli appunti "Solo personale" non compaiono mai nella documentazione per studio e paziente. Prove in
+`src/domain/chair/visibility.test.ts` (20 casi, dati sintetici):
+
+| Area | Cosa si verifica |
+|---|---|
+| Composizione | `joinedText`, `notesForVisit`, `forThirdParties` solo clinici; `personalText` solo personali; `forThirdParties` congelato e senza cronologia/provenienza |
+| Riclassificazione | annullabile, idempotente, versione `riclassificato`, ammessa in pausa e nel cestino; errori `seduta-chiusa`, `paziente-diverso`, `appunto-inesistente` |
+| Correzioni | modifica e ridettatura conservano `personale` anche nelle nuove versioni; annullarle non cambia la visibilità |
+| Cronologia | un appunto riclassificato personale non fa uscire neppure le versioni cliniche precedenti |
+| Valori non validi | rifiutati in ingresso; campo mancante/ignoto trattato come personale (fail closed) |
+| Doppia pressione | stesso id con visibilità diversa → `id-duplicato` |
+| Dettatura | corsa `personale` (anche `beginDictationSync`), risultati in ritardo ereditano la visibilità, predefinito clinico |
+| Proprietà | 6 semi × 400 passi casuali: marcatore personale mai in uscita a nessun passo; l'ultima versione porta sempre la visibilità corrente |
+| Esportazioni | `Visit.notes` da `notesForVisit` → `visitText` (export AI) senza personali |
+| Guardia import | nessun file fuori da `src/domain/chair` (app e `mcp/src`) importa `session`/`manager` o usa le API degli appunti; i moduli di esportazione non importano `domain/chair` |
+
+Validazione della prova: con `clinicalSegments` alterato per includere i personali, 14 casi su 20 falliscono
+(incluse tutte le proprietà casuali). Verificato solo in simulazione (Node/Vitest), nessun dispositivo fisico.
+Limite: PDF, link condivisi, MCP e trasferimento al PC oggi non leggono la seduta; l'isolamento è garantito dalla
+guardia sugli import, non da un percorso reale end-to-end (che arriverà con l'integrazione di Codex e la Fase 4).
+

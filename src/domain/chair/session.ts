@@ -12,7 +12,7 @@
  *
  * Nessun tipo DOM: questo file compila anche con tsconfig.sw.
  */
-import { ChairError, type EngineId, type Processing, type SegmentSource } from './types'
+import { ChairError, type EngineId, type Processing, type SegmentSource, type Visibility } from './types'
 
 /** Numero massimo di operazioni conservate in ciascuna pila (annulla / ripristina). */
 export const UNDO_LIMIT = 200
@@ -20,9 +20,10 @@ export const UNDO_LIMIT = 200
 /**
  * Perché è nata una versione del testo di un appunto.
  * 'annullato' / 'ripristinato': il testo è tornato a una versione precedente (undo) o successiva (redo) di
- * una modifica o ridettatura; la cronologia non si accorcia mai (revisione finale #4).
+ * una modifica, ridettatura o riclassificazione; la cronologia non si accorcia mai (revisione finale #4).
+ * 'riclassificato': è cambiata solo la visibilità (clinico ⇄ personale), il testo è lo stesso.
  */
-export type VersionReason = 'creato' | 'modificato' | 'ridettato' | 'annullato' | 'ripristinato'
+export type VersionReason = 'creato' | 'modificato' | 'ridettato' | 'riclassificato' | 'annullato' | 'ripristinato'
 
 /** Una versione del testo di un appunto, con la sua provenienza. La prima è sempre la creazione. */
 export interface SegmentVersion {
@@ -33,6 +34,8 @@ export interface SegmentVersion {
   /** ms epoch. */
   at: number
   reason: VersionReason
+  /** Visibilità dell'appunto DA questa versione in poi: la cronologia mostra ogni riclassificazione. */
+  visibility: Visibility
 }
 
 /**
@@ -61,6 +64,12 @@ export interface ChairSegment {
   updatedAt: number
   /** Cestino: l'appunto resta nella seduta e si può ripristinare finché la seduta non è chiusa. */
   deleted: boolean
+  /**
+   * 'clinico' (predefinito) o 'personale' ("Solo personale"). Un appunto personale NON entra mai in
+   * {@link joinedText}, {@link notesForVisit}, {@link forThirdParties}. Modifiche e ridettature la conservano;
+   * si cambia solo con {@link setSegmentVisibility} (annullabile).
+   */
+  visibility: Visibility
 }
 
 /** Stato della seduta. */
@@ -73,6 +82,7 @@ export type SessionStatus = 'attiva' | 'in-pausa' | 'chiusa'
 export type ChairOp =
   | { kind: 'aggiunta'; at: number; segment: ChairSegment }
   | { kind: 'modifica' | 'ridettatura'; at: number; before: ChairSegment; after: ChairSegment }
+  | { kind: 'riclassificazione'; at: number; before: ChairSegment; after: ChairSegment }
   | {
       kind: 'cancellazione' | 'ripristino'
       at: number
@@ -120,6 +130,8 @@ export interface NewSegmentInput {
   processing?: Processing
   /** Predefinito false. */
   incomplete?: boolean
+  /** Predefinito 'clinico'. 'personale' = "Solo personale", mai nella documentazione per studio e paziente. */
+  visibility?: Visibility
 }
 
 /** Dati di una modifica a mano. */
@@ -161,14 +173,78 @@ export function activeSegments(session: ChairSession): ChairSegment[] {
   return session.segments.filter((s) => !s.deleted).sort((a, b) => a.seq - b.seq)
 }
 
+/** true solo per gli appunti esplicitamente clinici. Ogni altro valore (anche mancante) conta come personale. */
+export function isClinical(segment: Pick<ChairSegment, 'visibility'>): boolean {
+  return segment.visibility === 'clinico'
+}
+
+/** Appunti attivi CLINICI ordinati per `seq` (esclusi i personali e i cancellati). */
+export function clinicalSegments(session: ChairSession): ChairSegment[] {
+  return activeSegments(session).filter(isClinical)
+}
+
+/** Appunti attivi PERSONALI ("Solo personale") ordinati per `seq`. Solo per la UI locale: mai verso terzi. */
+export function personalSegments(session: ChairSession): ChairSegment[] {
+  return activeSegments(session).filter((s) => !isClinical(s))
+}
+
 /**
- * Testo degli appunti attivi in ordine, uno per riga (`\n`). Non mostra la provenienza.
- * È il testo da passare all'attuale `Visit.notes` / "Sistema le note".
+ * ⚠️ SOLO APPUNTI CLINICI. Testo degli appunti attivi **clinici** in ordine, uno per riga (`\n`).
+ * Gli appunti "Solo personale" sono SEMPRE esclusi (decisione di Mario), come i cancellati.
+ * Non mostra la provenienza. Equivale a `forThirdParties(session).text` e a {@link notesForVisit}.
  */
 export function joinedText(session: ChairSession): string {
-  return activeSegments(session)
+  return clinicalSegments(session)
     .map((s) => s.text)
     .join('\n')
+}
+
+/**
+ * Testo degli appunti attivi PERSONALI, uno per riga. Solo per mostrarli separati nella seduta locale
+ * (in futuro "Promemoria personali"). NON passarlo MAI a Visit.notes, riepiloghi, PDF, AI, MCP, link, PC.
+ */
+export function personalText(session: ChairSession): string {
+  return personalSegments(session)
+    .map((s) => s.text)
+    .join('\n')
+}
+
+/** Un appunto come può uscire verso terzi: solo testo corrente, nessuna cronologia né provenienza. */
+export interface ThirdPartySegment {
+  readonly id: string
+  readonly seq: number
+  readonly text: string
+}
+
+/** Vista della seduta destinata a studio e paziente: contiene SOLO appunti clinici attivi. */
+export interface ThirdPartyView {
+  readonly visitId: string
+  readonly patientId: string
+  readonly segments: readonly ThirdPartySegment[]
+  /** Testo clinico, uno per riga (= {@link joinedText}). */
+  readonly text: string
+}
+
+/**
+ * GUARDIA UNICA verso terzi. Ogni uscita della seduta destinata allo studio o al paziente — `Visit.notes`,
+ * riepilogo paziente, PDF e stampa, esportazioni AI, MCP, trasferimento telefono-PC, link condivisi — DEVE
+ * essere alimentata soltanto da qui (o da {@link notesForVisit}, che la usa).
+ * Contiene solo appunti attivi con visibilità 'clinico'; niente `versions`/`rawText` (la cronologia di un appunto
+ * può contenere testo scritto quando era personale) e niente provenienza. Il risultato è congelato.
+ */
+export function forThirdParties(session: ChairSession): ThirdPartyView {
+  const segments = clinicalSegments(session).map((s) => Object.freeze({ id: s.id, seq: s.seq, text: s.text }))
+  return Object.freeze({
+    visitId: session.visitId,
+    patientId: session.patientId,
+    segments: Object.freeze(segments),
+    text: segments.map((s) => s.text).join('\n'),
+  })
+}
+
+/** Il testo da scrivere in `Visit.notes` partendo dalla seduta: solo clinico (= `forThirdParties(session).text`). */
+export function notesForVisit(session: ChairSession): string {
+  return forThirdParties(session).text
 }
 
 /** true se almeno una versione del testo dell'appunto è passata da un server (invariante UI 8 del §9.2). */
@@ -224,6 +300,13 @@ function cleanText(text: string): string {
   const t = typeof text === 'string' ? text.trim() : ''
   if (!t) throw new ChairError('testo-vuoto', 'Un appunto non può essere vuoto.')
   return t
+}
+
+/** Visibilità richiesta → valore valido. Mancante = 'clinico'; valore sconosciuto = errore di programmazione. */
+function visibilityOf(v: Visibility | undefined): Visibility {
+  if (v === undefined || v === 'clinico') return 'clinico'
+  if (v === 'personale') return 'personale'
+  throw new Error(`Visibilità non valida: ${String(v)}`)
 }
 
 /** L'orologio del telefono può tornare indietro: i tempi della seduta non scendono mai. */
@@ -292,13 +375,15 @@ export function addSegment(session: ChairSession, ref: SessionRef, input: NewSeg
     const same =
       existing.rawText === input.text &&
       existing.versions[0].source === input.source &&
-      existing.versions[0].engine === input.engine
+      existing.versions[0].engine === input.engine &&
+      existing.versions[0].visibility === visibilityOf(input.visibility)
     if (same) return session
     throw new ChairError('id-duplicato', `Esiste già un appunto ${input.id} con un altro contenuto.`)
   }
   const text = cleanText(input.text)
   const at = clock(session, now)
   const processing = input.processing ?? defaultProcessing(input.source)
+  const visibility = visibilityOf(input.visibility)
   const segment: ChairSegment = {
     id: input.id,
     visitId: session.visitId,
@@ -311,11 +396,12 @@ export function addSegment(session: ChairSession, ref: SessionRef, input: NewSeg
     text,
     incomplete: input.incomplete === true,
     versions: [
-      { text, source: input.source, ...(input.engine ? { engine: input.engine } : {}), processing, at, reason: 'creato' },
+      { text, source: input.source, ...(input.engine ? { engine: input.engine } : {}), processing, at, reason: 'creato', visibility },
     ],
     createdAt: at,
     updatedAt: at,
     deleted: false,
+    visibility,
   }
   return commit(session, [...session.segments, segment], { kind: 'aggiunta', at, segment }, at)
 }
@@ -353,7 +439,7 @@ export function editSegment(
     source,
     processing,
     incomplete: false,
-    versions: [...before.versions, { text, source, processing, at, reason: 'modificato' }],
+    versions: [...before.versions, { text, source, processing, at, reason: 'modificato', visibility: before.visibility }],
     updatedAt: at,
   }
   delete after.engine
@@ -398,13 +484,63 @@ export function redictateSegment(
     incomplete,
     versions: [
       ...before.versions,
-      { text, source: input.source, ...(input.engine ? { engine: input.engine } : {}), processing, at, reason: 'ridettato' },
+      {
+        text,
+        source: input.source,
+        ...(input.engine ? { engine: input.engine } : {}),
+        processing,
+        at,
+        reason: 'ridettato',
+        visibility: before.visibility,
+      },
     ],
     updatedAt: at,
   }
   if (input.engine) after.engine = input.engine
   else delete after.engine
   return commit(session, replaceSegment(session.segments, after), { kind: 'ridettatura', at, before, after }, at)
+}
+
+/**
+ * Riclassifica un appunto: 'clinico' ⇄ 'personale' ("Solo personale"). Il testo non cambia; la cronologia riceve
+ * una versione 'riclassificato' con la nuova visibilità. Annullabile. Stessa visibilità: nessun effetto.
+ * Consentita anche in pausa e sugli appunti nel cestino (è un comando manuale).
+ * @throws ChairError seduta-inesistente | paziente-diverso | seduta-chiusa | appunto-inesistente
+ * @throws Error se `visibility` non è 'clinico' | 'personale'
+ */
+export function setSegmentVisibility(
+  session: ChairSession,
+  ref: SessionRef,
+  id: string,
+  visibility: Visibility,
+  now: number,
+): ChairSession {
+  assertRef(session, ref)
+  assertWritable(session)
+  const before = requireSegment(session, id)
+  visibilityOf(visibility) // valida: un valore sconosciuto è un errore di programmazione
+  if (before.visibility === visibility) return session
+  const at = clock(session, now)
+  const after: ChairSegment = {
+    ...before,
+    visibility,
+    versions: [...before.versions, versionOf(before, 'riclassificato', at, visibility)],
+    updatedAt: at,
+  }
+  return commit(session, replaceSegment(session.segments, after), { kind: 'riclassificazione', at, before, after }, at)
+}
+
+/** Nuova versione con il testo/provenienza correnti di `seg`. */
+function versionOf(seg: ChairSegment, reason: VersionReason, at: number, visibility: Visibility): SegmentVersion {
+  return {
+    text: seg.text,
+    source: seg.source,
+    ...(seg.engine ? { engine: seg.engine } : {}),
+    processing: seg.processing,
+    at,
+    reason,
+    visibility,
+  }
 }
 
 /**
@@ -501,6 +637,8 @@ export function closeSession(session: ChairSession, ref: SessionRef, now: number
 /**
  * Riporta il TESTO corrente di un appunto a quello di `target` (undo/redo di modifica o ridettatura) partendo
  * dall'appunto com'è ORA: la cronologia `versions` si allunga (voce 'annullato'/'ripristinato'), mai si accorcia.
+ * La visibilità NON cambia (è dell'appunto, non del testo): la riporta indietro solo l'annullamento di una
+ * riclassificazione ({@link revertVisibility}).
  */
 function revertText(cur: ChairSegment, target: ChairSegment, reason: 'annullato' | 'ripristinato', at: number): ChairSegment {
   const changed =
@@ -521,6 +659,7 @@ function revertText(cur: ChairSegment, target: ChairSegment, reason: 'annullato'
             processing: target.processing,
             at,
             reason,
+            visibility: cur.visibility,
           },
         ]
       : cur.versions,
@@ -529,6 +668,17 @@ function revertText(cur: ChairSegment, target: ChairSegment, reason: 'annullato'
   if (target.engine) next.engine = target.engine
   else delete next.engine
   return next
+}
+
+/** Undo/redo di una riclassificazione: riporta la visibilità a quella di `target`, aggiungendo una versione. */
+function revertVisibility(cur: ChairSegment, target: ChairSegment, reason: 'annullato' | 'ripristinato', at: number): ChairSegment {
+  if (cur.visibility === target.visibility) return cur
+  return {
+    ...cur,
+    visibility: target.visibility,
+    versions: [...cur.versions, versionOf(cur, reason, at, target.visibility)],
+    updatedAt: at,
+  }
 }
 
 /** Cambia solo cestino/posizione dell'appunto corrente (la cronologia resta quella attuale). */
@@ -561,6 +711,14 @@ function applyOp(segments: ChairSegment[], op: ChairOp, dir: 'undo' | 'redo', at
         dir === 'undo' ? revertText(cur, op.before, 'annullato', at) : revertText(cur, op.after, 'ripristinato', at),
       )
     }
+    case 'riclassificazione': {
+      const cur = segments.find((s) => s.id === op.before.id)
+      if (!cur) return segments
+      return replaceSegment(
+        segments,
+        dir === 'undo' ? revertVisibility(cur, op.before, 'annullato', at) : revertVisibility(cur, op.after, 'ripristinato', at),
+      )
+    }
     case 'cancellazione':
     case 'ripristino': {
       const target = dir === 'undo' ? op.before : op.after
@@ -572,7 +730,8 @@ function applyOp(segments: ChairSegment[], op: ChairOp, dir: 'undo' | 'redo', at
 }
 
 /**
- * Annulla l'ultima operazione sugli appunti (aggiunta, modifica, ridettatura, cancellazione, ripristino, riordino).
+ * Annulla l'ultima operazione sugli appunti (aggiunta, modifica, ridettatura, riclassificazione, cancellazione,
+ * ripristino, riordino).
  * Consentito anche in pausa. Nessun testo viene distrutto (revisione finale #4): annullare un'aggiunta sposta
  * l'appunto nel cestino (ripristinabile con {@link restoreSegment} o con redo); annullare una modifica o una
  * ridettatura riporta il testo precedente aggiungendo una versione 'annullato' (`versions` non si accorcia).

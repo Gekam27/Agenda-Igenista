@@ -12,6 +12,18 @@
 /** Da dove arriva il testo di un appunto. 'tastiera' comprende il microfono della tastiera: l'app non li distingue. */
 export type SegmentSource = 'voce-locale' | 'voce-online' | 'tastiera' | 'frase-rapida'
 
+/**
+ * Visibilità di un appunto (decisione di Mario, 22/12/2026).
+ * - 'clinico': appunto clinico, può finire nella documentazione per lo studio e per il paziente;
+ * - 'personale': "Solo personale" — promemoria dell'igienista. NON deve MAI comparire nella documentazione
+ *   destinata allo studio o al paziente (Visit.notes, riepilogo paziente, PDF/stampa, esportazioni AI, MCP,
+ *   trasferimento telefono-PC, link condivisi). Resta solo nella seduta locale (e in futuro in
+ *   "Promemoria personali", mai esportati).
+ * La regola vale nel DOMINIO: ogni uscita verso terzi passa da `forThirdParties` (session.ts).
+ * Qualunque valore diverso da 'clinico' è trattato come 'personale' (si sbaglia dalla parte della riservatezza).
+ */
+export type Visibility = 'clinico' | 'personale'
+
 /** Motori di dettatura dell'app. Il microfono della tastiera non è un motore dell'app (vedi 'tastiera'). */
 export type EngineId = 'webspeech-local' | 'safari-online'
 

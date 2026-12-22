@@ -105,11 +105,12 @@ describe('addSegment', () => {
       text: 'Sanguinamento al 16',
       incomplete: false,
       deleted: false,
+      visibility: 'clinico',
       createdAt: T0 + 5,
       updatedAt: T0 + 5,
     })
     expect(a.versions).toEqual([
-      { text: 'Sanguinamento al 16', source: 'voce-locale', engine: 'webspeech-local', processing: 'dichiarato-dal-browser', at: T0 + 5, reason: 'creato' },
+      { text: 'Sanguinamento al 16', source: 'voce-locale', engine: 'webspeech-local', processing: 'dichiarato-dal-browser', at: T0 + 5, reason: 'creato', visibility: 'clinico' },
     ])
     expect(s1.undo).toHaveLength(1)
     expect(s1.updatedAt).toBe(T0 + 5)

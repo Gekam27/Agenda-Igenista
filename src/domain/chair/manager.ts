@@ -18,7 +18,10 @@ import {
   createSession,
   editSegment,
   findSegment,
+  forThirdParties,
   joinedText,
+  notesForVisit,
+  personalText,
   pauseSession,
   redictateSegment,
   redo,
@@ -26,6 +29,7 @@ import {
   reorderSegments,
   restoreSegment,
   resumeSession,
+  setSegmentVisibility,
   undo,
   type ChairSegment,
   type ChairSession,
@@ -33,8 +37,9 @@ import {
   type NewSegmentInput,
   type RedictateInput,
   type SessionRef,
+  type ThirdPartyView,
 } from './session'
-import { ChairError, type ChairErrorCode, type DictationResult, type SegmentSource } from './types'
+import { ChairError, type ChairErrorCode, type DictationResult, type SegmentSource, type Visibility } from './types'
 
 // ---------------------------------------------------------------------------------------------------
 // Repository
@@ -112,6 +117,14 @@ export interface DictationRun {
   startedAt: number
   /** Valorizzato da endDictation o dall'avvio di un'altra corsa. I risultati in ritardo sono comunque accettati. */
   endedAt?: number
+  /** Visibilità degli appunti creati da questa corsa (predefinito 'clinico'; 'personale' = "detta promemoria"). */
+  visibility: Visibility
+}
+
+/** Opzioni di una corsa di dettatura. */
+export interface DictationRunOptions {
+  /** Visibilità degli appunti dettati in questa corsa. Predefinito 'clinico'. */
+  visibility?: Visibility
 }
 
 /** Esito di deliverDictation: mai un'eccezione per i casi previsti, così il testo non va mai perso. */
@@ -280,10 +293,28 @@ export class ChairSessionManager {
     return this.repo.list()
   }
 
-  /** Testo degli appunti attivi in ordine, uno per riga ('' se la seduta non esiste). */
+  /** ⚠️ SOLO CLINICI: testo degli appunti attivi clinici in ordine, uno per riga ('' se la seduta non esiste). */
   async joinedText(visitId: string): Promise<string> {
     const s = await this.get(visitId)
     return s ? joinedText(s) : ''
+  }
+
+  /** Testo per `Visit.notes` (solo clinico, = `forThirdParties(...).text`; '' se la seduta non esiste). */
+  async notesForVisit(visitId: string): Promise<string> {
+    const s = await this.get(visitId)
+    return s ? notesForVisit(s) : ''
+  }
+
+  /** Vista per terzi (solo appunti clinici attivi), o undefined se la seduta non esiste. Vedi `forThirdParties`. */
+  async forThirdParties(visitId: string): Promise<ThirdPartyView | undefined> {
+    const s = await this.get(visitId)
+    return s ? forThirdParties(s) : undefined
+  }
+
+  /** Testo degli appunti "Solo personale" attivi, per mostrarli SEPARATI nella seduta. Mai verso terzi. */
+  async personalText(visitId: string): Promise<string> {
+    const s = await this.get(visitId)
+    return s ? personalText(s) : ''
   }
 
   /** Mette in pausa (la dettatura viene rifiutata, a mano si può continuare). */
@@ -375,6 +406,12 @@ export class ChairSessionManager {
      */
     reorder: (ref: SessionRef, ids: readonly string[]): Promise<ChairSession> =>
       this.mutate(ref, (s, now) => reorderSegments(s, ref, ids, now)),
+    /**
+     * Riclassifica: 'clinico' ⇄ 'personale' ("Solo personale"). Annullabile; stessa visibilità = nessun effetto.
+     * @throws ChairError seduta-inesistente | paziente-diverso | seduta-chiusa | appunto-inesistente
+     */
+    setVisibility: (ref: SessionRef, id: string, visibility: Visibility): Promise<ChairSegment> =>
+      this.mutateSegment(ref, id, (s, now) => setSegmentVisibility(s, ref, id, visibility, now)),
   }
 
   // ------------------------------------------------------------------ dettatura
@@ -385,7 +422,8 @@ export class ChairSessionManager {
    * risultati in ritardo continuano ad andare alla SUA seduta.
    * @throws ChairError seduta-inesistente | paziente-diverso | seduta-in-pausa | seduta-chiusa
    */
-  async beginDictation(visitId: string, patientId: string): Promise<string> {
+  async beginDictation(visitId: string, patientId: string, options: DictationRunOptions = {}): Promise<string> {
+    const visibility = runVisibility(options)
     this.runOrder += 1
     const order = this.runOrder
     const runId = this.newId()
@@ -395,7 +433,7 @@ export class ChairSessionManager {
       if (s.status === 'chiusa') throw new ChairError('seduta-chiusa', 'La seduta è chiusa.')
       if (s.status === 'in-pausa') throw new ChairError('seduta-in-pausa', 'La seduta è in pausa.')
     })
-    this.registerRun(runId, visitId, patientId, order)
+    this.registerRun(runId, visitId, patientId, order, visibility)
     return runId
   }
 
@@ -407,16 +445,17 @@ export class ChairSessionManager {
    * Sequenza consigliata nel tocco: `const runId = m.beginDictationSync(visitId, patientId);
    * void controller.start({ runId, engine })` (vedi FASE1-CONTRATTO.md, "Revisione finale").
    */
-  beginDictationSync(visitId: string, patientId: string): string {
+  beginDictationSync(visitId: string, patientId: string, options: DictationRunOptions = {}): string {
+    const visibility = runVisibility(options)
     this.runOrder += 1
     const runId = this.newId()
-    this.registerRun(runId, visitId, patientId, this.runOrder)
+    this.registerRun(runId, visitId, patientId, this.runOrder, visibility)
     return runId
   }
 
-  private registerRun(runId: string, visitId: string, patientId: string, order: number): void {
+  private registerRun(runId: string, visitId: string, patientId: string, order: number, visibility: Visibility): void {
     const now = this.now()
-    const run: RunState = { runId, visitId, patientId, startedAt: now, order, delivered: new Map() }
+    const run: RunState = { runId, visitId, patientId, startedAt: now, order, delivered: new Map(), visibility }
     const cur = this.currentRunId ? this.runs.get(this.currentRunId) : undefined
     if (!cur || cur.order < order) {
       if (cur && cur.endedAt === undefined) cur.endedAt = now
@@ -497,6 +536,7 @@ export class ChairSessionManager {
             engine: result.engine,
             processing: result.processing,
             incomplete: result.incomplete,
+            visibility: run.visibility,
           },
           this.now(),
         )
@@ -518,6 +558,13 @@ function publicRun(r: RunState): DictationRun {
     visitId: r.visitId,
     patientId: r.patientId,
     startedAt: r.startedAt,
+    visibility: r.visibility,
     ...(r.endedAt !== undefined ? { endedAt: r.endedAt } : {}),
   }
+}
+
+function runVisibility(options: DictationRunOptions): Visibility {
+  const v = options.visibility ?? 'clinico'
+  if (v !== 'clinico' && v !== 'personale') throw new Error(`Visibilità non valida: ${String(v)}`)
+  return v
 }
