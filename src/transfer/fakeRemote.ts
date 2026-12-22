@@ -83,7 +83,11 @@ export class FakeTransferServer {
   private offline = false
   private failures: { method: Method | '*'; code: TransferErrorCode }[] = []
 
-  constructor(readonly now: () => number = () => Date.now()) {}
+  readonly now: () => number
+
+  constructor(now: () => number = () => Date.now()) {
+    this.now = now
+  }
 
   /** Accesso diretto alle righe, come un amministratore del DB (prove e simulazioni di server compromesso). */
   get admin() {
@@ -166,10 +170,13 @@ export class FakeTransferServer {
 }
 
 class FakeClient implements TransferRemote {
-  constructor(
-    private readonly srv: FakeTransferServer,
-    private readonly user?: FakeUser,
-  ) {}
+  private readonly srv: FakeTransferServer
+  private readonly user?: FakeUser
+
+  constructor(srv: FakeTransferServer, user?: FakeUser) {
+    this.srv = srv
+    this.user = user
+  }
 
   /** Telefono: utente aal2 (RLS owner). aal1 → la SQL rifiuta per RLS; anonimo → nessun permesso. */
   private phoneUser(): FakeUser {
