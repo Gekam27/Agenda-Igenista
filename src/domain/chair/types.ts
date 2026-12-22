@@ -54,6 +54,11 @@ export type ChairErrorCode =
   | 'corsa-sconosciuta'
   /** Agente 1: addSegment con un id già usato da un appunto con contenuto DIVERSO (mai sovrascrivere). */
   | 'id-duplicato'
+  /**
+   * Revisione finale #2: il repository ha lanciato un errore che non è un ChairError (quota, IndexedDB chiuso,
+   * bug). Solo come esito di deliverDictation: il testo torna alla UI, che deve mostrarlo (mai perderlo).
+   */
+  | 'errore-salvataggio'
 
 export class ChairError extends Error {
   readonly code: ChairErrorCode

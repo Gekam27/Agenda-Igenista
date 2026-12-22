@@ -126,7 +126,7 @@ export type DeliveryOutcome =
     }
   | {
       ok: false
-      /** corsa-sconosciuta | seduta-inesistente | seduta-in-pausa | seduta-chiusa | testo-vuoto | … */
+      /** corsa-sconosciuta | seduta-inesistente | seduta-in-pausa | seduta-chiusa | paziente-diverso | testo-vuoto | errore-salvataggio */
       code: ChairErrorCode
       message: string
       /** Il testo del risultato, da proporre alla UI perché non vada perso. */
@@ -136,6 +136,8 @@ export type DeliveryOutcome =
       /** Seduta e paziente della corsa, se la corsa è nota. */
       visitId?: string
       patientId?: string
+      /** Solo per 'errore-salvataggio': l'errore originale del repository (da registrare, non da mostrare). */
+      error?: unknown
     }
 
 /**
@@ -393,6 +395,26 @@ export class ChairSessionManager {
       if (s.status === 'chiusa') throw new ChairError('seduta-chiusa', 'La seduta è chiusa.')
       if (s.status === 'in-pausa') throw new ChairError('seduta-in-pausa', 'La seduta è in pausa.')
     })
+    this.registerRun(runId, visitId, patientId, order)
+    return runId
+  }
+
+  /**
+   * Revisione finale #5 — come {@link beginDictation} ma SINCRONA: restituisce subito il `runId`, così la UI
+   * può chiamare `controller.start({ runId, engine })` nello stesso tocco, senza `await` (Safari online
+   * rifiuta `recognizer.start()` fuori dal gesto). Non controlla la seduta: lo stato (pausa, chiusa, paziente,
+   * esistenza) viene verificato a ogni consegna, e deliverDictation restituisce il rifiuto CON il testo.
+   * Sequenza consigliata nel tocco: `const runId = m.beginDictationSync(visitId, patientId);
+   * void controller.start({ runId, engine })` (vedi FASE1-CONTRATTO.md, "Revisione finale").
+   */
+  beginDictationSync(visitId: string, patientId: string): string {
+    this.runOrder += 1
+    const runId = this.newId()
+    this.registerRun(runId, visitId, patientId, this.runOrder)
+    return runId
+  }
+
+  private registerRun(runId: string, visitId: string, patientId: string, order: number): void {
     const now = this.now()
     const run: RunState = { runId, visitId, patientId, startedAt: now, order, delivered: new Map() }
     const cur = this.currentRunId ? this.runs.get(this.currentRunId) : undefined
@@ -405,7 +427,6 @@ export class ChairSessionManager {
     }
     this.runs.set(runId, run)
     this.evictRuns()
-    return runId
   }
 
   /** Chiude la corsa (idempotente; runId sconosciuto: nessun effetto). I risultati in ritardo restano accettati. */
@@ -438,19 +459,22 @@ export class ChairSessionManager {
 
   /**
    * Consegna un risultato di dettatura alla seduta della SUA corsa (`result.runId`), mai a quella aperta al momento.
-   * Non lancia per i casi previsti: restituisce un rifiuto con il testo (corsa sconosciuta, seduta in pausa o
-   * chiusa, seduta sparita, testo vuoto), così la UI può proporlo all'igienista e niente va perso.
+   * Non lancia MAI (revisione finale #2): restituisce un rifiuto con il testo (corsa sconosciuta, seduta in pausa
+   * o chiusa, seduta sparita, paziente diverso, testo vuoto, e `errore-salvataggio` se il repository lancia un
+   * errore qualsiasi), così la UI può proporlo all'igienista e niente va perso. La UI DEVE mostrare ogni esito
+   * `ok: false` (il testo è in `text`).
    * Lo stesso risultato consegnato due volte (stessa corsa, stesso `at`, testo e `incomplete`) crea un solo appunto.
    * Sorgente: vedi {@link sourceForDictation}; `engine`, `processing` e `incomplete` restano sull'appunto.
    */
   async deliverDictation(result: DictationResult): Promise<DeliveryOutcome> {
-    const reject = (code: ChairErrorCode, message: string, run?: RunState): DeliveryOutcome => ({
+    const reject = (code: ChairErrorCode, message: string, run?: RunState, error?: unknown): DeliveryOutcome => ({
       ok: false,
       code,
       message,
       text: result.text,
       result,
       ...(run ? { visitId: run.visitId, patientId: run.patientId } : {}),
+      ...(error !== undefined ? { error } : {}),
     })
     const run = this.runs.get(result.runId)
     if (!run) return reject('corsa-sconosciuta', 'Risultato di una corsa di dettatura sconosciuta.')
@@ -483,7 +507,7 @@ export class ChairSessionManager {
       })
     } catch (e) {
       if (e instanceof ChairError) return reject(e.code, e.message, run)
-      throw e
+      return reject('errore-salvataggio', 'Il risultato non è stato salvato: il testo va riproposto.', run, e)
     }
   }
 }

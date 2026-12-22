@@ -433,13 +433,13 @@ describe('instradamento della dettatura', () => {
     accepted(await m.deliverDictation(result(runs[2], 'ricordata')))
   })
 
-  it('errori non di dominio del repository vengono propagati', async () => {
+  it('errori non di dominio del repository: esito errore-salvataggio col testo (revisione finale #2), poi si riprova', async () => {
     const repo = new InMemoryChairRepository()
     const { m } = setup(repo)
     await m.start(A.visitId, A.patientId)
     const run = await m.beginDictation(A.visitId, A.patientId)
     vi.spyOn(repo, 'put').mockRejectedValueOnce(new Error('disco pieno'))
-    await expect(m.deliverDictation(result(run, 'x'))).rejects.toThrow('disco pieno')
+    expect(rejected(await m.deliverDictation(result(run, 'x')))).toMatchObject({ code: 'errore-salvataggio', text: 'x', error: new Error('disco pieno') })
     // il risultato non è segnato come consegnato: riprovare funziona
     accepted(await m.deliverDictation(result(run, 'x')))
   })
@@ -485,5 +485,101 @@ describe('scenari di carico', () => {
     for (let i = 0; i < 11; i++) await m.undo(A)
     s = (await m.get(A.visitId))!
     expect(activeSegments(s).map((x) => x.text)).toEqual(Array.from({ length: 50 }, (_, i) => `frammento ${i}`))
+  })
+})
+
+describe('revisione finale #2 — deliverDictation non rifiuta mai e non perde il testo', () => {
+  /** Repository che fallisce il salvataggio con un errore qualsiasi (disco pieno, quota, bug). */
+  class FailingRepo extends InMemoryChairRepository {
+    fail = false
+    async put(s: ChairSession) {
+      if (this.fail) throw new Error('QuotaExceededError (sintetico)')
+      return super.put(s)
+    }
+  }
+  class FailingGetRepo extends InMemoryChairRepository {
+    fail = false
+    async get(id: string) {
+      if (this.fail) throw new TypeError('IndexedDB chiuso (sintetico)')
+      return super.get(id)
+    }
+  }
+
+  it('put che lancia un errore non-ChairError → { ok:false, code:"errore-salvataggio", text, result, error }', async () => {
+    const repo = new FailingRepo()
+    const { m } = setup(repo)
+    await m.start(A.visitId, A.patientId)
+    const runId = await m.beginDictation(A.visitId, A.patientId)
+    repo.fail = true
+    const res = result(runId, 'Non sanguina al 26, forse 4 mm')
+    const o = rejected(await m.deliverDictation(res))
+    expect(o.code).toBe('errore-salvataggio')
+    expect(o.text).toBe('Non sanguina al 26, forse 4 mm')
+    expect(o.result).toBe(res)
+    expect(o.error).toBeInstanceOf(Error)
+    expect(o).toMatchObject({ visitId: A.visitId, patientId: A.patientId })
+    // la coda della seduta non resta bloccata: il prossimo risultato passa
+    repo.fail = false
+    accepted(await m.deliverDictation(result(runId, 'Placca 20%', { at: 5_001 })))
+    expect(await m.joinedText(A.visitId)).toBe('Placca 20%')
+  })
+
+  it('get che lancia (TypeError) → errore-salvataggio, mai una promessa rifiutata', async () => {
+    const repo = new FailingGetRepo()
+    const { m } = setup(repo)
+    await m.start(A.visitId, A.patientId)
+    const runId = await m.beginDictation(A.visitId, A.patientId)
+    repo.fail = true
+    await expect(m.deliverDictation(result(runId, 'BOP 12%'))).resolves.toMatchObject({ ok: false, code: 'errore-salvataggio', text: 'BOP 12%' })
+  })
+})
+
+describe('revisione finale #5 — beginDictationSync: runId sincrono dentro il tocco', () => {
+  it('restituisce subito il runId (nessuna attesa) e la corsa è già attiva', async () => {
+    const { m } = setup()
+    await m.start(A.visitId, A.patientId)
+    const runId = m.beginDictationSync(A.visitId, A.patientId)
+    expect(typeof runId).toBe('string')
+    expect(m.activeRun()).toMatchObject({ runId, visitId: A.visitId, patientId: A.patientId })
+    accepted(await m.deliverDictation(result(runId, 'Tasca 5 mm sul 16')))
+    expect(await m.joinedText(A.visitId)).toBe('Tasca 5 mm sul 16')
+  })
+
+  it('una nuova corsa sincrona chiude la precedente; i risultati in ritardo vanno alla seduta della LORO corsa', async () => {
+    const { m } = setup()
+    await m.start(A.visitId, A.patientId)
+    await m.start(B.visitId, B.patientId)
+    const ra = m.beginDictationSync(A.visitId, A.patientId)
+    const rb = m.beginDictationSync(B.visitId, B.patientId)
+    expect(m.getRun(ra)!.endedAt).toBeDefined()
+    expect(m.activeRun()!.runId).toBe(rb)
+    accepted(await m.deliverDictation(result(ra, 'Detto per A')))
+    accepted(await m.deliverDictation(result(rb, 'Detto per B')))
+    expect(await m.joinedText(A.visitId)).toBe('Detto per A')
+    expect(await m.joinedText(B.visitId)).toBe('Detto per B')
+  })
+
+  it('seduta in pausa, chiusa, inesistente o paziente diverso: il controllo avviene alla consegna, il testo torna indietro', async () => {
+    const { m } = setup()
+    await m.start(A.visitId, A.patientId)
+    await m.pause(A)
+    const r1 = m.beginDictationSync(A.visitId, A.patientId)
+    expect(rejected(await m.deliverDictation(result(r1, 'uno')))).toMatchObject({ code: 'seduta-in-pausa', text: 'uno' })
+    const r2 = m.beginDictationSync('v-nessuna', A.patientId)
+    expect(rejected(await m.deliverDictation(result(r2, 'due')))).toMatchObject({ code: 'seduta-inesistente', text: 'due' })
+    await m.resume(A)
+    const r3 = m.beginDictationSync(A.visitId, B.patientId)
+    expect(rejected(await m.deliverDictation(result(r3, 'tre')))).toMatchObject({ code: 'paziente-diverso', text: 'tre' })
+    expect(await m.joinedText(A.visitId)).toBe('')
+  })
+
+  it('beginDictation asincrona e sincrona insieme: vince l’ultima chiamata', async () => {
+    const { m } = setup()
+    await m.start(A.visitId, A.patientId)
+    const pa = m.beginDictation(A.visitId, A.patientId)
+    const rs = m.beginDictationSync(A.visitId, A.patientId)
+    const ra = await pa
+    expect(m.activeRun()!.runId).toBe(rs)
+    expect(m.getRun(ra)!.endedAt).toBeDefined()
   })
 })
