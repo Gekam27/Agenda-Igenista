@@ -130,3 +130,23 @@ Non verificabile senza dispositivi: dove avviene davvero il riconoscimento (l'ap
 6. `src/pages/Chair.tsx`, solo per C9 e senza cambi visivi: "Fine" ed "Esci" fanno `await dict.stop()` e salvano lo stato più recente (`latest.current`) invece di quello catturato prima dello stop.
 7. Safari online è `preferred` solo se il consenso è già stato dato (scelta esplicita dell'utente); senza consenso non si usa mai.
 8. Limite noto: se la pagina viene chiusa dal sistema mentre l'ultima frase è ancora in corso, quella frase si perde finché la Fase 2 non salva i risultati su disco; i definitivi già arrivati sono nelle note e Chair li salva quando la pagina va in background.
+
+### QA giro 2 — modifiche al contratto
+1. **`DictationController.cancel(): void`** (nuovo, richiesto dal design): scarta la frase in corso. Ferma il
+   riconoscimento (`abort`) **senza** consegnare l'intermedio rimasto; i risultati già consegnati (definitivi, e
+   intermedi già salvati come incompleti da una pausa) restano; gli eventi successivi del riconoscitore sono ignorati
+   (`ignoredLate`). Sincrono: stato `inattivo` subito; una `stop()`/`pause()` in attesa si risolve; da `inattivo` o
+   `errore` non fa niente. Esposto anche come `useDictation().cancel()`.
+2. **`start({ runId })` con un `runId` diverso da quello in corso** (preparazione, ascolto, pausa): chiude prima la
+   corsa in corso come `stop()` (C9, col vecchio `runId`), poi parte la nuova; risolve come la nuova `start`. Con lo
+   **stesso** `runId` resta una doppia pressione senza effetto. La UI che lega la dettatura a `ChairSessionManager`
+   chiama `beginDictation` sulla seduta nuova e poi `start` con quel `runId`; per il doppio tocco su "Detta" deve
+   riusare la corsa attiva (come fa `useDictation`), altrimenti l'ascolto viene chiuso e riaperto (innocuo per i
+   dati, ma su Safari l'avvio dopo `onend` è fuori dal tocco: da verificare sul dispositivo).
+3. **`DictationResult.at` strettamente crescente** per controller (al più +1 ms rispetto all'orologio), così la
+   chiave anti-doppione di `deliverDictation` non confonde due frasi identiche ravvicinate.
+4. **`useDictation` non chiama `available()` all'apertura**: solo dopo il tocco su "Detta" (prima della risposta,
+   API locale presente = si prova, come prima della Fase 1). Il punto 5 della sezione Agente 2 ("`supported` diventa
+   falso dopo la sonda") resta vero, ma la sonda avviene al primo tocco: su un telefono senza italiano locale il
+   primo tocco mostra il rimando alla tastiera, i successivi aprono la tastiera.
+

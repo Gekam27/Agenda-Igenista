@@ -140,3 +140,66 @@ Per ogni frase annotare: testo ottenuto, negazioni presenti, numeri e unità esa
 ### Registrazione dei risultati
 Tabella per dispositivo: versione di sistema e browser, esito di ogni prova (OK / KO / note), frasi alterate
 (testo atteso → ottenuto). Nessun audio registrato, nessun dato reale. Cancellare il paziente di prova alla fine.
+
+## Giro 2: allineamento (22/12/2026, dopo l'unione dei tre rami)
+
+Prima del giro: `npx vitest run` → 72 prove QA fallite, tutte per firme diverse da quelle supposte in
+`adapter.ts`. Dopo: tutte verdi (resta solo l'atteso `it.fails` S14 della sincronizzazione).
+
+### Correzioni dell'adattatore (nessuna asserzione indebolita)
+| Assunzione | Firma vera | Correzione |
+|---|---|---|
+| A4 `pause/resume/close/undo/redo(visitId)` | ricevono il `SessionRef` `{ visitId, patientId }` (contratto, Agente 1 punto 1) | la facciata passa il ref |
+| A9 `createSession(ref, now)`, `pauseSession(s, now)`… | `createSession(visitId, patientId, now)`; pausa/ripresa/chiusura/annulla/ripristina `(s, ref, now)`; `editSegment(s, ref, id, { text }, now)` | la facciata usa il ref della seduta stessa e `{ text }` |
+| A6 esito di `deliverDictation` | `{ ok: true, segment, duplicate }` / `{ ok: false, code, message, text, result }` (Agente 1 punto 6) | già normalizzato dalla facciata, nessun cambio |
+| D1 costruttore `{ createRecognizer, engine, processing, onInterim, onStateChange }` | `{ createRecognizer(engine), prepare?, onResult, isVisible?, timers? }`; intermedi e stato da `getSnapshot()`/`subscribe` | la facciata si iscrive all'istantanea; il riconoscitore finto passa da `createWebSpeechRecognizer` **vero** (così C10/`processLocally`, `lang`, `continuous` sono quelli di produzione) |
+| D1 `start(runId)` | `start({ runId, engine })` | la facciata passa il motore |
+| D2 `state`/`error` | `getSnapshot().state` / `.error` | idem |
+| D4 `suspend/onHidden/…` | `handleHidden()` | idem |
+| D5 `detectCapabilities(ambiente grezzo)` → array | riceve un `DictationEnv` già letto; restituisce `{ engines: Record<…>, preferred, … }` | l'ambiente si legge con `readDictationEnv` **vero** su una finta `window` (UA, costruttore, `available()`); il consenso si imposta come lo farebbe `localStorage`; ripiego manuale = voce `'tastiera'` |
+
+### Attese cambiate (solo dove il contratto lo consente esplicitamente)
+- Prova a modello: la ridettatura in pausa ora **deve** dare `seduta-in-pausa` senza cambiare nulla (contratto,
+  Agente 1 punto 8: "`redictateSegment` è dettatura"). Prima il modello la supponeva ammessa (A10).
+- `dictation.test.ts` (Agente 2): "doppia pressione di start" usava due `runId` diversi; ora la doppia pressione è la
+  stessa corsa e una corsa diversa è un cambio di seduta (vedi difetto 1). Nuova prova dedicata al cambio.
+- `useDictation.test.tsx`: le risposte finte di `available()` non includono più la sonda all'apertura (difetto 3);
+  la prova Android verifica che la prima pressione dia il rimando alla tastiera e poi `supported` falso.
+
+### Difetti reali trovati e corretti (con la prova che li riproduce)
+1. **Cambio paziente senza "Fine" → dettato nella seduta sbagliata.** `controller.start({ runId: B })` mentre si
+   ascoltava la corsa A restituiva `false` e le frasi nuove restavano etichettate A: il dettato per il paziente B
+   (e, in 20 sedute di fila, per tutti i successivi) finiva nella seduta di A. Ora una corsa diversa chiude quella in
+   corso come `stop()` (definitivi e intermedio consegnati col vecchio `runId`) e poi parte la nuova; il doppio
+   tocco resta senza effetto perché `useDictation` riusa il `runId` in corso. Prove: `e2e.test.ts` "start su B
+   mentre si ascolta A…", "omonimi…", "20 sedute consecutive…"; `dictation.test.ts` "start con un runId diverso…".
+2. **Frase ripetuta persa.** Due definitivi identici nello stesso millisecondo (stesso evento o eventi ravvicinati)
+   avevano la stessa chiave `(runId, at, testo, incomplete)` e `deliverDictation` scartava il secondo come doppia
+   consegna. Ora il controller rende `at` strettamente crescente. Prove: `e2e.test.ts` "frase ripetuta…",
+   `dictation.test.ts` "at strettamente crescente…".
+3. **"In poltrona" faceva cadere la pagina in Chromium (e2e).** `useDictation` chiamava `SpeechRecognition.available()`
+   all'apertura; in Chromium senza servizio vocale la chiamata fa cadere il renderer: 10 prove Playwright fallite
+   (poltrona, giro, blocco, tema chiaro e scuro). Ora la sonda avviene solo dopo il tocco su "Detta", come prima
+   della Fase 1. Prova: `useDictation.test.tsx` "aprire la schermata non chiama available()"; Playwright 33/33.
+
+### Aggiunte
+- `src/domain/chair/__qa__/e2e.test.ts`: manager + controller insieme con le API vere (import statici, tipi
+  controllati): percorso base, cambio paziente a metà frase (con e senza stop atteso), omonimi, pausa del controller,
+  pausa della seduta con frasi in volo (rifiuto col testo), stop senza `onend` (incompleto dopo 1,5 s, definitivo
+  tardivo senza doppione), doppio tocco, chiusura con frase in volo, 20 sedute consecutive, 50 appunti dettati con
+  riavvii, frase ripetuta, `cancel()`. In ogni prova: ogni risultato del controller è un appunto della seduta del suo
+  `runId` o un rifiuto con lo stesso testo; nessun appunto in una seduta di altro paziente.
+- `DictationController.cancel()` (+ `useDictation().cancel`), prove in `dictation.test.ts` e `e2e.test.ts`.
+- `QA_VERBOSE=1` stampa le misure di `performance.test.ts`.
+
+### Misure (Node 22, contenitore CI, `NODE_OPTIONS=--expose-gc QA_VERBOSE=1`)
+1.000 appunti (50 × 20 sedute) in ~21 ms, il più lento 0,7 ms; 20 `joinedText` 1,4 ms; seduta con 50 appunti e
+250 modifiche 484 KiB serializzata (pile di annullamento comprese); crescita della memoria dopo 5 giri 0,06 MB;
+prova a modello 10.000 operazioni ~1,7 s; 50 appunti dettati tramite controller < 2 s (soglia).
+
+### Punti aperti del §2, risolti dal codice
+- Doppie consegne identiche: il manager le riconosce (stessi `runId`, `at`, testo, `incomplete`); il controller ora
+  non produce mai due risultati distinti con la stessa chiave.
+- Posizione dopo "ripristina": quella che l'appunto aveva (o in fondo), Agente 1 punto 8.
+- `add` con id esistente e contenuto diverso: `id-duplicato`, l'originale resta.
+
