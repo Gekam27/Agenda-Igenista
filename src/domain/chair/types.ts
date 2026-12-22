@@ -52,6 +52,8 @@ export type ChairErrorCode =
   | 'niente-da-annullare'
   | 'niente-da-ripristinare'
   | 'corsa-sconosciuta'
+  /** Agente 1: addSegment con un id già usato da un appunto con contenuto DIVERSO (mai sovrascrivere). */
+  | 'id-duplicato'
 
 export class ChairError extends Error {
   readonly code: ChairErrorCode
