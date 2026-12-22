@@ -4,7 +4,7 @@
 regole incompatibili, senza perdere i dati che hanno sul telefono.
 
 ## Come funziona
-- `SYNC_PROTOCOL` in `src/sync/engine.ts` è il protocollo di questa versione (oggi **2**). Le versioni fino alla PR 36 sono protocollo 1 e non inviano il numero.
+- `SYNC_PROTOCOL` in `src/sync/engine.ts` è il protocollo di questa versione (oggi **3**). Le versioni fino alla PR 36 sono protocollo 1 e non inviano il numero; 2 = PR 37-39; 3 = P1-P4 (conflitti, figli nella lapide del paziente, file versionati, istantanee).
 - **Server** (migrazione `0014_protocollo_sincronizzazione.sql`):
   - `public.sync_config.min_protocol` contiene il minimo.
   - Un trigger su `records` e `vaults` rifiuta, con il messaggio "Aggiorna l'app…", le scritture dei telefoni sotto il minimo.
@@ -16,6 +16,10 @@ regole incompatibili, senza perdere i dati che hanno sul telefono.
 1. Si pubblica la versione nuova (protocollo N+1). Se possibile resta compatibile in lettura e scrittura con N, come la doppia scrittura dei file in P3.
 2. Si aspetta che i telefoni si aggiornino. Il service worker aggiorna la PWA alla riapertura.
 3. Dal pannello di Supabase: `update public.sync_config set min_protocol = N+1;`. Da questo momento le versioni vecchie vedono "Aggiorna l'app" e tengono le modifiche in coda finché non si aggiornano.
+
+**Il passaggio a 3 in pratica:** dopo l'unione di P1-P4, quando tutti i telefoni hanno la versione
+nuova, `min_protocol = 3`. Solo DOPO si pubblica una versione con `LEGACY_BLOB_WRITE = false`
+(vedi `docs/FILE-IMMUTABILI.md`): prima, un telefono vecchio leggerebbe solo i percorsi vecchi.
 
 ## Rollback
 Prima si riabbassa `min_protocol`, poi si ripubblica la versione vecchia. Nell'ordine inverso, i

@@ -14,8 +14,9 @@
  * Flusso di una sincronizzazione: cassaforte → invio della coda (outbox) →
  * download di tutto ciò che è cambiato dopo l'ultimo "rev" visto.
  */
-import type { AgendaStore, OutboxEntry, SyncMetaRow } from '../data/dexieStore'
-import { BLOB_TABLES, SYNC_TABLES } from '../data/dexieStore'
+import Dexie from 'dexie'
+import type { AgendaStore, Lineage, OutboxEntry, StoredConflict, SyncMetaRow } from '../data/dexieStore'
+import { BLOB_TABLES, PATIENT_CHILD_TABLES, SYNC_TABLES, lineage, spaceError, trustedLineage } from '../data/dexieStore'
 import { aad, decryptBytes, decryptJson, encryptJson, fromB64Url, importRawKey } from '../data/crypto/crypto'
 import { newId, nextStamp } from '../data/util'
 import { validateKdf, type VaultRecord } from '../data/crypto/vault'
@@ -25,9 +26,12 @@ import { validateKdf, type VaultRecord } from '../data/crypto/vault'
  * modifiche incompatibili; il server (migrazione 0014, sync_config.min_protocol)
  * rifiuta le scritture delle versioni sotto il minimo. Storia:
  * 1 = versioni fino alla PR 36 (non inviano il numero);
- * 2 = regole PR 37-39 (parità = server, file tolti al ritorno della lapide, generazione del collegamento).
+ * 2 = regole PR 37-39 (parità = server, file tolti al ritorno della lapide, generazione del collegamento);
+ * 3 = P1-P4 (lignaggio ver/anc e conflitti, figli nella lapide del paziente, file in percorsi
+ *     versionati, istantanee). Alzare min_protocol a 3 solo quando tutti i telefoni sono aggiornati:
+ *     allora si può spegnere LEGACY_BLOB_WRITE.
  */
-export const SYNC_PROTOCOL = 2
+export const SYNC_PROTOCOL = 3
 
 export interface RemoteRecord {
   tbl: string
@@ -56,8 +60,19 @@ export interface SyncRemote {
   putBlob(path: string, bytes: Uint8Array<ArrayBuffer>): Promise<void>
   getBlob(path: string): Promise<Uint8Array<ArrayBuffer> | undefined>
   removeBlobs(paths: string[]): Promise<void>
+  /** Contenuto diretto di una cartella: file (con ora dell'ultimo caricamento, del server) e sottocartelle. */
+  listBlobs(prefix: string): Promise<BlobEntry[]>
+  /** Il record com'è adesso nel cloud (per la pulizia dei file: vedi pruneBlobs). */
+  getRecord(tbl: string, id: string): Promise<RemoteRecord | undefined>
   /** Protocollo minimo richiesto dal cloud (assente o 1 se il server non lo impone ancora). */
   minProtocol?(): Promise<number>
+}
+
+export interface BlobEntry {
+  name: string
+  folder: boolean
+  /** Solo per i file: quando è stato caricato l'ultima volta (ISO). */
+  updatedAt?: string
 }
 
 export interface SyncMeta {
@@ -91,8 +106,24 @@ export interface SyncMeta {
    * nota, si riscarica da `fromRev` (applicare due volte non cambia niente).
    */
   skipped?: { tables: string[]; fromRev: number }
-  /** File di foto/documenti cancellati da togliere dal cloud (riprovati se la rete cade). */
+  /** File da togliere dal cloud (file dei conflitti risolti; riprovati se la rete cade). */
   orphanBlobs?: string[]
+  /**
+   * Foto/documenti cambiati o cancellati: dopo BLOB_GRACE si tolgono dal cloud le
+   * versioni dei loro file che non servono più (vedi pruneBlobs).
+   */
+  blobPrune?: { tbl: string; id: string; at: string }[]
+  /**
+   * Versioni di file inviate da qui: per un po' si controlla che siano ancora nel cloud
+   * e, se mancano, si ricaricano dai byte locali (vedi healBlobs).
+   */
+  blobCheck?: { tbl: string; id: string; v: string; until: string; checkedAt: string; failed?: number }[]
+  /**
+   * File che questo telefono doveva rimettere nel cloud (healBlobs) e che non è riuscito a
+   * verificare né a reinviare prima della scadenza: da mostrare ("file non reinviati"), mai
+   * da nascondere. Si svuota quando una verifica dello stesso file riesce (dopo un nuovo invio).
+   */
+  healFailed?: { tbl: string; id: string }[]
   /**
    * Cambia a ogni collegamento, ripartenza dal cloud o ripristino: un giro partito
    * prima non può più scrivere stato, cursore o record sul database "nuovo".
@@ -169,9 +200,13 @@ export interface SyncResult {
   pulled: number
   /** Record scaricati ma ancora in attesa (vedi SyncMeta.deferred). */
   deferred: number
+  /** File che non si è riusciti a reinviare nel cloud (vedi SyncMeta.healFailed); 0 se nessuno. */
+  filesNotResent?: number
 }
 
 const PUSH_BATCH = 100
+/** Per quanti giorni si ricorda una cancellazione già inviata (vedi pruneGraves). */
+export const GRAVE_DAYS = 365
 const PULL_BATCH = 500
 const CHECK_VALUE = 'agenda-igienista'
 const CHECK_AAD = aad('vault', 'check')
@@ -185,17 +220,38 @@ function shareable(rec: VaultRecord): VaultRecord {
 
 const t = (iso: string | undefined) => (iso ? Date.parse(iso) : 0)
 const blobPath = (uid: string, id: string, which: 'image' | 'thumb') => `${uid}/${id}/${which}`
+/** File della versione persa di una foto/documento, conservato col suo conflitto. */
+/** Percorso immutabile di una versione del file: `v` deriva dalla chiave del file (vedi blobVersion). */
+const versionPath = (uid: string, id: string, v: string, which: 'image' | 'thumb') => `${uid}/${id}/${v}/${which}`
+/** Primi 16 caratteri esadecimali di SHA-256 della chiave del file: il server non può ricavare la chiave. */
+async function blobVersion(fileKey: string): Promise<string> {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`blob:${fileKey}`)))
+  return [...h.slice(0, 8)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+const conflictBlobPath = (uid: string, id: string, which: 'image' | 'thumb') => `${uid}/conflicts/${id}/${which}`
 
 export interface SyncEngineOptions {
   /** Solo test: accetta i parametri Argon2id leggeri. */
   allowTestKdf?: boolean
+  /** Solo test: attesa prima di togliere dal cloud le versioni vecchie dei file (default 7 giorni). */
+  blobGraceMs?: number
 }
+
+/** Attesa prima di togliere dal cloud una versione di file non più usata (vedi pruneBlobs). */
+export const BLOB_GRACE_MS = 7 * 86_400_000
+/**
+ * Transizione P3: si scrive anche il percorso vecchio unico per record, che leggono le
+ * app senza P3. Si spegne (e si alza min_protocol) quando tutti i telefoni sono aggiornati.
+ */
+export const LEGACY_BLOB_WRITE = true
 
 export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {}) {
   const { db, vault } = store
   let running: Promise<SyncResult> | null = null
   /** Qualcosa è stato applicato in questo giro (anche se poi il giro si è interrotto). */
   let touched = false
+  /** Un conflitto è stato messo in coda durante questo giro. */
+  let conflictsQueued = false
 
   async function getMeta(): Promise<SyncMeta | undefined> {
     return (await db.syncMeta.get('sync')) as SyncMeta | undefined
@@ -268,7 +324,8 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     if (rv.record.id !== 'vault' || typeof rv.record.dekByPassphrase !== 'string') {
       throw new Error('Dati del cloud non validi.')
     }
-    await store.backup.wipe()
+    // I dati di questo telefono (se ce ne sono) restano in un'istantanea locale (P4).
+    await store.backup.wipe({ snapshot: 'adopt', keepSnapshots: true })
     await db.transaction('rw', db.vault, db.syncMeta, async () => {
       await db.vault.put(shareable(rv.record))
       await db.syncMeta.put({ id: 'sync', userId: remote.userId(), email, cursor: 0, vaultUpdatedAt: rv.updatedAt, linkId: newId() })
@@ -307,11 +364,18 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         await adoptRemoteVault(remote, meta.email)
         return 'locked'
       }
-      await db.transaction('rw', [...SYNC_TABLES.map((tb) => db.table(tb)), db.outbox, db.syncMeta], async () => {
+      await store.checkSnapshotSpace()
+      await db.transaction('rw', db.tables, async () => {
         stillPending(await db.syncMeta.get('sync'))
-        await Promise.all([...SYNC_TABLES.map((tb) => db.table(tb).clear()), db.outbox.clear()])
+        // Ciò che si scarta (il backup ripristinato e le modifiche fatte dopo) resta in un'istantanea (P4).
+        const linkAfter = newId()
+        await store.snapshotIn('cloud', linkAfter)
+        await Promise.all([...SYNC_TABLES.map((tb) => db.table(tb).clear()), db.outbox.clear(), db.graves.clear()])
         // vaultUpdatedAt vuoto: la cassaforte del cloud (frase segreta attuale) torna qui.
-        await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false, deferred: [], skipped: undefined, orphanBlobs: [], linkId: newId() } as SyncMetaRow)
+        await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false, deferred: [], skipped: undefined, orphanBlobs: [], blobPrune: [], blobCheck: [], healFailed: [], linkId: linkAfter } as SyncMetaRow)
+      }).catch((e) => {
+        // Spazio pieno durante l'istantanea: niente è cambiato, l'app mostra "libera spazio".
+        throw spaceError(e)
       })
       store.notifyChanged()
       await running?.catch(() => undefined)
@@ -325,6 +389,8 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     }
     // Ciò che è vivo nel cloud adesso.
     const alive = new Map<string, RemoteRecord>()
+    /** Cancellati nel cloud (ultima versione = lapide). */
+    const gone = new Set<string>()
     const seen: RemoteRecord[] = []
     let cursor = 0
     for (;;) {
@@ -332,8 +398,13 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       for (const r of recs) {
         seen.push({ ...r, payload: '' })
         const key = `${r.tbl}:${r.id}`
-        if (r.deleted) alive.delete(key)
-        else alive.set(key, r)
+        if (r.deleted) {
+          alive.delete(key)
+          gone.add(key)
+        } else {
+          alive.set(key, r)
+          gone.delete(key)
+        }
         cursor = Math.max(cursor, r.rev)
       }
       if (recs.length < PULL_BATCH) break
@@ -347,15 +418,34 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       // Nel frattempo (scansione del cloud) si può aver scelto "cloud", scollegato o ricollegato.
       stillPending(await db.syncMeta.get('sync'))
       for (const tb of SYNC_TABLES) {
-        await db.table(tb).toCollection().modify({ updatedAt: now })
+        if (tb === 'conflicts') {
+          // I conflitti non si sostituiscono: si uniscono (risolto vince su aperto, vedi
+          // applyConflictRow). Quelli del cloud si riapplicano tutti qui sotto; si inviano
+          // solo quelli che il cloud non ha, con la loro ora (non quella del ripristino).
+          // Un conflitto che il cloud ha cancellato (es. paziente cancellato altrove) ma che il
+          // backup riporta: come ogni altro dato del backup vince con l'ora del ripristino,
+          // altrimenti il server terrebbe la sua lapide più recente e questo telefono resterebbe
+          // l'unico ad averlo, senza che nessuno lo sappia.
+          const rows = (await db.conflicts.toArray()) as LocalRow[]
+          const send = rows.filter((r) => !alive.has(`${tb}:${r.id}`))
+          const revive = send.filter((r) => gone.has(`${tb}:${r.id}`)).map((r) => r.id as string)
+          if (revive.length) await db.conflicts.where('id').anyOf(revive).modify({ updatedAt: now })
+          await db.outbox.bulkPut(send.map((r) => ({ tbl: tb, id: r.id as string, at: revive.includes(r.id as string) ? now : r.updatedAt! })))
+          continue
+        }
+        // verAt insieme a updatedAt: la discendenza delle righe del backup resta valida.
+        await db.table(tb).toCollection().modify({ updatedAt: now, verAt: now })
         const keys = (await db.table(tb).toCollection().primaryKeys()) as string[]
         await db.outbox.bulkPut(keys.map((id) => ({ tbl: tb, id, at: now })))
         for (const k of keys) alive.delete(`${tb}:${k}`)
       }
-      // Lapidi per ciò che il backup non contiene.
-      await db.outbox.bulkPut([...alive.values()].map((r) => ({ tbl: r.tbl, id: r.id, at: now })))
+      // Conflitti del cloud: si riapplicano (sono già oltre il cursore) e si uniscono a quelli del backup.
+      const keep = [...alive.values()].filter((r) => r.tbl === 'conflicts')
+      // Lapidi per ciò che il backup non contiene (mai per i conflitti: sono le versioni perse).
+      await db.outbox.bulkPut([...alive.values()].filter((r) => r.tbl !== 'conflicts').map((r) => ({ tbl: r.tbl, id: r.id, at: now })))
       await db.outbox.put({ tbl: 'vault', id: 'vault', at: now })
-      await db.syncMeta.put({ ...meta, cursor, restorePending: false, deferred: [], skipped: undefined } as SyncMetaRow)
+      const deferred = keep.map(({ tbl, id, updatedAt, deleted, payload, rev }) => ({ tbl, id, updatedAt, deleted, payload, rev, reason: 'conflitto da unire dopo il ripristino' }))
+      await db.syncMeta.put({ ...meta, cursor, restorePending: false, deferred, skipped: undefined } as SyncMetaRow)
     })
     store.notifyChanged()
     await running?.catch(() => undefined)
@@ -411,20 +501,84 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
   }
 
   // ---------------- Invio ----------------
-  async function removeIfUnchanged(e: OutboxEntry) {
-    await db.transaction('rw', db.outbox, async () => {
+  async function removeIfUnchanged(e: OutboxEntry, run?: Run) {
+    await db.transaction('rw', db.outbox, db.graves, db.syncMeta, async () => {
       const cur = await db.outbox.get([e.tbl, e.id])
-      if (cur && cur.at === e.at) await db.outbox.delete([e.tbl, e.id])
+      if (!cur || cur.at !== e.at) return
+      await db.outbox.delete([e.tbl, e.id])
+      // Una lapide inviata lascia la coda ma la sua discendenza resta qui (vedi Grave).
+      const meta = run && e.ver ? ((await db.syncMeta.get('sync')) as SyncMeta | undefined) : undefined
+      if (run && e.ver && meta && linkOf(meta) === run.link) {
+        await db.graves.put({ tbl: e.tbl, id: e.id, at: e.at, ver: e.ver, anc: e.anc ?? [] })
+      }
     })
+  }
+
+  /**
+   * Modifiche in coda scritte prima dell'aggiornamento (senza discendenza): ricevono
+   * una versione propria prima di partire. Nessun altro può averle viste, quindi se
+   * perdono contro una modifica parallela vengono conservate come conflitto. Le righe
+   * non in coda restano senza versione (non sono mai parallele: niente conflitti finti).
+   */
+  async function adoptLegacyPending(run: Run) {
+    // Voci "conflicts" senza versione e senza riga: solo un ripristino "vince il backup" di
+    // un'app senza P1 le crea (metteva in coda come lapidi le righe del cloud che non
+    // conosceva). Inviarle cancellerebbe nel cloud versioni perse ancora aperte. Si tolgono,
+    // e i conflitti si riscaricano tutti una volta (quel ripristino aveva saltato il cursore).
+    const legacy = (await db.outbox.toArray()).filter((e) => e.tbl === 'conflicts' && !e.ver)
+    if (legacy.length) {
+      await db.transaction('rw', db.conflicts, db.outbox, db.syncMeta, async () => {
+        await checkRun(run)
+        let dropped = 0
+        for (const e of legacy) {
+          const cur = await db.outbox.get(['conflicts', e.id])
+          if (!cur || cur.ver || (await db.conflicts.get(e.id))) continue
+          await db.outbox.delete(['conflicts', e.id])
+          dropped++
+        }
+        if (dropped) {
+          const m = (await db.syncMeta.get('sync')) as unknown as SyncMeta
+          const tables = [...new Set([...(m.skipped?.tables ?? []), 'conflicts'])]
+          await db.syncMeta.put({ ...m, skipped: { tables, fromRev: 1 } } as SyncMetaRow)
+        }
+      })
+    }
+    const byTable = new Map<string, OutboxEntry[]>()
+    for (const e of await db.outbox.toArray()) {
+      if (!SYNC_TABLES.includes(e.tbl) || e.tbl === 'conflicts') continue
+      byTable.set(e.tbl, [...(byTable.get(e.tbl) ?? []), e])
+    }
+    // Una transazione per tabella (non per riga): dopo un ripristino la coda può essere lunga.
+    for (const [tbl, entries] of byTable) {
+      await db.transaction('rw', db.table(tbl), db.outbox, db.syncMeta, async () => {
+        await checkRun(run)
+        const rows = (await db.table(tbl).bulkGet(entries.map((e) => e.id))) as (LocalRow | undefined)[]
+        for (let i = 0; i < entries.length; i++) {
+          const row = rows[i]
+          const cur = await db.outbox.get([tbl, entries[i].id])
+          if (!cur) continue
+          if (row && !trustedLineage(row).ver) await db.table(tbl).put({ ...row, ...lineage({ anc: row.anc }), verAt: row.updatedAt })
+          else if (!row && !cur.ver) await db.outbox.put({ ...cur, ...lineage() })
+        }
+      })
+    }
   }
 
   async function push(remote: SyncRemote, run: Run): Promise<number> {
     const link = run.link
     const uid = remote.userId()
+    await adoptLegacyPending(run)
     const all = (await db.outbox.toArray()).filter((e) => SYNC_TABLES.includes(e.tbl))
     // Un gruppo per tabella: se il cloud rifiuta una tabella nuova, le altre passano lo stesso.
     const groups = new Map<string, OutboxEntry[]>()
     for (const e of all) groups.set(e.tbl, [...(groups.get(e.tbl) ?? []), e])
+    // I pazienti per ultimi: chi riceve la cancellazione di un paziente ha già ricevuto
+    // quelle dei suoi dati (e dei loro conflitti), vedi resurrectIfNewData.
+    const patients = groups.get('patients')
+    if (patients) {
+      groups.delete('patients')
+      groups.set('patients', patients)
+    }
     const waiting: string[] = []
     let n = 0
     for (const [tbl, entries] of groups) {
@@ -445,42 +599,92 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     for (let i = 0; i < entries.length; i += PUSH_BATCH) {
       const batch = entries.slice(i, i + PUSH_BATCH)
       const out: Omit<RemoteRecord, 'rev'>[] = []
+      const resolvedFiles: string[] = []
       for (const e of batch) {
         // Riga letta solo se il giro è ancora valido: dopo un ripristino una riga "mancante"
         // diventerebbe una lapide e cancellerebbe il record nel cloud.
-        const row = (await db.transaction('r', db.table(e.tbl), db.syncMeta, async () => {
+        const row = (await db.transaction('rw', db.table(e.tbl), db.syncMeta, db.outbox, async () => {
           await checkRun(run)
-          return db.table(e.tbl).get(e.id)
+          const r = (await db.table(e.tbl).get(e.id)) as LocalRow | undefined
+          // Da qui questa versione può arrivare al cloud: le versioni successive la terranno tra le antenate.
+          const cur = await db.outbox.get([e.tbl, e.id])
+          if (r?.ver && cur && cur.sent !== r.ver) await db.outbox.put({ ...cur, sent: r.ver })
+          return r
         })) as Record<string, unknown> | undefined
         if (!row) {
           // I file nel cloud NON si tolgono qui: se il server rifiuta la lapide perché
           // un altro telefono ha modificato la foto dopo, la foto resta viva e i suoi
           // file servono. Si tolgono quando la lapide torna dal server (vedi pull).
-          out.push({ tbl: e.tbl, id: e.id, updatedAt: e.at, deleted: true, payload: '' })
+          // La lapide porta (cifrata) la sua discendenza: serve a riconoscere i conflitti.
+          // Conflitto cancellato (paziente cancellato): via anche il file della versione persa.
+          if (e.tbl === 'conflicts') resolvedFiles.push(conflictBlobPath(uid, e.id, 'image'), conflictBlobPath(uid, e.id, 'thumb'))
+          const lin = { ver: e.ver, anc: e.anc ?? [], ...(e.children ? { children: e.children } : {}) }
+          const payload = e.ver ? await encryptJson(run.key, lin, aad(`sync:${e.tbl}`, e.id)) : ''
+          out.push({ tbl: e.tbl, id: e.id, updatedAt: e.at, deleted: true, payload })
           continue
         }
         const { image, thumb, ...rest } = row
+        const withFile = BLOB_TABLES.includes(e.tbl) || (e.tbl === 'conflicts' && ArrayBuffer.isView(image))
         if (BLOB_TABLES.includes(e.tbl)) {
-          await remote.putBlob(blobPath(uid, e.id, 'image'), image as Uint8Array<ArrayBuffer>)
-          await remote.putBlob(blobPath(uid, e.id, 'thumb'), thumb as Uint8Array<ArrayBuffer>)
+          // Prima la versione immutabile (mai sovrascritta da un altro telefono), poi il
+          // percorso vecchio per le app senza P3. Il record parte solo dopo i file.
+          const v = await blobVersion(await innerFileKey(e.tbl, row as LocalRow))
+          await remote.putBlob(versionPath(uid, e.id, v, 'image'), image as Uint8Array<ArrayBuffer>)
+          await remote.putBlob(versionPath(uid, e.id, v, 'thumb'), thumb as Uint8Array<ArrayBuffer>)
+          // Documento: se il cloud ha già una versione più recente (che vincerà), il percorso
+          // vecchio non si tocca: potrebbe essere l'unica copia del file di un'app senza P3.
+          const cloudRec = LEGACY_BLOB_WRITE && e.tbl === 'docs' ? await remote.getRecord(e.tbl, e.id) : undefined
+          const losing = !!cloudRec && t(cloudRec.updatedAt) > t((row.updatedAt as string) || e.at)
+          if (LEGACY_BLOB_WRITE && !losing) {
+            await remote.putBlob(blobPath(uid, e.id, 'image'), image as Uint8Array<ArrayBuffer>)
+            await remote.putBlob(blobPath(uid, e.id, 'thumb'), thumb as Uint8Array<ArrayBuffer>)
+          }
+          // Le foto non cambiano mai file; un documento sì: la sua versione vecchia diventa da togliere.
+          if (e.tbl === 'docs') pruneLater.add(`${e.tbl}:${e.id}`)
+          checkLater.set(`${e.tbl}:${e.id}`, v)
+        } else if (withFile) {
+          await remote.putBlob(conflictBlobPath(uid, e.id, 'image'), image as Uint8Array<ArrayBuffer>)
+          await remote.putBlob(conflictBlobPath(uid, e.id, 'thumb'), thumb as Uint8Array<ArrayBuffer>)
+        }
+        // Conflitto risolto: il file della versione persa non serve più nel cloud.
+        if (e.tbl === 'conflicts' && row.file && row.status === 'resolved') {
+          resolvedFiles.push(conflictBlobPath(uid, e.id, 'image'), conflictBlobPath(uid, e.id, 'thumb'))
         }
         out.push({
           tbl: e.tbl,
           id: e.id,
           updatedAt: (row.updatedAt as string) || e.at,
           deleted: false,
-          payload: await encryptJson(run.key, BLOB_TABLES.includes(e.tbl) ? rest : row, aad(`sync:${e.tbl}`, e.id)),
+          payload: await encryptJson(run.key, withFile ? rest : row, aad(`sync:${e.tbl}`, e.id)),
         })
       }
       await remote.push(out)
-      for (const e of batch) await removeIfUnchanged(e)
+      for (const e of batch) await removeIfUnchanged(e, run)
+      // Anche le lapidi di foto/documenti: i loro file si toglieranno dopo l'attesa.
+      for (const o of out) if (BLOB_TABLES.includes(o.tbl) && o.deleted) pruneLater.add(`${o.tbl}:${o.id}`)
+      await savePruneLater(run.link)
+      if (resolvedFiles.length) {
+        // Se non si riesce, si riprova con gli altri file orfani al prossimo giro.
+        const orphans = (await getMeta())?.orphanBlobs ?? []
+        await remote.removeBlobs(resolvedFiles).catch(() => patchMeta(run.link, { orphanBlobs: [...new Set([...orphans, ...resolvedFiles])] }))
+      }
       n += out.length
     }
     return n
   }
 
+  /**
+   * Le lapidi ricordate durano GRAVE_DAYS: una modifica fatta su un telefono rimasto
+   * spento più a lungo farà tornare il record senza conflitto "cancellato qui"
+   * (nessun dato clinico perso: si perde solo la cancellazione).
+   */
+  async function pruneGraves() {
+    const limit = Date.now() - GRAVE_DAYS * 86_400_000
+    await db.graves.filter((g) => t(g.at) < limit).delete()
+  }
+
   // ---------------- Download ----------------
-  type LocalRow = { updatedAt?: string; payload?: string; image?: Uint8Array; thumb?: Uint8Array } & Record<string, unknown>
+  type LocalRow = { updatedAt?: string; payload?: string; image?: Uint8Array; thumb?: Uint8Array; ver?: string; anc?: string[]; verAt?: string } & Record<string, unknown>
 
   /**
    * Il record del cloud vince sullo stato locale? Stessa regola del server:
@@ -520,47 +724,506 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       const localKey = await innerFileKey(tbl, local).catch(() => '')
       if (localKey === fileKey) return { image: local.image, thumb: local.thumb, reused: true }
     }
+    const got = await fetchVersion(remote, tbl, row.id as string, fileKey)
+    if (got === 'missing') throw new DeferError('file non ancora disponibile nel cloud')
+    // Di solito (solo percorso vecchio): il file nel cloud è già quello di una versione più nuova.
+    if (got === 'mismatch') throw new DeferError('file nel cloud non corrispondente')
+    return { ...got, reused: false }
+  }
+
+  /**
+   * I file di una versione: dal percorso immutabile, altrimenti (file caricati da app
+   * senza P3) dal percorso vecchio. Sempre verificati con la chiave del file.
+   */
+  async function fetchVersion(remote: SyncRemote, tbl: string, id: string, fileKey: string) {
     const uid = remote.userId()
-    const id = row.id as string
-    const image = await remote.getBlob(blobPath(uid, id, 'image'))
-    const thumb = await remote.getBlob(blobPath(uid, id, 'thumb'))
-    if (!image || !thumb) throw new DeferError('file non ancora disponibile nel cloud')
-    try {
-      const key = await importRawKey(fromB64Url(fileKey))
-      await decryptBytes(key, image, aad(tbl, id, 'image'))
-      await decryptBytes(key, thumb, aad(tbl, id, 'thumb'))
-    } catch {
-      // Di solito: il file nel cloud è già quello di una versione più nuova, non ancora arrivata.
-      throw new DeferError('file nel cloud non corrispondente')
+    const v = await blobVersion(fileKey)
+    const key = await importRawKey(fromB64Url(fileKey))
+    let result: 'missing' | 'mismatch' = 'missing'
+    for (const [ip, tp] of [
+      [versionPath(uid, id, v, 'image'), versionPath(uid, id, v, 'thumb')],
+      [blobPath(uid, id, 'image'), blobPath(uid, id, 'thumb')],
+    ]) {
+      const image = await remote.getBlob(ip)
+      const thumb = await remote.getBlob(tp)
+      if (!image || !thumb) continue
+      try {
+        await decryptBytes(key, image, aad(tbl, id, 'image'))
+        await decryptBytes(key, thumb, aad(tbl, id, 'thumb'))
+      } catch {
+        result = 'mismatch'
+        continue
+      }
+      if (ip !== versionPath(uid, id, v, 'image')) {
+        // Trovato solo nel percorso vecchio (caricato da un'app senza P3): lo si mette al
+        // sicuro nel percorso immutabile, prima che un altro invio lo sovrascriva.
+        await remote.putBlob(versionPath(uid, id, v, 'image'), image).catch(() => undefined)
+        await remote.putBlob(versionPath(uid, id, v, 'thumb'), thumb).catch(() => undefined)
+      }
+      return { image, thumb }
     }
-    return { image, thumb, reused: false }
+    return result
+  }
+
+  // ---------------- Pulizia dei file nel cloud ----------------
+  /** Foto/documenti toccati in questo giro (invio o ricezione): candidati alla pulizia. */
+  const pruneLater = new Set<string>()
+  const blobGrace = opts.blobGraceMs ?? BLOB_GRACE_MS
+
+  async function savePruneLater(link: string) {
+    if (!pruneLater.size) return
+    const now = new Date().toISOString()
+    const list = new Map(((await getMeta())?.blobPrune ?? []).map((c) => [`${c.tbl}:${c.id}`, c]))
+    for (const k of pruneLater) {
+      const [tbl, id] = k.split(':')
+      // L'attesa riparte dall'ultimo cambiamento visto.
+      list.set(k, { tbl, id, at: now })
+    }
+    pruneLater.clear()
+    await patchMeta(link, { blobPrune: [...list.values()] })
+  }
+
+  /** Ora del server (non del telefono, che può essere avanti): da un piccolo file segnaposto. */
+  async function serverNow(remote: SyncRemote): Promise<number | undefined> {
+    const uid = remote.userId()
+    await remote.putBlob(`${uid}/orologio/ora`, new Uint8Array(1))
+    const e = (await remote.listBlobs(`${uid}/orologio`)).find((x) => x.name === 'ora')
+    return e?.updatedAt ? t(e.updatedAt) : undefined
+  }
+
+  /** Quanti record si puliscono al massimo per giro (il resto al giro dopo). */
+  const PRUNE_PER_SYNC = 20
+
+  /**
+   * Toglie dal cloud le versioni di file che non servono più. Non c'è una cancellazione
+   * condizionata nello storage, quindi si restringe la finestra il più possibile e si
+   * ripara il resto (healBlobs):
+   * - solo per record fermi da almeno BLOB_GRACE, mai con modifiche in coda o in attesa qui;
+   * - la versione da tenere la dice il record com'è ADESSO nel cloud (non la copia locale,
+   *   che può essere indietro): record vivo → si tiene la sua versione (e il percorso vecchio);
+   *   cancellato → si toglie tutto;
+   * - si toglie solo un file caricato l'ultima volta da più di BLOB_GRACE, misurato con
+   *   l'ora del server: chi sta per inviare un record con quella versione la ricarica prima;
+   * - se tra il controllo e la rimozione passa troppo tempo (telefono sospeso), si rinuncia.
+   */
+  async function pruneBlobs(remote: SyncRemote, link: string) {
+    const meta0 = await getMeta()
+    const list = meta0?.blobPrune ?? []
+    const local = Date.now()
+    const due = list.filter((c) => local - t(c.at) >= blobGrace)
+    if (!due.length) return
+    const held = new Set((meta0?.deferred ?? []).map((d) => `${d.tbl}:${d.id}`))
+    const uid = remote.userId()
+    const done = new Set<string>()
+    const retry = new Map<string, NonNullable<SyncMeta['blobPrune']>[number]>()
+    let now: number | undefined
+    try {
+      now = await serverNow(remote)
+    } catch (e) {
+      if (e instanceof SyncAbortedError) throw e
+    }
+    if (now === undefined) return
+    const old = (e: BlobEntry) => !!e.updatedAt && now! - t(e.updatedAt) >= blobGrace
+    for (const c of due.slice(0, PRUNE_PER_SYNC)) {
+      const k = `${c.tbl}:${c.id}`
+      try {
+        if (held.has(k) || (await db.outbox.get([c.tbl, c.id]))) {
+          retry.set(k, c)
+          continue
+        }
+        const started = Date.now()
+        const rec = await remote.getRecord(c.tbl, c.id)
+        let current: string | undefined
+        if (rec && !rec.deleted) {
+          const row = await decryptJson<LocalRow>(vault.key(), rec.payload, aad(`sync:${c.tbl}`, c.id))
+          current = await blobVersion(await innerFileKey(c.tbl, row))
+        }
+        const alive = !!rec && !rec.deleted
+        const remove: string[] = []
+        let young = false
+        for (const e of await remote.listBlobs(`${uid}/${c.id}`)) {
+          if (e.folder) {
+            if (e.name === current) continue
+            const files = await remote.listBlobs(`${uid}/${c.id}/${e.name}`)
+            if (files.some((f) => !old(f))) young = true
+            else remove.push(...files.map((f) => `${uid}/${c.id}/${e.name}/${f.name}`))
+          } else if (!alive) {
+            if (old(e)) remove.push(`${uid}/${c.id}/${e.name}`)
+            else young = true
+          }
+        }
+        if (Date.now() - started > 30_000) {
+          retry.set(k, c) // troppo lento (sospeso?): il quadro può essere cambiato
+          continue
+        }
+        if (remove.length) await remote.removeBlobs(remove)
+        if (young) retry.set(k, { ...c, at: new Date(local).toISOString() })
+        else done.add(k)
+      } catch (e) {
+        if (e instanceof SyncAbortedError) throw e
+        retry.set(k, c)
+      }
+    }
+    // Rilettura: altri candidati possono essere arrivati nel frattempo (non si perdono).
+    const latest = (await getMeta())?.blobPrune ?? []
+    const keep = latest.filter((c) => !done.has(`${c.tbl}:${c.id}`)).map((c) => {
+      const r = retry.get(`${c.tbl}:${c.id}`)
+      return r && r.at > c.at ? r : c
+    })
+    await patchMeta(link, { blobPrune: keep })
+  }
+
+  /** Versioni di file inviate in questo giro, da controllare nei giorni seguenti. */
+  const checkLater = new Map<string, string>()
+  const HEAL_PER_SYNC = 10
+
+  /**
+   * Riparazione: per 2×BLOB_GRACE dopo l'invio, una volta al giorno (al massimo HEAL_PER_SYNC
+   * per giro), si controlla che i file della versione inviata siano ancora nel cloud. Se
+   * mancano (es. tolti da una pulizia di un telefono rimasto indietro proprio mentre si
+   * inviava), si ricaricano dai byte locali: il record resta sempre scaricabile.
+   */
+  async function healBlobs(remote: SyncRemote, link: string) {
+    const nowIso = new Date().toISOString()
+    const now = t(nowIso)
+    const every = Math.max(1, Math.floor(blobGrace / 7))
+    const list = new Map(((await getMeta())?.blobCheck ?? []).map((c) => [`${c.tbl}:${c.id}`, c]))
+    for (const [k, v] of checkLater) {
+      const [tbl, id] = k.split(':')
+      list.set(k, { tbl, id, v, until: new Date(now + 2 * blobGrace).toISOString(), checkedAt: nowIso })
+    }
+    checkLater.clear()
+    const uid = remote.userId()
+    const failed = new Map(((await getMeta())?.healFailed ?? []).map((f) => [`${f.tbl}:${f.id}`, f]))
+    let n = 0
+    for (const [k, c] of list) {
+      if (t(c.until) < now) {
+        // Scaduto: se l'ultimo tentativo era fallito, l'utente deve saperlo.
+        if (c.failed) failed.set(k, { tbl: c.tbl, id: c.id })
+        list.delete(k)
+        continue
+      }
+      if (now - t(c.checkedAt) < every || n >= HEAL_PER_SYNC) continue
+      n++
+      try {
+        const row = (await db.table(c.tbl).get(c.id)) as LocalRow | undefined
+        if (!row?.image || !row.thumb || (await db.outbox.get([c.tbl, c.id]))) {
+          if (!row) list.delete(k)
+          continue
+        }
+        if ((await blobVersion(await innerFileKey(c.tbl, row))) !== c.v) {
+          list.delete(k) // il record qui ha un altro file: se ne occupa chi l'ha inviato
+          continue
+        }
+        const files = new Set((await remote.listBlobs(`${uid}/${c.id}/${c.v}`)).map((f) => f.name))
+        if (!files.has('image')) await remote.putBlob(versionPath(uid, c.id, c.v, 'image'), row.image as Uint8Array<ArrayBuffer>)
+        if (!files.has('thumb')) await remote.putBlob(versionPath(uid, c.id, c.v, 'thumb'), row.thumb as Uint8Array<ArrayBuffer>)
+        list.set(k, { ...c, checkedAt: nowIso, failed: 0 })
+        failed.delete(k)
+      } catch (e) {
+        if (e instanceof SyncAbortedError) throw e
+        // Non si nasconde: si riprova al prossimo controllo e, se scade così, va in healFailed.
+        list.set(k, { ...c, checkedAt: nowIso, failed: (c.failed ?? 0) + 1 })
+      }
+    }
+    await patchMeta(link, { blobCheck: [...list.values()], healFailed: [...failed.values()] })
   }
 
   const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
   /**
+   * La versione che perde (`loser`) va conservata come conflitto?
+   * - Entrambe con discendenza: sì se `loser` non è tra le antenate di `winner`
+   *   (scritta senza averla vista).
+   * - `loser` senza discendenza (modifica fatta prima dell'aggiornamento dell'app):
+   *   sì se era ancora in coda, cioè di sicuro mai vista da nessuno.
+   * - `winner` senza discendenza (scritta da una versione vecchia dell'app): sì,
+   *   per prudenza. Al massimo un conflitto in più finché ci sono app vecchie.
+   */
+  function parallel(loser: Lineage | undefined, winner: Lineage | undefined, loserPending = false): boolean {
+    if (!loser?.ver) return loserPending
+    if (!winner?.ver) return true
+    // Versione di resurrezione (P2) che ricopia dati già noti a chi vince: nulla di perso.
+    if (loser.rez && (winner.ver === loser.rez || (winner.anc ?? []).includes(loser.rez))) return false
+    return loser.ver !== winner.ver && !(winner.anc ?? []).includes(loser.ver)
+  }
+
+  /** Id del conflitto uguale su ogni dispositivo che lo rileva: niente doppioni. Dipende solo dalla versione persa. */
+  async function conflictId(tbl: string, id: string, lostVer: string): Promise<string> {
+    const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`conflict:${tbl}:${id}:${lostVer}`)))
+    h[6] = (h[6] & 0x0f) | 0x50
+    h[8] = (h[8] & 0x3f) | 0x80
+    const x = [...h.slice(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join('')
+    return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20, 32)}`
+  }
+
+  interface ConflictDraft {
+    kind: StoredConflict['kind']
+    lostAt: string
+    lostVer?: string
+    winnerVer?: string
+    lostRow?: LocalRow
+    /** Foto/documenti: il file della versione persa (cifrato con la sua chiave). */
+    file?: { image: Uint8Array; thumb: Uint8Array }
+    /** Paziente del dato (se la versione persa non c'è, es. cancellazione persa). */
+    patientId?: string
+  }
+
+  async function buildConflict(tbl: string, recordId: string, c: ConflictDraft) {
+    // Versione senza discendenza (app vecchia): la si riconosce dall'ora, uguale ovunque.
+    const lostVer = c.lostVer ?? `senza-versione:${c.lostAt}`
+    const id = await conflictId(tbl, recordId, lostVer)
+    // Ora fissa per quella versione persa, uguale su ogni dispositivo: una risoluzione
+    // (nextStamp) è sempre più recente di qualunque nuova rilevazione dello stesso conflitto.
+    const at = c.lostAt
+    const rec: StoredConflict = {
+      id,
+      createdAt: at,
+      updatedAt: at,
+      tbl,
+      recordId,
+      kind: c.kind,
+      status: 'open',
+      lostAt: c.lostAt,
+      lostVer,
+      ...(c.winnerVer ? { winnerVer: c.winnerVer } : {}),
+      ...(c.lostRow ? { lostRow: withoutBlobs(c.lostRow) } : {}),
+      ...(tbl === 'patients' ? { patientId: recordId } : typeof c.lostRow?.patientId === 'string' ? { patientId: c.lostRow.patientId } : c.patientId ? { patientId: c.patientId } : {}),
+      ...(c.file ? { file: true } : {}),
+    }
+    const row = (await store.encodeRow('conflicts', JSON.parse(JSON.stringify(rec)) as StoredConflict & Record<string, unknown>)) as LocalRow
+    if (c.file) {
+      row.image = c.file.image
+      row.thumb = c.file.thumb
+    }
+    return row
+  }
+
+  /** Conserva il conflitto (se non c'è già) e lo mette in coda per gli altri dispositivi. Dentro una transazione con conflicts e outbox. */
+  async function putConflict(row: LocalRow & { id?: unknown }) {
+    const id = row.id as string
+    const cur = (await db.conflicts.get(id)) as LocalRow | undefined
+    if (cur) {
+      // Già rilevato altrove senza il file (che solo questo telefono ha): si aggiunge.
+      if (cur.status !== 'open' || cur.file || !row.file || !row.image) return
+      const at = nextStamp(cur.updatedAt)
+      await db.conflicts.put({ ...cur, file: true, image: row.image, thumb: row.thumb, updatedAt: at } as never)
+      await db.outbox.put({ tbl: 'conflicts', id, at })
+    } else {
+      await db.conflicts.put(row as never)
+      await db.outbox.put({ tbl: 'conflicts', id, at: row.updatedAt! })
+    }
+    touched = true
+    conflictsQueued = true
+  }
+
+  /** Chiave del file di una riga di foto/documento (dal suo payload cifrato). */
+  async function fileKeyOf(tbl: string, id: string, row: LocalRow | undefined): Promise<string | undefined> {
+    if (!row?.payload) return undefined
+    const s = await decryptJson<{ fileKey?: string }>(vault.key(), row.payload, aad(tbl, id)).catch(() => undefined)
+    return s?.fileKey
+  }
+
+  /** Il file della versione locale che perde va conservato? (cancellata o file diverso nella vincente) */
+  async function lostFile(tbl: string, id: string, local: LocalRow | undefined, winner: LocalRow | undefined) {
+    if (!BLOB_TABLES.includes(tbl) || !local?.image || !local.thumb) return undefined
+    if (winner && (await fileKeyOf(tbl, id, local)) === (await fileKeyOf(tbl, id, winner))) return undefined
+    return { image: local.image, thumb: local.thumb }
+  }
+
+  const same = (a: LocalRow | undefined, b: LocalRow | undefined) => a?.updatedAt === b?.updatedAt && a?.ver === b?.ver && a?.payload === b?.payload && a?.status === b?.status
+  const samePending = (a: OutboxEntry | undefined, b: OutboxEntry | undefined) => a?.at === b?.at && a?.ver === b?.ver
+
+  /**
    * Applica un record del cloud. Decifrare e scaricare i file è asincrono e fuori
    * transazione: nel frattempo l'utente (o un'altra scheda) può scrivere. Per
    * questo la decisione si rifà DENTRO la transazione finale, rileggendo riga e
-   * coda: una modifica locale più recente non viene mai sovrascritta né tolta dalla coda.
+   * coda: se sono cambiate, si ricomincia da capo con lo stato nuovo.
+   *
+   * Conflitti (P1): se la versione che perde (locale o remota) è stata scritta senza
+   * vedere quella che vince, si conserva in `conflicts`, cifrata, per l'utente.
    */
   async function apply(remote: SyncRemote, link: string, r: RemoteRecord): Promise<boolean> {
-    const table = db.table(r.tbl)
-    const local0 = (await table.get(r.id)) as LocalRow | undefined
-    const pending0 = await db.outbox.get([r.tbl, r.id])
-    if (!remoteWins(r, local0, pending0)) return false
+    for (let attempt = 0; ; attempt++) {
+      const res = r.tbl === 'conflicts' ? await applyConflictRow(remote, link, r) : await applyOnce(remote, link, r)
+      if (res !== 'retry') return res
+      if (attempt >= 4) throw new Error('Dati cambiati durante la sincronizzazione, riprovo.')
+    }
+  }
 
+  /**
+   * Un conflitto arrivato dal cloud. "Risolto" vince sempre su "aperto", qualunque sia
+   * l'ora: un conflitto risolto non si riapre mai (né per una rilevazione tardiva su un
+   * altro telefono, né per un backup vecchio). Se la versione risolta è la meno recente,
+   * la si rimanda con un'ora nuova così vince anche nel cloud.
+   */
+  async function applyConflictRow(remote: SyncRemote, link: string, r: RemoteRecord): Promise<boolean | 'retry'> {
+    const local0 = (await db.conflicts.get(r.id)) as LocalRow | undefined
+    const pending0 = await db.outbox.get(['conflicts', r.id])
+    const key = vault.key()
     let row: LocalRow | undefined
-    let reusedFrom: LocalRow | undefined
     if (!r.deleted) {
-      // Fuori dal try: se l'app si blocca a metà giro è un errore vero, non un record illeggibile.
-      const key = vault.key()
       try {
-        row = await decryptJson<LocalRow>(key, r.payload, aad(`sync:${r.tbl}`, r.id))
+        row = await decryptJson<LocalRow>(key, r.payload, aad('sync:conflicts', r.id))
       } catch {
         throw new DeferError('contenuto illeggibile')
       }
       if (!row || row.id !== r.id) throw new DeferError('record del cloud non coerente')
+    }
+    // Risolto > aperto col file della versione persa > aperto senza file: mai perdere il file.
+    const rank = (x: LocalRow | undefined) => (x?.status === 'resolved' ? 2 : x?.file ? 1 : 0)
+    const localAt = [local0?.updatedAt, pending0?.at].filter(Boolean).sort().pop()
+    let take: boolean
+    let requeue = false
+    if (!local0) take = r.deleted ? !!pending0 && remoteWins(r, undefined, pending0) : true
+    else if (row && rank(row) !== rank(local0)) {
+      take = rank(row) > rank(local0)
+      requeue = true
+    } else take = remoteWins(r, local0, pending0)
+
+    if (!take) {
+      // Si tiene il risolto locale; se il cloud ha un'ora uguale o più recente, va rimandato.
+      if (!requeue || (localAt && t(localAt) > t(r.updatedAt) && pending0)) return false
+      return db.transaction('rw', db.conflicts, db.outbox, db.syncMeta, async () => {
+        const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
+        if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
+        const local = (await db.conflicts.get(r.id)) as LocalRow | undefined
+        if (!same(local, local0) || !samePending(await db.outbox.get(['conflicts', r.id]), pending0)) return 'retry' as const
+        const at = nextStamp(localAt && t(localAt) > t(r.updatedAt) ? localAt : r.updatedAt)
+        await db.conflicts.put({ ...local!, updatedAt: at } as never)
+        await db.outbox.put({ tbl: 'conflicts', id: r.id, at })
+        touched = true
+        return false
+      })
+    }
+
+    if (row && local0 && !requeue && sameJson(withoutBlobs(local0), row)) return false
+    // Conflitto aperto con file: il file si scarica (o si riusa quello già qui).
+    if (row?.file && row.status === 'open') {
+      if (local0?.image && local0.thumb) {
+        row.image = local0.image
+        row.thumb = local0.thumb
+      } else {
+        // tbl e recordId sono tra i campi in chiaro della riga, il resto nel payload.
+        const c = { ...(await decryptJson<StoredConflict>(key, row.payload!, aad('conflicts', r.id))), tbl: row.tbl as string, recordId: row.recordId as string }
+        const fileKey = await fileKeyOf(c.tbl, c.recordId, c.lostRow as LocalRow)
+        try {
+          const uid = remote.userId()
+          const [image, thumb] = await Promise.all([remote.getBlob(conflictBlobPath(uid, r.id, 'image')), remote.getBlob(conflictBlobPath(uid, r.id, 'thumb'))])
+          if (!image || !thumb || !fileKey) throw new Error('mancante')
+          const k = await importRawKey(fromB64Url(fileKey))
+          await decryptBytes(k, image, aad(c.tbl, c.recordId, 'image'))
+          await decryptBytes(k, thumb, aad(c.tbl, c.recordId, 'thumb'))
+          row.image = image
+          row.thumb = thumb
+        } catch {
+          throw new DeferError('file del conflitto non ancora disponibile')
+        }
+      }
+    }
+    return db.transaction('rw', db.conflicts, db.outbox, db.syncMeta, db.graves, db.patients, async () => {
+      const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
+      if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
+      const local = (await db.conflicts.get(r.id)) as LocalRow | undefined
+      const pending = await db.outbox.get(['conflicts', r.id])
+      if (!same(local, local0) || !samePending(pending, pending0)) return 'retry' as const
+      touched = true
+      // Conflitto RISOLTO (nessuna versione persa dentro) di un paziente cancellato qui: arriva
+      // dopo la cancellazione e l'ha superata nel cloud. Non deve restare (con il patientId) su
+      // ogni telefono: lo si cancella di nuovo, più recente. Solo i risolti: un aperto può
+      // precedere il paziente "risorto" (i pazienti si inviano per ultimi) e va tenuto.
+      const pid = row?.patientId as string | undefined
+      if (row && row.status === 'resolved' && pid && !(await db.patients.get(pid)) && (await db.graves.get(['patients', pid]))) {
+        if (local) await db.conflicts.delete(r.id)
+        await db.outbox.put({ tbl: 'conflicts', id: r.id, at: nextStamp(r.updatedAt), ...lineage() })
+        return !!local
+      }
+      if (r.deleted) {
+        if (pending) await db.outbox.delete(['conflicts', r.id])
+        if (local) await db.conflicts.delete(r.id)
+        return !!local
+      }
+      let out = row!
+      if (requeue && localAt && t(localAt) >= t(r.updatedAt)) {
+        // Il risolto arrivato è meno recente dell'aperto che c'era: lo si rimanda più nuovo.
+        const at = nextStamp(localAt)
+        out = { ...out, updatedAt: at }
+        await db.outbox.put({ tbl: 'conflicts', id: r.id, at })
+      } else if (pending) await db.outbox.delete(['conflicts', r.id])
+      await db.conflicts.put(out as never)
+      return true
+    })
+  }
+
+  async function applyOnce(remote: SyncRemote, link: string, r: RemoteRecord): Promise<boolean | 'retry'> {
+    const table = db.table(r.tbl)
+    const local0 = (await table.get(r.id)) as LocalRow | undefined
+    const pending0 = await db.outbox.get([r.tbl, r.id])
+    const wins = remoteWins(r, local0, pending0)
+    // Fuori dai try: se l'app si blocca a metà giro è un errore vero, non un record illeggibile.
+    const key = vault.key()
+
+    let row: LocalRow | undefined
+    let rLin: (Lineage & { children?: string[] }) | undefined
+    if (!r.deleted) {
+      try {
+        row = await decryptJson<LocalRow>(key, r.payload, aad(`sync:${r.tbl}`, r.id))
+      } catch {
+        if (!wins) return false // versione vecchia e illeggibile: perde comunque
+        throw new DeferError('contenuto illeggibile')
+      }
+      if (!row || row.id !== r.id) {
+        if (!wins) return false
+        throw new DeferError('record del cloud non coerente')
+      }
+      rLin = trustedLineage(row)
+    } else if (r.payload) {
+      rLin = await decryptJson<Lineage & { children?: string[] }>(key, r.payload, aad(`sync:${r.tbl}`, r.id)).catch(() => undefined)
+    }
+    const grave0 = local0 || pending0 ? undefined : await db.graves.get([r.tbl, r.id])
+    const lLin: Lineage | undefined = local0
+      ? trustedLineage(local0)
+      : pending0
+        ? { ver: pending0.ver, anc: pending0.anc }
+        : grave0
+
+    if (wins && r.deleted && r.tbl === 'patients' && local0) {
+      const res = await resurrectIfNewData(link, r, local0, pending0, rLin)
+      if (res !== 'no') return res
+    }
+
+    if (!wins) {
+      // Vince la versione locale. Quella remota va conservata se era parallela.
+      // (Una versione remota senza discendenza che perde non si può riconoscere: vedi docs.)
+      if (!rLin?.ver || !parallel(rLin, lLin) || (r.deleted && !local0)) return false
+      // Foto/documento: il file della versione remota è nel suo percorso immutabile (P3).
+      let file: { image: Uint8Array; thumb: Uint8Array } | undefined
+      if (row && BLOB_TABLES.includes(r.tbl)) {
+        const rKey = await innerFileKey(r.tbl, row).catch(() => undefined)
+        if (rKey && rKey !== (await fileKeyOf(r.tbl, r.id, local0))) {
+          const got = await fetchVersion(remote, r.tbl, r.id, rKey)
+          if (typeof got === 'object') file = got
+        }
+      }
+      const conflict = await buildConflict(r.tbl, r.id, {
+        kind: r.deleted ? 'deleted-elsewhere' : 'edit',
+        lostAt: r.updatedAt,
+        lostVer: rLin.ver,
+        winnerVer: lLin?.ver,
+        lostRow: r.deleted ? undefined : row,
+        file,
+      })
+      return db.transaction('rw', table, db.outbox, db.syncMeta, db.conflicts, async () => {
+        const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
+        if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
+        if (!same((await table.get(r.id)) as LocalRow | undefined, local0) || !samePending(await db.outbox.get([r.tbl, r.id]), pending0)) return 'retry' as const
+        await putConflict(conflict)
+        return false
+      })
+    }
+
+    let reusedFrom: LocalRow | undefined
+    if (row) {
       if (local0 && sameJson(withoutBlobs(local0), row)) {
         // Stesso contenuto (di solito l'eco di un nostro invio): niente da fare.
         return false
@@ -569,30 +1232,110 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         const b = await blobsFor(remote, r.tbl, row, local0)
         row.image = b.image
         row.thumb = b.thumb
+        // File cambiato: la versione che c'era qui diventa da togliere dal cloud.
+        if (local0 && !b.reused) pruneLater.add(`${r.tbl}:${r.id}`)
         if (b.reused) reusedFrom = local0
       }
     }
 
-    return db.transaction('rw', table, db.outbox, db.syncMeta, async () => {
+    // Vince la versione remota. Quella locale va conservata se era parallela.
+    let conflict: LocalRow | undefined
+    if (parallel(lLin, rLin, !!pending0) && (local0 || !r.deleted)) {
+      conflict = await buildConflict(r.tbl, r.id, {
+        kind: local0 ? 'edit' : 'deleted-here',
+        lostAt: local0?.updatedAt ?? pending0?.at ?? grave0!.at,
+        lostVer: lLin?.ver,
+        winnerVer: rLin?.ver,
+        lostRow: local0,
+        file: await lostFile(r.tbl, r.id, local0, row),
+      })
+    }
+
+    return db.transaction('rw', [table, db.outbox, db.syncMeta, db.conflicts, db.graves, db.recovery, db.recoveryRows], async () => {
       const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
       if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
       const local = (await table.get(r.id)) as LocalRow | undefined
       const pending = await db.outbox.get([r.tbl, r.id])
-      if (!remoteWins(r, local, pending)) return false
+      // Confronto per valore: ogni lettura da IndexedDB è una copia nuova (mai lo stesso oggetto).
+      if (!same(local, local0) || !samePending(pending, pending0)) return 'retry' as const
+      if (reusedFrom && !same(local, reusedFrom)) return 'retry' as const
+      if (conflict) await putConflict(conflict)
+      // Lo stato locale ora è quello del cloud: si ricorda la sua cancellazione, o nessuna.
+      if (r.deleted && rLin?.ver) await db.graves.put({ tbl: r.tbl, id: r.id, at: r.updatedAt, ver: rLin.ver, anc: rLin.anc ?? [] })
+      else await db.graves.delete([r.tbl, r.id])
       if (r.deleted) {
         if (pending) await db.outbox.delete([r.tbl, r.id])
+        // Paziente cancellato dall'utente altrove (e non risorto qui): sparisce anche dalle istantanee
+        // locali, così un annullamento di ripristino non lo riporta su tutti i telefoni (GDPR).
+        // Solo le cancellazioni fatte con "Elimina paziente" portano l'elenco dei figli (P2): le
+        // lapidi di un ripristino "vince il backup" no, e quelle si devono poter annullare.
+        if (r.tbl === 'patients' && Array.isArray(rLin?.children)) await store.purgePatientFromSnapshots(r.id)
         if (!local) return false
         await table.delete(r.id)
         touched = true
         return true
       }
-      // Confronto per valore: ogni lettura da IndexedDB è una copia nuova (mai lo stesso oggetto).
-      if (reusedFrom && (local?.updatedAt !== reusedFrom.updatedAt || local?.payload !== reusedFrom.payload)) {
-        // La riga locale è cambiata (altra scheda) dopo aver scelto i file: si riprova.
-        throw new Error('Dati cambiati durante la sincronizzazione, riprovo.')
-      }
       await table.put(row!)
       if (pending) await db.outbox.delete([r.tbl, r.id])
+      touched = true
+      return true
+    })
+  }
+
+  /**
+   * P2. Arriva la cancellazione di un paziente, ma su questo telefono ci sono dati suoi
+   * che chi l'ha cancellato non conosceva (nuovi, o modificati dopo): il paziente NON si
+   * cancella. Torna con una versione che discende dalla cancellazione (niente cicli) e un
+   * conflitto "cancellato altrove" chiede all'utente di confermare la cancellazione.
+   * La versione è deterministica: più telefoni che fanno la stessa cosa producono la
+   * stessa versione, senza conflitti doppi. Lapidi senza elenco (app vecchie, ripristino
+   * da backup): nessuna resurrezione, si cancella come prima.
+   */
+  async function resurrectIfNewData(
+    link: string,
+    r: RemoteRecord,
+    local0: LocalRow,
+    pending0: OutboxEntry | undefined,
+    rLin: (Lineage & { children?: string[] }) | undefined,
+  ): Promise<boolean | 'retry' | 'no'> {
+    if (!rLin?.ver || !Array.isArray(rLin.children)) return 'no'
+    // Per ogni dato conosciuto: la versione cancellata e le sue precedenti più recenti.
+    const known = new Map<string, string[]>()
+    for (const c of rLin.children) {
+      const [tbl, id, vers] = c.split(':')
+      known.set(`${tbl}:${id}`, (vers ?? '').split('|'))
+    }
+    const unseen: string[] = []
+    for (const tbl of PATIENT_CHILD_TABLES) {
+      const rows = (await db.table(tbl).where('[patientId+date]').between([r.id, Dexie.minKey], [r.id, Dexie.maxKey], true, true).toArray()) as LocalRow[]
+      for (const row of rows) {
+        const k = `${tbl}:${row.id}`
+        if (!known.get(k)?.includes(trustedLineage(row).ver ?? '')) unseen.push(k)
+      }
+    }
+    // Modifiche parallele di dati conosciuti, perse contro la loro cancellazione (arrivata
+    // prima): sono conflitti aperti qui, anche loro dati nuovi.
+    // Quelli che chi ha cancellato conosceva (e ha cancellato) non sono dati nuovi.
+    for (const c of (await db.conflicts.filter((x) => x.patientId === r.id && x.status === 'open' && x.tbl !== 'patients').toArray()) as LocalRow[]) {
+      if (!known.has(`conflicts:${c.id}`)) unseen.push(`conflicts:${c.id}`)
+    }
+    if (!unseen.length) return 'no'
+    const base = trustedLineage(local0)
+    const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`resurrect:${r.id}:${rLin.ver}:${base.ver ?? local0.updatedAt}`)))
+    const ver = btoa(String.fromCharCode(...h.slice(0, 9))).replace(/\+/g, '-').replace(/\//g, '_')
+    const anc = [...new Set([rLin.ver, ...(base.ver ? [base.ver] : []), ...(base.anc ?? []), ...(rLin.anc ?? [])])].slice(0, 128)
+    // Subito dopo la cancellazione, uguale su ogni telefono (niente "adesso").
+    const at = new Date(t(r.updatedAt) + 1).toISOString()
+    const conflict = await buildConflict('patients', r.id, { kind: 'deleted-elsewhere', lostAt: r.updatedAt, lostVer: rLin.ver, winnerVer: ver })
+    return db.transaction('rw', [db.patients, db.outbox, db.syncMeta, db.conflicts, db.graves, ...PATIENT_CHILD_TABLES.map((x) => db.table(x))], async () => {
+      const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
+      if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
+      if (!same((await db.patients.get(r.id)) as LocalRow | undefined, local0) || !samePending(await db.outbox.get(['patients', r.id]), pending0)) return 'retry' as const
+      await db.patients.put({ ...local0, updatedAt: at, ver, anc, verAt: at, ...(base.ver ? { rez: base.ver } : {}) } as never)
+      // `sent`: questa versione può esistere anche altrove (stessa su ogni telefono).
+      await db.outbox.put({ tbl: 'patients', id: r.id, at, sent: ver })
+      await db.graves.delete(['patients', r.id])
+      await putConflict(conflict)
       touched = true
       return true
     })
@@ -662,20 +1405,21 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         }
         if (await tryApply(remote, link, r, deferred)) changed++
         if (BLOB_TABLES.includes(r.tbl)) {
-          const paths = [blobPath(uid, r.id, 'image'), blobPath(uid, r.id, 'thumb')]
-          // Il server ha tenuto la cancellazione: i file cifrati non servono più.
-          // Se invece il record è vivo (anche se era in sospeso una rimozione di un
-          // giro precedente: la foto è "risorta"), i suoi file servono di nuovo.
-          for (const pth of paths) {
-            if (r.deleted) orphans.add(pth)
-            else orphans.delete(pth)
-          }
+          // File vecchi o di un record cancellato: si tolgono più avanti, con attesa (pruneBlobs).
+          // Solo se il file è cambiato rispetto a quello che c'era qui (vedi applyOnce) o cancellato.
+          if (r.deleted) pruneLater.add(`${r.tbl}:${r.id}`)
+          // Rimozioni immediate rimaste da una versione precedente dell'app: un record vivo
+          // (es. foto "risorta") ha di nuovo bisogno dei suoi file.
+          if (!r.deleted) for (const pth of [blobPath(uid, r.id, 'image'), blobPath(uid, r.id, 'thumb')]) orphans.delete(pth)
         }
       }
       await patchMeta(link, { cursor, skipped, deferred: [...deferred.values()], orphanBlobs: [...orphans] })
+      await savePruneLater(link)
       if (recs.length < PULL_BATCH) break
     }
     await removeOrphanBlobs(remote, link, [...orphans])
+    await pruneBlobs(remote, link)
+    await healBlobs(remote, link)
     return { changed, deferred: deferred.size }
   }
 
@@ -704,16 +1448,22 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         if (meta.userId !== remote.userId()) throw new Error('Account diverso da quello collegato.')
         if (meta.restorePending) throw new RestorePendingError()
         touched = false
+        conflictsQueued = false
         try {
           await checkProtocol(remote)
           const run: Run = { link: linkOf(meta), key: vault.key() }
           await syncVault(remote, meta, run)
-          const pushed = await push(remote, run)
+          let pushed = await push(remote, run)
           const fresh = await getMeta()
           if (!fresh || linkOf(fresh) !== linkOf(meta)) throw new SyncAbortedError()
           const { changed, deferred } = await pull(remote, fresh)
+          // Conflitti rilevati durante la ricezione: inviati subito, così gli altri
+          // dispositivi li vedono al loro prossimo giro (non a quello dopo).
+          if (conflictsQueued) pushed += await push(remote, run)
+          await pruneGraves()
           await patchMeta(linkOf(meta), { lastSyncAt: new Date().toISOString() })
-          return { pushed, pulled: changed, deferred }
+          const filesNotResent = (await getMeta())?.healFailed?.length ?? 0
+          return { pushed, pulled: changed, deferred, ...(filesNotResent ? { filesNotResent } : {}) }
         } finally {
           // Anche un giro interrotto può aver già applicato qualcosa.
           if (touched) store.notifyChanged()

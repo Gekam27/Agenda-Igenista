@@ -49,14 +49,15 @@ describe('foto e documenti: confronti e file', () => {
 
   it('i file di una foto "risorta" non vengono tolti da una cancellazione rimasta in sospeso', async () => {
     const { store, passphrase, cloud, a, b, photo } = await withPhoto()
-    // A cancella; quando torna la lapide la rimozione dei file fallisce (rete) e resta in sospeso.
+    // A cancella. Con P3 i file non si tolgono subito: la foto resta candidata alla pulizia
+    // (dopo l'attesa, vedi pruneBlobs). Qui la rete per le rimozioni è comunque giù.
     await store.photos.remove(photo.id)
     const ra = cloud.remote()
     ra.removeBlobs = async () => {
       throw new Error('fetch failed')
     }
     await a.sync(ra)
-    expect((await a.getMeta())?.orphanBlobs?.length).toBe(2)
+    expect((await a.getMeta())?.blobPrune?.map((c) => c.id)).toContain(photo.id)
     // B, offline, aveva modificato la foto DOPO la cancellazione: la sua versione vince e la foto torna.
     await tick()
     await b.store.photos.update({ ...photo, caption: 'da tenere' })
@@ -142,12 +143,11 @@ describe('file sostituiti in contemporanea e invii interrotti', () => {
     return { store, passphrase, cloud, a, b, doc }
   }
 
-  // DIFETTO CONFERMATO, NON ANCORA CORRETTO: i file stanno in un percorso unico per record
-  // (<utente>/<id>/image), quindi l'invio del telefono che perde può sovrascrivere il file di
-  // chi vince. Il record resta "in attesa" per sempre sugli altri telefoni (non perso, ma
-  // senza file). Correzione proposta: percorsi per versione del file (docs/CONSOLIDAMENTO-DATI.md, P3).
-  // `it.fails` passa finché il difetto c'è: quando la correzione arriva, diventa `it`.
-  it.fails('due telefoni sostituiscono lo stesso file: chi vince ha anche il file giusto nel cloud', async () => {
+  // P3 (corretto): prima i file stavano in un percorso unico per record
+  // (<utente>/<id>/image), quindi l'invio del telefono che perde poteva sovrascrivere il file di
+  // chi vince, e il record restava "in attesa" per sempre sugli altri telefoni. Ora ogni versione
+  // del file ha un percorso immutabile (docs/FILE-IMMUTABILI.md).
+  it('due telefoni sostituiscono lo stesso file: chi vince ha anche il file giusto nel cloud', async () => {
     const { store, passphrase, cloud, a, b, doc } = await withDoc()
     // A sostituisce prima, B dopo (B vince); ma A sincronizza per ultimo.
     await store.docs.save({ id: doc.id, title: 'Polizza A', category: 'assicurazione', date: '2026-01-01', file: img(2, 2), fileName: 'a.pdf' })
@@ -178,7 +178,10 @@ describe('file sostituiti in contemporanea e invii interrotti', () => {
     // Un telefono nuovo, in questo momento: il record nel cloud è ancora il vecchio, il file nuovo è a metà.
     const c = await device(cloud, passphrase)
     const res = await c.engine.sync(cloud.remote())
-    expect(res.deferred).toBe(1) // non salva un file che non corrisponde: aspetta
+    // Con P3 il file della versione nel cloud è nel suo percorso immutabile, intatto: il
+    // telefono nuovo riceve subito il record com'è nel cloud, con il suo file (prima: in attesa).
+    expect(res.deferred).toBe(0)
+    expect(await bytes(await c.store.docs.file(doc.id))).toEqual(new Uint8Array([1]))
     await a.sync(cloud.remote())
     const res2 = await c.engine.sync(cloud.remote())
     expect(res2.deferred).toBe(0)
@@ -187,10 +190,9 @@ describe('file sostituiti in contemporanea e invii interrotti', () => {
 })
 
 describe('integrità tra record su più dispositivi', () => {
-  // DIFETTO CONFERMATO, NON ANCORA CORRETTO (serve una decisione: docs/CONSOLIDAMENTO-DATI.md, P2).
-  // A cancella un paziente; B, offline, gli registra una seduta. Dopo la sincronizzazione la
-  // seduta esiste ma il paziente no: i dati clinici nuovi non sono più raggiungibili dall'app.
-  it.fails('una seduta registrata offline su un paziente cancellato altrove resta raggiungibile', async () => {
+  // P2 (corretto): A cancella un paziente; B, offline, gli registra una seduta. Prima la seduta
+  // restava nel database ma il paziente no: i dati clinici nuovi non erano più raggiungibili.
+  it('una seduta registrata offline su un paziente cancellato altrove resta raggiungibile', async () => {
     const { store, passphrase } = await freshStore()
     const cloud = new FakeCloud()
     const a = createSyncEngine(store, { allowTestKdf: true })

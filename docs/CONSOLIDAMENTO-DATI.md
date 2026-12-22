@@ -38,6 +38,8 @@ Ipotesi verificate e **non** risultate difetti:
 
 ### P1. Modifiche cliniche concorrenti: oggi una delle due si perde in silenzio
 
+> **Aggiornamento:** implementato con discendenza delle versioni (`ver`/`anc`) invece di `baseAt`, che si è dimostrato insufficiente. Dettagli, compatibilità, rischi e contratto per Codex: [CONFLITTI-CLINICI.md](CONFLITTI-CLINICI.md).
+
 Due telefoni offline modificano la stessa seduta. Vince quella con l'ora più recente, e l'altra
 sparisce ovunque (comportamento documentato, test `engine.test.ts` › "conflitti").
 
@@ -58,6 +60,8 @@ sparisce ovunque (comportamento documentato, test `engine.test.ts` › "conflitt
 
 ### P2. Paziente cancellato mentre un altro telefono, offline, gli aggiunge dati clinici
 
+> **Aggiornamento:** implementato come proposto (elenco cifrato nella lapide + resurrezione con conflitto P1), con versioni precedenti nell'elenco e pazienti inviati per ultimi. Dettagli: [PAZIENTE-CANCELLATO.md](PAZIENTE-CANCELLATO.md).
+
 Confermato (`it.fails` "una seduta registrata offline…"): la seduta nuova resta nel database ma il
 paziente non c'è più, quindi l'app non la mostra.
 
@@ -76,6 +80,8 @@ Alternative scartate:
 
 ### P3. File sostituiti in contemporanea: il file di chi vince può essere sovrascritto
 
+> **Aggiornamento:** implementato con percorsi per versione, doppia scrittura in transizione, pulizia con attesa (ora del server, stato del cloud) e riparazione automatica. Dettagli: [FILE-IMMUTABILI.md](FILE-IMMUTABILI.md).
+
 Confermato (`it.fails` "due telefoni sostituiscono lo stesso file…"). I file stanno in un percorso
 unico per record (`<utente>/<id>/image`), quindi l'invio del telefono che perde può arrivare dopo e
 sovrascrivere il file di chi vince. Il record resta in attesa per sempre sugli altri telefoni: non
@@ -91,6 +97,8 @@ ricavarla).
 - Costo: un caricamento in più per file finché dura la transizione.
 
 ### P4. Ripristino sicuro: oggi sostituisce tutto, anche le modifiche non sincronizzate
+
+> **Aggiornamento:** implementato (Dexie v7, istantanea a righe, al massimo 2, 30 giorni, annullamento che non riattiva cursori vecchi). Dettagli e contratto per Codex: [RIPRISTINO-SICURO.md](RIPRISTINO-SICURO.md).
 
 Il ripristino chiede conferma, ma non lascia uno stato recuperabile.
 
@@ -138,7 +146,7 @@ Ordine di lavoro proposto: P1 → P2 (si appoggia a P1) → P3 → P4 → P5. Og
 ## Per l'interfaccia (Codex)
 
 Nessuna modifica a pagine o stili in questo ramo. Con P1 e P2 servirà:
-- una lista "da rivedere": `store.conflicts.list()`, poi `keep(id, 'mia' | 'altra')`;
+- una lista "da rivedere": `store.conflicts.list()`, poi `store.conflicts.resolve(id, 'keep-current' | 'apply-lost')` (contratto completo in [CONFLITTI-CLINICI.md](CONFLITTI-CLINICI.md));
 - un avviso discreto quando ci sono conflitti.
 
 Con P4 servirà un pulsante "Annulla l'ultimo ripristino".

@@ -17,6 +17,7 @@ import {
   type EcmCourse,
   type Deadline,
   type WorkDoc,
+  type ConflictView,
 } from './types'
 import { newId, nextStamp, normalize, nowIso } from './util'
 import {
@@ -53,7 +54,70 @@ interface Row {
   createdAt: string
   updatedAt: string
   payload: string
+  /** Versione di questa riga (casuale) e versioni da cui discende, dalla più recente: vedi lineage(). */
+  ver?: string
+  anc?: string[]
+  /**
+   * updatedAt della riga quando le si è dato `ver`. Se non coincide più con updatedAt,
+   * la riga è stata riscritta da una versione vecchia dell'app che ha copiato il `ver`
+   * della versione precedente: quel `ver` non è affidabile (vedi trustedLineage).
+   */
+  verAt?: string
   [plain: string]: unknown
+}
+
+/** Discendenza di una versione: serve a riconoscere le modifiche parallele (conflitti). */
+export interface Lineage {
+  ver?: string
+  anc?: string[]
+  /**
+   * Solo per la versione con cui un paziente "risorge" (P2): la versione di cui ricopia i dati.
+   * Chi ha già quella versione tra le antenate non ha perso nulla (niente conflitto finto).
+   */
+  rez?: string
+}
+
+/** La discendenza di una riga, senza il `ver` se non è affidabile (riga riscritta da un'app vecchia). */
+export function trustedLineage(row: { ver?: string; anc?: string[]; verAt?: string; updatedAt?: unknown }): Lineage {
+  const rez = (row as { rez?: string }).rez
+  return row.ver && row.verAt === row.updatedAt ? { ver: row.ver, anc: row.anc, ...(rez ? { rez } : {}) } : { anc: row.anc }
+}
+/** Come si salva un conflitto (tutto cifrato tranne tbl, recordId, status). */
+export interface StoredConflict {
+  id: string
+  createdAt: string
+  updatedAt: string
+  tbl: string
+  recordId: string
+  kind: ConflictView['kind']
+  status: ConflictView['status']
+  lostAt: string
+  lostVer?: string
+  winnerVer?: string
+  /** La riga persa così com'era (con il suo payload cifrato), senza file. */
+  lostRow?: Record<string, unknown>
+  /**
+   * Foto/documenti: il file della versione persa è conservato col conflitto (campi
+   * image e thumb della riga locale, cifrati con la chiave di quella versione; nel cloud
+   * in <uid>/conflicts/<id>/). Solo finché il conflitto è aperto.
+   */
+  file?: boolean
+  /** Paziente a cui appartiene il dato (per cancellarlo con lui anche se il dato non c'è più). */
+  patientId?: string
+  resolution?: ConflictView['resolution']
+}
+
+/**
+ * Quante versioni precedenti si ricordano. Le versioni mai uscite dal telefono non
+ * entrano (vedi lineIn), quindi bastano per molti giri di modifiche tra dispositivi;
+ * oltre, un conflitto vero resta riconosciuto e al massimo se ne segnala uno in più.
+ */
+const ANC_MAX = 128
+const newVer = () => toB64Url(randomBytes(9))
+/** Una nuova versione che discende da `prev`. */
+export function lineage(prev?: Lineage, extra: string[] = []): { ver: string; anc: string[] } {
+  const anc = [...(prev?.ver ? [prev.ver] : []), ...extra, ...(prev?.anc ?? [])]
+  return { ver: newVer(), anc: [...new Set(anc)].slice(0, ANC_MAX) }
 }
 
 interface PhotoRow extends Row {
@@ -66,12 +130,40 @@ interface PhotoRow extends Row {
 type SettingsRow = Settings
 
 /** Modifica locale ancora da inviare al cloud (una per record: l'ultima vince). */
+/**
+ * Lapide già inviata (o ricevuta): discendenza dell'ultima cancellazione nota di un record.
+ * Serve a riconoscere una modifica fatta altrove senza aver visto la cancellazione
+ * anche dopo che la lapide ha lasciato la coda. Locale, senza dati clinici.
+ */
+export interface Grave {
+  tbl: string
+  id: string
+  at: string
+  ver: string
+  anc: string[]
+}
+
 export interface OutboxEntry {
   tbl: string
   id: string
   /** Quando è avvenuta (ISO): per una cancellazione è la data della lapide. */
   at: string
+  /** Solo per le cancellazioni: discendenza della lapide (viaggia cifrata con essa). */
+  ver?: string
+  anc?: string[]
+  /** Versione della riga che un invio ha già letto (può essere arrivata al cloud): vedi lineIn. */
+  sent?: string
+  /**
+   * Solo per la lapide di un paziente: i dati suoi che questo telefono conosceva e ha
+   * cancellato con lui, come "tabella:id:versione" (viaggia cifrato con la lapide, vedi P2).
+   */
+  children?: string[]
 }
+
+/** Le tabelle dei dati di un paziente (con indice [patientId+date]): si cancellano con lui. */
+/** Quante versioni precedenti di ogni dato del paziente porta la sua lapide (vedi P2). */
+const CHILD_ANC = 16
+export const PATIENT_CHILD_TABLES = ['appointments', 'visits', 'photos', 'consents', 'shares', 'aiNotes'] as const
 
 /** Stato della sincronizzazione su questo telefono (id fisso 'sync'). */
 export interface SyncMetaRow {
@@ -97,6 +189,10 @@ export class AgendaDB extends Dexie {
   ecm!: Table<Row, string>
   deadlines!: Table<Row, string>
   docs!: Table<PhotoRow, string>
+  conflicts!: Table<Row, string>
+  graves!: Table<Grave, [string, string]>
+  recovery!: Table<SnapshotHeader, string>
+  recoveryRows!: Table<{ n?: number; snap: string; tbl: string; row: unknown }, number>
 
   constructor(name: string) {
     super(name)
@@ -131,6 +227,54 @@ export class AgendaDB extends Dexie {
       deadlines: 'id, due',
       docs: 'id, date',
     })
+    // v6: versioni parallele conservate dalla sincronizzazione (conflitti da rivedere).
+    this.version(6).stores({
+      conflicts: 'id, [tbl+recordId], status',
+      // Solo locale (mai sincronizzata né nei backup): ultima cancellazione nota per record.
+      graves: '[tbl+id], at',
+    })
+    // v7: istantanee locali prima di un ripristino (P4). Mai sincronizzate né nei backup.
+    this.version(7).stores({
+      recovery: 'id, seq',
+      recoveryRows: '++n, snap, [snap+tbl]',
+    })
+  }
+}
+
+/** Intestazione di un'istantanea (le righe sono in recoveryRows, così come erano: già cifrate). */
+export interface SnapshotHeader {
+  id: string
+  /** Ordine di creazione (non dipende dall'orologio del telefono). */
+  seq: number
+  at: string
+  reason: SnapshotReason
+  rows: number
+  /** Generazione del collegamento scritta dall'operazione distruttiva (vedi undoRestore). */
+  linkAfter?: string
+}
+export type SnapshotReason = 'import' | 'cloud' | 'adopt' | 'undo'
+/** Istantanee tenute al massimo (la più recente e quella prima). */
+export const MAX_SNAPSHOTS = 2
+/** Dopo quanti giorni un'istantanea si cancella da sola. */
+export const SNAPSHOT_DAYS = 30
+/** Tabelle che non entrano in un'istantanea (le istantanee stesse). */
+const SNAPSHOT_EXCLUDED = ['recovery', 'recoveryRows']
+
+/** Errori di spazio pieno durante una transazione (nessun dato è cambiato): InsufficientSpaceError. */
+export function spaceError(e: unknown): unknown {
+  const all = [e, (e as { inner?: unknown })?.inner, ...((e as { failures?: unknown[] })?.failures ?? [])]
+  const quota = all.some((x) => {
+    const o = x as { name?: string; message?: string } | undefined
+    return o?.name === 'QuotaExceededError' || /quota/i.test(o?.message ?? '')
+  })
+  return quota ? new InsufficientSpaceError() : e
+}
+
+export class InsufficientSpaceError extends Error {
+  constructor() {
+    super(
+      'Spazio insufficiente per conservare una copia di sicurezza prima del ripristino. Esporta un backup su file e libera spazio, poi riprova. Nessun dato è stato modificato.',
+    )
   }
 }
 
@@ -149,6 +293,7 @@ const PLAIN: Record<string, readonly string[]> = {
   ecm: ['date'],
   deadlines: ['due'],
   docs: ['date'],
+  conflicts: ['tbl', 'recordId', 'status', 'file', 'patientId'],
 }
 /** Tabelle con file cifrati a parte (campi image e thumb, ognuno con la sua chiave per file). */
 export const BLOB_TABLES = ['photos', 'docs']
@@ -171,6 +316,17 @@ export interface DexieStoreOptions {
 }
 
 export type AgendaStore = DataStore & {
+  /**
+   * Istantanea dello stato attuale, da chiamare DENTRO una transazione su tutte le tabelle
+   * (db.tables) prima di un'operazione distruttiva: o tutto o niente (P4).
+   */
+  snapshotIn(reason: SnapshotReason, linkAfter?: string): Promise<void>
+  /** Controlla prima che ci sia spazio per un'istantanea (InsufficientSpaceError se no). */
+  checkSnapshotSpace(): Promise<void>
+  /** Toglie un paziente cancellato (e i suoi dati e conflitti) dalle istantanee; dentro una transazione con recovery e recoveryRows. */
+  purgePatientFromSnapshots(patientId: string): Promise<void>
+  /** Cifra un record come riga della tabella (usato dalla sincronizzazione per i conflitti). */
+  encodeRow(table: string, rec: { id: string } & Record<string, unknown>): Promise<Row>
   db: AgendaDB
   vault: Vault
   /** Avvisa schermate e altre schede di dati cambiati dall'esterno (sincronizzazione). */
@@ -229,15 +385,31 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   })
 
   // ---- Coda per il cloud: da chiamare dentro la transazione della scrittura ----
-  function track(tbl: string, id: string, at = nowIso()) {
-    return db.outbox.put({ tbl, id, at })
+  function track(tbl: string, id: string, at = nowIso(), lin?: Lineage & { children?: string[] }) {
+    return db.outbox.put({ tbl, id, at, ...(lin ?? {}) })
+  }
+  /**
+   * Discendenza della nuova versione di un record, da calcolare DENTRO la transazione
+   * della scrittura (con outbox). Se la versione precedente non è mai uscita dal
+   * telefono (in coda e mai letta da un invio), nessun altro può averla vista: non
+   * entra tra le antenate. Così cento salvataggi automatici non riempiono la lista.
+   */
+  async function lineIn(tbl: string, id: string, prev?: Lineage, extra: string[] = []): Promise<{ ver: string; anc: string[] }> {
+    if (!prev?.ver) return lineage(prev, extra)
+    const p = await db.outbox.get([tbl, id])
+    return lineage(p && p.sent !== prev.ver ? { anc: prev.anc } : prev, extra)
+  }
+  /** Come lineIn, per la riga nuova (con updatedAt `at`): vedi Row.verAt. */
+  async function rowLine(tbl: string, id: string, at: string, prev?: Lineage, extra: string[] = []) {
+    return { ...(await lineIn(tbl, id, prev, extra)), verAt: at }
   }
   async function removeIn(table: 'appointments' | 'visits' | 'photos' | 'payments' | 'ecm' | 'deadlines' | 'docs', id: string) {
     await db.transaction('rw', db[table], db.outbox, async () => {
       const prev = await db[table].get(id)
       await db[table].delete(id)
-      // La lapide è sempre più recente della versione che cancella (vedi nextStamp).
-      await track(table, id, nextStamp(prev?.updatedAt))
+      // La lapide è sempre più recente della versione che cancella (vedi nextStamp)
+      // e ne discende (vedi lineage): così le modifiche parallele si riconoscono.
+      await track(table, id, nextStamp(prev?.updatedAt), prev ? await lineIn(table, id, prev) : undefined)
     })
     changed()
   }
@@ -256,10 +428,14 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   }
 
   async function decode<T>(table: string, row: Row): Promise<T> {
-    const { payload, ...plain } = row
+    const { payload, ver: _ver, anc: _anc, verAt: _verAt, ...plain } = row
     const secret = await decryptJson<Record<string, unknown>>(vault.key(), payload, aad(table, row.id))
     const out: Record<string, unknown> = { ...secret, ...plain }
-    if (BLOB_TABLES.includes(table)) {
+    // Righe scritte da versioni vecchie dell'app possono avere ver/anc dentro il payload.
+    delete out.ver
+    delete out.anc
+    delete out.verAt
+    if (BLOB_TABLES.includes(table) || table === 'conflicts') {
       delete out.image
       delete out.thumb
       delete out.fileKey
@@ -291,17 +467,20 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       | 'aiNotes'
       | 'payments'
       | 'ecm'
-      | 'deadlines',
+      | 'deadlines'
+      | 'conflicts',
     draft: Draft<T>,
+    extraAnc: string[] = [],
   ): Promise<T> {
     vault.key()
     const existing = draft.id ? await db[table].get(draft.id) : undefined
     const record = stamp<T>(draft, existing)
     // Le proprietà undefined non vanno nel payload.
     const clean = JSON.parse(JSON.stringify(record)) as T
-    const row = await encode(table, clean)
+    const enc = await encode(table, clean)
     await db.transaction('rw', db[table], db.outbox, async () => {
-      await db[table].put(row)
+      const cur = (await db[table].get(record.id)) as Row | undefined
+      await db[table].put({ ...enc, ...(await rowLine(table, record.id, record.updatedAt, cur, extraAnc)) })
       await track(table, record.id, record.updatedAt)
     })
     changed()
@@ -321,7 +500,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
 
   // ---- Foto ----
   async function photoFileKey(row: PhotoRow, table = 'photos'): Promise<{ meta: Photo; key: CryptoKey }> {
-    const { payload, ...plain } = row
+    const { payload, ver: _ver, anc: _anc, ...plain } = row
     const secret = await decryptJson<Record<string, unknown>>(vault.key(), payload, aad(table, row.id))
     const key = await importRawKey(fromB64Url(secret.fileKey as string))
     const meta = { ...secret, ...plain } as Record<string, unknown>
@@ -380,11 +559,152 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       row = { ...old!, ...(await encode('docs', { ...clean, fileKey: prevMeta!.fileKey })) } as PhotoRow
     }
     await db.transaction('rw', db.docs, db.outbox, async () => {
-      await db.docs.put(row)
+      await db.docs.put({ ...row, ...(await rowLine('docs', id, now, old)) })
       await track('docs', id, now)
     })
     changed()
     return meta
+  }
+
+  /**
+   * La versione persa di un conflitto diventa la nuova versione attuale. Discende sia
+   * da lei sia dalla versione che l'aveva superata (`extra`): sugli altri telefoni non
+   * è una modifica parallela e non crea un nuovo conflitto.
+   */
+  async function restoreVersion(tbl: string, recordId: string, lostRow: Row, extra: string[], file?: { image: Uint8Array<ArrayBuffer>; thumb: Uint8Array<ArrayBuffer> }) {
+    if (tbl === 'photos' || tbl === 'docs') {
+      const cur = await db[tbl].get(recordId)
+      const lostSecret = await decryptJson<Record<string, unknown>>(vault.key(), lostRow.payload, aad(tbl, recordId))
+      let next: Record<string, unknown>
+      let bytes: { image: Uint8Array<ArrayBuffer>; thumb: Uint8Array<ArrayBuffer> }
+      if (file) {
+        // Il file della versione persa è stato conservato: torna tutto, file compreso.
+        const { payload: _p, ver: _v, anc: _a, image: _i, thumb: _t, ...plain } = lostRow
+        next = { ...lostSecret, ...plain }
+        bytes = file
+      } else {
+        // Solo i dati (didascalia, titolo…): il file resta quello attuale.
+        if (!cur) throw new Error('Il file non esiste più su questo dispositivo: non si può ripristinare questa versione.')
+        const secret = await decryptJson<Record<string, unknown>>(vault.key(), cur.payload, aad(tbl, recordId))
+        const keep = tbl === 'docs' ? { mime: secret.mime, fileName: secret.fileName, size: secret.size } : { mime: secret.mime }
+        const { payload: _p, ver: _v, anc: _a, image: _i, thumb: _t, ...plain } = lostRow
+        next = { ...lostSecret, ...plain, ...keep, fileKey: secret.fileKey }
+        bytes = { image: cur.image, thumb: cur.thumb }
+      }
+      next = { ...next, id: recordId, createdAt: cur?.createdAt ?? lostRow.createdAt, updatedAt: nextStamp(cur?.updatedAt ?? lostRow.updatedAt) }
+      const enc = await encode(tbl, JSON.parse(JSON.stringify(next)) as { id: string })
+      await db.transaction('rw', db[tbl], db.outbox, async () => {
+        const now = await db[tbl].get(recordId)
+        await db[tbl].put({ ...enc, ...bytes, ...(await rowLine(tbl, recordId, next.updatedAt as string, now, extra)) } as PhotoRow)
+        await track(tbl, recordId, next.updatedAt as string)
+      })
+      changed()
+      return
+    }
+    const lost = await decode<Record<string, unknown>>(tbl, lostRow)
+    const { createdAt: _c, updatedAt: _u, ...draft } = lost
+    await saveIn(tbl as 'visits', { ...(draft as object), id: recordId } as Draft<Visit>, extra)
+  }
+
+  async function removeAny(tbl: string, id: string) {
+    if (tbl === 'patients') return store.patients.remove(id)
+    vault.key()
+    await db.transaction('rw', db.table(tbl), db.outbox, async () => {
+      const prev = (await db.table(tbl).get(id)) as Row | undefined
+      if (!prev) return
+      await db.table(tbl).delete(id)
+      await track(tbl, id, nextStamp(prev.updatedAt), await lineIn(tbl, id, prev))
+    })
+    changed()
+  }
+
+  // ---- Istantanee prima dei ripristini (P4) ----
+  const snapshotTables = () => db.tables.filter((t) => !SNAPSHOT_EXCLUDED.includes(t.name))
+  const CHUNK = 200
+
+  /** Scaduta? Un'ora nel futuro (orologio sbagliato allora) conta come adesso. */
+  const expired = (h: SnapshotHeader) => {
+    const at = Math.min(Date.parse(h.at), Date.now())
+    return Date.now() - at > SNAPSHOT_DAYS * 86_400_000
+  }
+
+  async function dropSnapshot(id: string) {
+    await db.recoveryRows.where('snap').equals(id).delete()
+    await db.recovery.delete(id)
+  }
+
+  /**
+   * Toglie un paziente cancellato da tutte le istantanee: lui, i suoi dati e i conflitti che lo
+   * riguardano (anche quelli senza patientId, cercati per tbl+recordId). Va chiamata dentro una
+   * transazione che comprende recovery e recoveryRows: sia quando si cancella qui, sia quando la
+   * cancellazione arriva da un altro telefono (GDPR: un annullamento non lo riporta indietro).
+   */
+  async function purgePatientFromSnapshots(id: string) {
+    for (const h of await db.recovery.toArray()) {
+      const known = new Set<string>([`patients:${id}`])
+      await db.recoveryRows.where('[snap+tbl]').equals([h.id, 'patients']).filter((r) => (r.row as Row).id === id).delete()
+      for (const t of PATIENT_CHILD_TABLES) {
+        const rows = db.recoveryRows.where('[snap+tbl]').equals([h.id, t]).filter((r) => (r.row as Row).patientId === id)
+        for (const r of await rows.toArray()) known.add(`${t}:${(r.row as Row).id}`)
+        await rows.delete()
+      }
+      await db.recoveryRows
+        .where('[snap+tbl]')
+        .equals([h.id, 'conflicts'])
+        .filter((r) => {
+          const c = r.row as Row & { tbl?: string; recordId?: string }
+          return c.patientId === id || known.has(`${c.tbl}:${c.recordId}`)
+        })
+        .delete()
+      const left = await db.recoveryRows.where('snap').equals(h.id).count()
+      await db.recovery.update(h.id, { rows: left })
+    }
+  }
+
+  /** Toglie le istantanee scadute e le più vecchie oltre `keep` (per ordine di creazione). */
+  async function pruneSnapshotsIn(keep: number) {
+    const all = await db.recovery.orderBy('seq').reverse().toArray()
+    for (const [i, h] of all.entries()) if (i >= keep || expired(h)) await dropSnapshot(h.id)
+  }
+
+  /** Copia le righe di tutte le tabelle a pezzi (meno memoria con molte foto). */
+  async function writeSnapshot(reason: SnapshotReason, linkAfter?: string): Promise<string> {
+    const id = newId()
+    let rows = 0
+    for (const t of snapshotTables()) {
+      const keys = await t.toCollection().primaryKeys()
+      for (let i = 0; i < keys.length; i += CHUNK) {
+        const part = (await t.bulkGet(keys.slice(i, i + CHUNK))).filter((r) => r !== undefined)
+        rows += part.length
+        await db.recoveryRows.bulkAdd(part.map((row) => ({ snap: id, tbl: t.name, row })))
+      }
+    }
+    const last = await db.recovery.orderBy('seq').last()
+    await db.recovery.put({ id, seq: (last?.seq ?? 0) + 1, at: nowIso(), reason, rows, ...(linkAfter ? { linkAfter } : {}) })
+    return id
+  }
+
+  async function snapshotIn(reason: SnapshotReason, linkAfter?: string) {
+    // Al massimo MAX_SNAPSHOTS compresa questa.
+    await pruneSnapshotsIn(MAX_SNAPSHOTS - 1)
+    await writeSnapshot(reason, linkAfter)
+  }
+
+  async function checkSnapshotSpace() {
+    const est = await (globalThis as { navigator?: { storage?: { estimate?: () => Promise<{ usage?: number; quota?: number }> } } }).navigator?.storage?.estimate?.().catch(() => undefined)
+    if (!est?.quota || est.usage === undefined) return // non disponibile: decide la transazione (atomica)
+    // L'uso comprende le istantanee già fatte: i dati di adesso sono circa uso / (1 + istantanee).
+    const data = est.usage / (1 + (await db.recovery.count()))
+    if (est.quota - est.usage < data * 1.2) throw new InsufficientSpaceError()
+  }
+
+  /** Ci sono dati da proteggere (oltre a cassaforte, impostazioni e stato della sync)? */
+  async function hasData() {
+    for (const t of snapshotTables()) {
+      if (['vault', 'settings', 'syncMeta'].includes(t.name)) continue
+      if ((await t.count()) > 0) return true
+    }
+    return false
   }
 
   const store: AgendaStore = {
@@ -443,16 +763,45 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         vault.key()
         const range = (t: Table<Row, string> | Table<PhotoRow, string>) =>
           t.where('[patientId+date]').between([id, MIN], [id, MAX], true, true)
-        const tables = ['appointments', 'visits', 'photos', 'consents', 'shares', 'aiNotes'] as const
-        await db.transaction('rw', [db.patients, ...tables.map((t) => db[t]), db.outbox], async () => {
+        const tables = PATIENT_CHILD_TABLES
+        await db.transaction('rw', [db.patients, ...tables.map((t) => db[t]), db.outbox, db.conflicts, db.recovery, db.recoveryRows], async () => {
+          // Cancellare un paziente lo toglie anche dalle istantanee locali (P4): un annullamento
+          // di ripristino non lo riporta indietro (GDPR, cancellazione confermata).
+          await purgePatientFromSnapshots(id)
+          const gone: [string, string][] = [['patients', id]]
+          const children: string[] = []
           for (const t of tables) {
             // Ogni cancellazione va in coda, così sparisce anche dagli altri telefoni.
-            for (const row of (await range(db[t]).toArray()) as Row[]) await track(t, row.id, nextStamp(row.updatedAt))
+            for (const row of (await range(db[t]).toArray()) as Row[]) {
+              await track(t, row.id, nextStamp(row.updatedAt), await lineIn(t, row.id, row))
+              gone.push([t, row.id])
+              // Versione attuale e le precedenti più recenti: un telefono rimasto indietro
+              // su questo dato lo conosce comunque (non è un dato nuovo).
+              const tl = trustedLineage(row)
+              children.push(`${t}:${row.id}:${[tl.ver ?? '', ...(row.anc ?? []).slice(0, CHILD_ANC)].join('|')}`)
+            }
             await range(db[t]).delete()
+          }
+          // Anche le versioni perse (conflitti) del paziente e dei suoi dati: cancellare
+          // un paziente cancella tutto ciò che lo riguarda, su ogni dispositivo e nel cloud.
+          const own = (await db.conflicts.where('[tbl+recordId]').anyOf(gone).toArray()) as Row[]
+          // Anche le versioni perse di dati suoi che qui non ci sono più.
+          const lost = (await db.conflicts.filter((c) => c.patientId === id).toArray()) as Row[]
+          for (const c of new Map([...own, ...lost].map((x) => [x.id, x])).values()) {
+            await db.conflicts.delete(c.id)
+            // Con una versione: distingue questa cancellazione dalle voci in coda lasciate da un
+            // ripristino di un'app senza P1 (vedi engine, adoptLegacyPending).
+            await track('conflicts', c.id, nextStamp(c.updatedAt), lineage())
+            // Anche i conflitti nell'elenco: chi riceve la lapide e li ha ancora aperti (la loro
+            // cancellazione arriva dopo, o è stata superata da una risoluzione) non li conta come nuovi.
+            children.push(`conflicts:${c.id}:`)
           }
           const prev = await db.patients.get(id)
           await db.patients.delete(id)
-          await track('patients', id, nextStamp(prev?.updatedAt))
+          // La lapide dice quali dati si conoscevano: chi riceve la cancellazione e ha dati
+          // nuovi del paziente (scritti senza vederla) non li perde (vedi engine, P2).
+          const lin = prev ? await lineIn('patients', id, prev) : lineage()
+          await track('patients', id, nextStamp(prev?.updatedAt), { ...lin, children } as Lineage)
         })
         changed()
       },
@@ -546,7 +895,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           mime: input.image.type || 'image/jpeg',
         }
         const clean = JSON.parse(JSON.stringify(meta)) as Photo
-        const row = (await encode('photos', { ...clean, fileKey: toB64Url(rawKey) })) as PhotoRow
+        const row = { ...(await encode('photos', { ...clean, fileKey: toB64Url(rawKey) })), ...lineage(), verAt: now } as PhotoRow
         rawKey.fill(0)
         row.image = await encryptBytes(fileKey, new Uint8Array(await input.image.arrayBuffer()), aad('photos', id, 'image'))
         row.thumb = await encryptBytes(fileKey, new Uint8Array(await input.thumb.arrayBuffer()), aad('photos', id, 'thumb'))
@@ -564,7 +913,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         const next = { ...photo, updatedAt: nextStamp(row.updatedAt), fileKey: secret.fileKey }
         const enc = await encode('photos', JSON.parse(JSON.stringify(next)) as typeof next)
         await db.transaction('rw', db.photos, db.outbox, async () => {
-          await db.photos.put({ ...row, ...enc })
+          await db.photos.put({ ...row, ...enc, ...(await rowLine('photos', row.id, next.updatedAt, row)) })
           await track('photos', row.id, next.updatedAt)
         })
         changed()
@@ -649,6 +998,47 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       remove: (id) => removeIn('docs', id),
     },
 
+    conflicts: {
+      async list(o) {
+        vault.key()
+        const rows = o?.includeResolved ? await db.conflicts.toArray() : await db.conflicts.where('status').equals('open').toArray()
+        const out: ConflictView[] = []
+        for (const r of rows) {
+          const c = await decode<StoredConflict>('conflicts', r)
+          if (c.status !== 'open' && !o?.includeResolved) continue
+          const lost = c.lostRow ? await decode<Record<string, unknown>>(c.tbl, c.lostRow as Row).catch(() => undefined) : undefined
+          out.push({ id: c.id, tbl: c.tbl, recordId: c.recordId, kind: c.kind, status: c.status, lostAt: c.lostAt, lost, hasFile: !!c.file, resolution: c.resolution })
+        }
+        return out.sort((a, b) => b.lostAt.localeCompare(a.lostAt))
+      },
+      async count() {
+        return db.conflicts.where('status').equals('open').count()
+      },
+      async resolve(id, choice) {
+        vault.key()
+        const row = await db.conflicts.get(id)
+        if (!row) throw new Error('Conflitto non trovato.')
+        const c = await decode<StoredConflict>('conflicts', row)
+        if (c.status !== 'open') return
+        if (choice === 'apply-lost') {
+          if (c.kind === 'edit') {
+            if (!c.lostRow) throw new Error('Versione non disponibile.')
+            const f = row as Row & { image?: Uint8Array<ArrayBuffer>; thumb?: Uint8Array<ArrayBuffer> }
+            const file = c.file && f.image && f.thumb ? { image: f.image, thumb: f.thumb } : undefined
+            if (c.file && !file) throw new Error('Il file di questa versione non è ancora arrivato su questo dispositivo: riprova dopo la sincronizzazione.')
+            await restoreVersion(c.tbl, c.recordId, c.lostRow as Row, [c.lostVer, c.winnerVer].filter((v): v is string => !!v), file)
+          } else {
+            await removeAny(c.tbl, c.recordId)
+          }
+        }
+        // Cancellazione di un paziente confermata: il conflitto è già stato cancellato con lui.
+        if (!(await db.conflicts.get(id))) return
+        // Risolto: la versione scartata (e il suo file) non si conserva più.
+        const { id: _i, createdAt: _c, updatedAt: _u, lostRow: _l, ...rest } = c
+        await saveIn<StoredConflict>('conflicts', { ...rest, id: c.id, status: 'resolved', resolution: choice })
+      },
+    },
+
     settings: {
       async get() {
         const s = await db.settings.get('app')
@@ -671,8 +1061,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           for (const t of ENCRYPTED_TABLES) {
             const rows = (await db.table(t).toArray()) as Row[]
             tables[t] =
-              BLOB_TABLES.includes(t)
-                ? (rows as PhotoRow[]).map((r) => ({ ...r, image: toB64Url(r.image), thumb: toB64Url(r.thumb) }))
+              BLOB_TABLES.includes(t) || t === 'conflicts'
+                ? (rows as PhotoRow[]).map((r) => (r.image ? { ...r, image: toB64Url(r.image), thumb: toB64Url(r.thumb) } : r))
                 : rows
           }
           tables.settings = await db.settings.toArray()
@@ -692,7 +1082,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         return file
       },
 
-      async importAll(file, secret) {
+      async importAll(file, secret, o) {
         if (file?.app !== 'agenda-igienista' || file.format !== 'agenda-backup' || file.version !== 1) {
           throw new Error('Il file non è un backup valido di Agenda Igienista.')
         }
@@ -722,20 +1112,24 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
             if (typeof r?.id !== 'string' || typeof r.payload !== 'string') throw new Error('Il backup è danneggiato: nessun dato è stato modificato.')
           }
         }
+        if (!o?.withoutSnapshot) await checkSnapshotSpace()
         await db.transaction('rw', db.tables, async () => {
+          // Prima di sostituire: istantanea dello stato attuale, nella stessa transazione.
+          const linkAfter = newId()
+          if (!o?.withoutSnapshot) await snapshotIn('import', linkAfter)
           // Lo stato della sincronizzazione resta: se era attiva, la sync si ferma
           // finché l'utente non sceglie se il backup sostituisce il cloud o no.
           const syncMeta = await db.syncMeta.get('sync')
           // Si tiene la scelta "chiedi la frase all'apertura", non la vecchia chiave.
           const device = (await db.table('vault').get('device')) as DeviceUnlock | undefined
-          await Promise.all(db.tables.filter((t) => t.name !== 'syncMeta').map((t) => t.clear()))
+          await Promise.all(snapshotTables().filter((t) => t.name !== 'syncMeta').map((t) => t.clear()))
           // Nuova generazione del collegamento: un giro di sync in corso non scrive sul ripristino.
-          if (syncMeta) await db.syncMeta.put({ ...syncMeta, restorePending: true, linkId: newId() })
+          if (syncMeta) await db.syncMeta.put({ ...syncMeta, restorePending: true, linkId: linkAfter })
           for (const t of ENCRYPTED_TABLES) {
             const rows = tables[t] ?? []
             await db.table(t).bulkPut(
-              BLOB_TABLES.includes(t)
-                ? rows.map((r) => ({ ...r, image: fromB64Url(r.image as string), thumb: fromB64Url(r.thumb as string) }))
+              BLOB_TABLES.includes(t) || t === 'conflicts'
+                ? rows.map((r) => (typeof r.image === 'string' ? { ...r, image: fromB64Url(r.image), thumb: fromB64Url(r.thumb as string) } : r))
                 : rows,
             )
           }
@@ -744,6 +1138,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           const { passkeys: _passkeys, ...vaultRec } = rec
           await db.vault.put(vaultRec)
           if (device?.requireUnlock) await db.table('vault').put({ id: 'device', requireUnlock: true })
+        }).catch((e) => {
+          throw spaceError(e)
         })
         vault.lock()
         if ('passphrase' in secret) await vault.unlock(secret.passphrase)
@@ -751,10 +1147,78 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         changed()
       },
 
-      async wipe() {
-        await db.transaction('rw', db.tables, async () => {
-          await Promise.all(db.tables.map((t) => t.clear()))
+      async wipe(o) {
+        const auto = !!o?.snapshot || !!o?.keepSnapshots
+        const protect = !!o?.snapshot && (await hasData())
+        if (protect) await checkSnapshotSpace()
+        await db
+          .transaction('rw', db.tables, async () => {
+            if (auto) {
+              // Operazione automatica: le istantanee esistenti restano sempre.
+              if (protect) await snapshotIn(o!.snapshot!)
+              await Promise.all(snapshotTables().map((t) => t.clear()))
+            } else {
+              // "Cancella tutto" chiesto dall'utente: anche le istantanee.
+              await Promise.all(db.tables.map((t) => t.clear()))
+            }
+          })
+          .catch((e) => {
+            throw spaceError(e)
+          })
+        vault.lock()
+        changed()
+      },
+
+      async snapshots() {
+        // Solo le scadute: dopo un annullamento possono essercene 3 per un po' (vedi undoRestore).
+        await db.transaction('rw', db.recovery, db.recoveryRows, async () => {
+          for (const h of await db.recovery.toArray()) if (expired(h)) await dropSnapshot(h.id)
         })
+        const all = await db.recovery.orderBy('seq').reverse().toArray()
+        return all.map((h) => ({ id: h.id, at: h.at, reason: h.reason, rows: h.rows, expiresAt: new Date(Math.min(Date.parse(h.at), Date.now()) + SNAPSHOT_DAYS * 86_400_000).toISOString() }))
+      },
+
+      async undoRestore(id) {
+        if (!(await db.recovery.get(id))) throw new Error('Copia di sicurezza non trovata (forse scaduta).')
+        await checkSnapshotSpace()
+        await db
+          .transaction('rw', db.tables, async () => {
+            const header = await db.recovery.get(id)
+            if (!header) throw new Error('Copia di sicurezza non trovata (forse scaduta).')
+            type Meta = SyncMetaRow & { restorePending?: boolean; linkId?: string; userId?: string }
+            const before = (await db.syncMeta.get('sync')) as Meta | undefined
+            // Anche l'annullamento si può annullare: prima l'istantanea di adesso.
+            const undoId = await writeSnapshot('undo')
+            // Annullamenti ripetuti non accumulano copie: restano al massimo MAX_SNAPSHOTS + 1
+            // (sempre quella che si annulla e quella appena fatta).
+            const others = (await db.recovery.orderBy('seq').reverse().toArray()).filter((h) => h.id !== id && h.id !== undoId)
+            for (const [i, h] of others.entries()) if (i >= MAX_SNAPSHOTS - 1 || expired(h)) await dropSnapshot(h.id)
+            await Promise.all(snapshotTables().map((t) => t.clear()))
+            for (const t of snapshotTables()) {
+              const rows = await db.recoveryRows.where('[snap+tbl]').equals([id, t.name]).toArray()
+              for (let i = 0; i < rows.length; i += CHUNK) await t.bulkPut(rows.slice(i, i + CHUNK).map((r) => r.row))
+            }
+            const meta = (await db.syncMeta.get('sync')) as Meta | undefined
+            if (meta) {
+              if (!before || before.userId !== meta.userId) {
+                // Scollegato nel frattempo, o collegato a un altro account: non si ricollega da solo.
+                await db.syncMeta.delete('sync')
+              } else {
+                // Mai riattivare il collegamento vecchio così com'era: nuova generazione (un giro in
+                // corso si ferma). La sync riparte da sola solo se il ripristino annullato è proprio
+                // quello ancora in attesa (niente è uscito da qui); altrimenti aspetta una scelta.
+                const unresolved = !!before.restorePending && !!header.linkAfter && before.linkId === header.linkAfter
+                await db.syncMeta.put({ ...meta, id: 'sync', linkId: newId(), ...(unresolved ? {} : { restorePending: true }) } as SyncMetaRow)
+              }
+            } else if (before) {
+              // Collegato dopo l'istantanea: il collegamento resta, ma i dati rimessi non sono
+              // quelli del cloud: la sync aspetta che l'utente scelga chi vince.
+              await db.syncMeta.put({ ...before, id: 'sync', linkId: newId(), restorePending: true } as SyncMetaRow)
+            }
+          })
+          .catch((e) => {
+            throw spaceError(e)
+          })
         vault.lock()
         changed()
       },
@@ -765,6 +1229,11 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     },
 
     notifyChanged: changed,
+
+    encodeRow: (table, rec) => encode(table, rec),
+    snapshotIn,
+    purgePatientFromSnapshots,
+    checkSnapshotSpace,
 
     async enqueueAll() {
       const at = nowIso()
