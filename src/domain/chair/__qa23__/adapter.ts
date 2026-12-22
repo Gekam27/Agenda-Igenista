@@ -345,6 +345,8 @@ export interface QaEnv {
   dbName: string
   clock: QaClock
   m: QaMgr
+  /** Giro 2: l'oggetto di openChairPersistence (manager, drafts, isCurrent, unreadable, dispose). */
+  cp?: Obj
   /** API per Codex della Fase 3 (store.chair o fabbrica), caricata alla prima richiesta. */
   chair(): Promise<QaChair>
   drafts(): Promise<QaDrafts>
@@ -363,17 +365,23 @@ export interface EnvOptions {
   fresh?: boolean
 }
 
-async function buildManager(qa: Qa, store: AgendaStore, c: QaClock): Promise<QaMgr> {
+async function buildManager(qa: Qa, store: AgendaStore, c: QaClock): Promise<{ m: QaMgr; cp?: Obj }> {
+  let n = 0
+  const newId = () => `qa23-${Math.random().toString(36).slice(2, 8)}-${++n}`
+  // Giro 2: punto d'ingresso reale della Fase 2 (persistence.ts).
+  const open = (await qa.tryFind(['openChairPersistence'])) as Fn | undefined
+  if (open) {
+    const cp = (await open(store, { now: c.now, newId })) as Obj
+    return { m: wrapManager(cp.manager as Obj), cp }
+  }
   const ns = (store as unknown as Obj).chair as Obj | undefined
   for (const cand of [ns?.manager, ns?.sessions, ns?.session, ns]) {
-    if (cand && typeof cand.start === 'function' && typeof cand.segments?.add === 'function') return wrapManager(cand)
+    if (cand && typeof cand.start === 'function' && typeof cand.segments?.add === 'function') return { m: wrapManager(cand) }
   }
   const Repo = await qa.find(['DexieChairRepository', 'createDexieChairRepository', 'createChairRepository'], 'repository Dexie delle sedute (P1)')
   const repo = make(Repo, store)
   const M = await qa.find([/SessionManager$/], 'manager delle sedute (P2)')
-  let n = 0
-  const newId = () => `qa23-${Math.random().toString(36).slice(2, 8)}-${++n}`
-  return wrapManager(make(M, { repo, now: c.now, newId }))
+  return { m: wrapManager(make(M, { repo, now: c.now, newId })) }
 }
 
 export async function openEnv(qa: Qa, opts: EnvOptions = {}): Promise<QaEnv> {
@@ -382,7 +390,7 @@ export async function openEnv(qa: Qa, opts: EnvOptions = {}): Promise<QaEnv> {
   const store = createDexieStore({ dbName, fastKdfForTests: true })
   if (opts.fresh === false) await store.vault.unlock(PASSPHRASE)
   else await store.vault.setUp(PASSPHRASE)
-  const m = await buildManager(qa, store, c)
+  const { m, cp } = await buildManager(qa, store, c)
   let chairP: Promise<QaChair> | undefined
   let draftsP: Promise<QaDrafts> | undefined
   const env: QaEnv = {
@@ -391,8 +399,9 @@ export async function openEnv(qa: Qa, opts: EnvOptions = {}): Promise<QaEnv> {
     dbName,
     clock: c,
     m,
-    chair: () => (chairP ??= buildChair(qa, store, m)),
-    drafts: () => (draftsP ??= buildDrafts(qa, store)),
+    chair: () => (chairP ??= buildChair(qa, store, m, cp, c)),
+    drafts: () => (draftsP ??= buildDrafts(qa, store, cp)),
+    cp,
     reload: () => openEnv(qa, { dbName, clock: c, fresh: false }),
     rows: async (table) => {
       const t = store.db.tables.find((x) => x.name === table)
@@ -408,31 +417,32 @@ export async function openEnv(qa: Qa, opts: EnvOptions = {}): Promise<QaEnv> {
 // ---------------------------------------------------------------------------------------------
 
 export interface QaDrafts {
-  save(draft: Obj): Promise<unknown>
-  list(visitId: string): Promise<Obj[]>
-  latest(visitId: string): Promise<Obj | undefined>
-  previous(visitId: string, version: number): Promise<Obj | undefined>
-  next(visitId: string, version: number): Promise<Obj | undefined>
-  removeVisit(visitId: string): Promise<unknown>
+  /** `draft` = contenuto opaco con almeno { id?, status }; il resto diventa il payload. */
+  save(ref: Ref, draft: Obj): Promise<unknown>
+  list(ref: Ref): Promise<Obj[]>
+  latest(ref: Ref): Promise<Obj | undefined>
+  previous(ref: Ref, id: string): Promise<Obj | undefined>
+  next(ref: Ref, id: string): Promise<Obj | undefined>
+  removeVisit(ref: Ref): Promise<unknown>
   raw: Obj
 }
 
-async function buildDrafts(qa: Qa, store: AgendaStore): Promise<QaDrafts> {
-  const ns = (store as unknown as Obj).chair as Obj | undefined
-  let r: Obj | undefined = ns?.drafts && fnOf(ns.drafts, ['save', 'put']) ? (ns.drafts as Obj) : undefined
+async function buildDrafts(qa: Qa, store: AgendaStore, cp?: Obj): Promise<QaDrafts> {
+  // Giro 2: cp.drafts (ChairDraftRepository della Fase 2): tutti i metodi ricevono il SessionRef.
+  let r: Obj | undefined = cp?.drafts as Obj | undefined
   if (!r) {
-    const D = await qa.find(['DexieChairDraftRepository', 'ChairDraftRepository', 'createChairDraftRepository', 'DexieDraftRepository', 'createDraftRepository'], 'repository delle bozze (P5)')
+    const D = await qa.find(['LocalChairDraftRepository', 'DexieChairDraftRepository', 'ChairDraftRepository'], 'repository delle bozze (P5)')
     r = make(D, store)
   }
   const repo = r
   return {
     raw: repo,
-    save: async (d) => must(repo, ['save', 'put', 'add'], 'drafts.save')(d),
-    list: async (v) => ((await must(repo, ['list', 'byVisit', 'listByVisit', 'versions'], 'drafts.list')(v)) ?? []) as Obj[],
-    latest: async (v) => (await must(repo, ['latest', 'last', 'current', 'head'], 'drafts.latest')(v)) as Obj | undefined,
-    previous: async (v, n) => (await must(repo, ['previous', 'prev', 'before'], 'drafts.previous')(v, n)) as Obj | undefined,
-    next: async (v, n) => (await must(repo, ['next', 'after'], 'drafts.next')(v, n)) as Obj | undefined,
-    removeVisit: async (v) => must(repo, ['removeVisit', 'removeForVisit', 'deleteForVisit', 'remove', 'delete', 'clear'], 'drafts.remove')(v),
+    save: async (ref, d) => must(repo, ['save'], 'drafts.save')(ref, { ...(d.id ? { id: d.id } : {}), status: String(d.status ?? 'bozza'), payload: d }),
+    list: async (ref) => ((await must(repo, ['list'], 'drafts.list')(ref)) ?? []) as Obj[],
+    latest: async (ref) => (await must(repo, ['latest'], 'drafts.latest')(ref)) as Obj | undefined,
+    previous: async (ref, id) => (await must(repo, ['previous'], 'drafts.previous')(ref, id)) as Obj | undefined,
+    next: async (ref, id) => (await must(repo, ['next'], 'drafts.next')(ref, id)) as Obj | undefined,
+    removeVisit: async (ref) => must(repo, ['deleteAll'], 'drafts.deleteAll')(ref),
   }
 }
 
@@ -518,7 +528,8 @@ export function toApproved(raw: unknown): QaApproved {
     approvedAt: r?.approvedAt,
     fromDraftId: r?.fromDraftId,
     sourceFingerprint: r?.sourceFingerprint,
-    appliedFields: (r?.appliedFields ?? []) as string[],
+    // Giro 2: appliedFields reali = [{ field, value, at }]; la facciata espone i nomi dei campi.
+    appliedFields: ((r?.appliedFields ?? []) as unknown[]).map((x) => (typeof x === 'string' ? x : String((x as Obj).field))),
     amends: r?.amends,
     hash: r?.hash,
     raw: r,
@@ -533,7 +544,8 @@ export interface QaOutputs {
   daMonitorare: string
   raw: Obj
 }
-const asText = (v: unknown): string => (typeof v === 'string' ? v : v === undefined ? '' : JSON.stringify(v))
+const asText = (v: unknown): string =>
+  typeof v === 'string' ? v : v === undefined ? '' : v && typeof v === 'object' && typeof (v as Obj).text === 'string' ? String((v as Obj).text) : JSON.stringify(v)
 export function toOutputs(raw: unknown): QaOutputs {
   const r = (raw ?? {}) as Obj
   return {
@@ -569,6 +581,8 @@ export interface QaChair {
   editItem(draft: QaDraft, itemId: string, text: string): Promise<QaDraft>
   addItem(draft: QaDraft, section: QaSection, text: string): Promise<QaDraft>
   removeItem(draft: QaDraft, itemId: string): Promise<QaDraft>
+  confirmItem(draft: QaDraft, itemId: string): Promise<QaDraft>
+  pendingReview(ref: Ref): Promise<string[]>
   undo(ref: Ref): Promise<QaDraft>
   redo(ref: Ref): Promise<QaDraft>
   approve(draft: QaDraft, applyFields?: string[]): Promise<QaApproved>
@@ -579,44 +593,54 @@ export interface QaChair {
   raw: Obj
 }
 
-async function buildChair(qa: Qa, store: AgendaStore, m: QaMgr): Promise<QaChair> {
-  let c = (store as unknown as Obj).chair as Obj | undefined
-  if (!c || typeof c.compose !== 'function') {
-    const F = await qa.find(['createChairApi', 'createChairService', 'ChairService', 'ChairApi', 'createChairEngine'], 'API store.chair della Fase 3 (M1)')
-    c = make(F, store, m.raw)
+async function buildChair(qa: Qa, store: AgendaStore, m: QaMgr, cp: Obj | undefined, c: QaClock): Promise<QaChair> {
+  // Giro 2: openChairComposer(cp, store) della Fase 3; comandi con SessionRef e (sulla bozza) draftId.
+  let api: Obj
+  const open = (await qa.tryFind(['openChairComposer'])) as Fn | undefined
+  if (open && cp) api = open(cp, store, { now: c.now }) as Obj
+  else {
+    const F = await qa.find(['createChairApi', 'createChairService', 'ChairService', 'ChairApi', 'createChairEngine'], 'API della Fase 3 (M1)')
+    api = make(F, store, m.raw)
   }
-  const api = c
-  const d = (api.draft ?? api.drafts ?? api) as Obj
+  const d = api.draft as Obj
+  const refOf = (dr: QaDraft): Ref => ({ visitId: dr.raw.visitId, patientId: dr.raw.patientId })
   const draftOut = async (p: unknown) => toDraft(await p)
   return {
     raw: api,
-    compose: (r) => draftOut(must(api, ['compose'], 'compose')(r.visitId)),
+    compose: (r) => draftOut(must(api, ['compose'], 'compose')(r)),
     current: async (r) => {
-      const out = await must(d, ['current', 'latest', 'get'], 'draft.current')(r.visitId)
+      const out = await must(api, ['current'], 'current')(r)
       return out ? toDraft(out) : undefined
     },
-    moveItem: (dr, id, s) => draftOut(must(d, ['moveItem'], 'draft.moveItem')(dr.id, id, s)),
-    editItem: (dr, id, t) => draftOut(must(d, ['editItem'], 'draft.editItem')(dr.id, id, t)),
-    addItem: (dr, s, t) => draftOut(must(d, ['addItem'], 'draft.addItem')(dr.id, { section: s, text: t })),
-    removeItem: (dr, id) => draftOut(must(d, ['removeItem'], 'draft.removeItem')(dr.id, id)),
-    undo: (r) => draftOut(must(d, ['undo'], 'draft.undo')(r.visitId)),
-    redo: (r) => draftOut(must(d, ['redo'], 'draft.redo')(r.visitId)),
-    approve: async (dr, applyFields = []) => toApproved(await must(api, ['approve'], 'approve')(dr.id, { applyFields })),
-    amend: async (r, dr, reason) => toApproved(await must(api, ['amend'], 'amend')(r.visitId, { draftId: dr.id, reason })),
-    applyField: (r, f) => Promise.resolve(must(api, ['applyField'], 'applyField')(r.visitId, f)),
-    outputs: async (r) => toOutputs(await must(api, ['outputs'], 'outputs')(r.visitId)),
-    approvalStatus: async (r) => toStatus(await must(api, ['approvalStatus'], 'approvalStatus')(r.visitId)),
+    moveItem: (dr, id, s) => draftOut(must(d, ['moveItem'], 'draft.moveItem')(refOf(dr), dr.id, id, s)),
+    editItem: (dr, id, t) => draftOut(must(d, ['editItem'], 'draft.editItem')(refOf(dr), dr.id, id, t)),
+    addItem: (dr, s, t) => draftOut(must(d, ['addItem'], 'draft.addItem')(refOf(dr), dr.id, { section: s, text: t })),
+    removeItem: (dr, id) => draftOut(must(d, ['removeItem'], 'draft.removeItem')(refOf(dr), dr.id, id)),
+    confirmItem: (dr, id) => draftOut(must(d, ['confirmItem'], 'draft.confirmItem')(refOf(dr), dr.id, id)),
+    pendingReview: async (r) => ((await must(api, ['pendingReview'], 'pendingReview')(r)) ?? []) as string[],
+    undo: (r) => draftOut(must(d, ['undo'], 'draft.undo')(r)),
+    redo: (r) => draftOut(must(d, ['redo'], 'draft.redo')(r)),
+    approve: async (dr, applyFields = []) => toApproved(await must(api, ['approve'], 'approve')(refOf(dr), dr.id, { applyFields })),
+    amend: async (r, dr, reason) => toApproved(await must(api, ['amend'], 'amend')(r, dr.id, reason)),
+    applyField: (r, f) => Promise.resolve(must(api, ['applyField'], 'applyField')(r, f)),
+    outputs: async (r) => toOutputs(await must(api, ['outputs'], 'outputs')(r)),
+    approvalStatus: async (r) => toStatus(await must(api, ['approvalStatus'], 'approvalStatus')(r)),
   }
 }
 
-/** Approva; se rifiutata per voci da risolvere sposta le voci 'da_classificare' cliniche in 'osservazioni' e riprova (M7). */
+/**
+ * Approva; se rifiutata per voci da controllare (revisione-incompleta, architettura §9.2 inv. 4) conferma ognuna
+ * ("va bene così", come farebbe l'igienista) e riprova (M7, giro 2).
+ */
 export async function approveAll(chair: QaChair, draft: QaDraft, applyFields: string[] = []): Promise<QaApproved> {
   try {
     return await chair.approve(draft, applyFields)
   } catch (first) {
+    const ref = { visitId: draft.raw.visitId as string, patientId: draft.raw.patientId as string }
+    const pending = await chair.pendingReview(ref)
+    if (!pending.length) throw first
     let d = draft
-    for (const it of draft.items.filter((i) => i.section === 'da_classificare')) d = await chair.moveItem(d, it.id, 'osservazioni')
-    if (d === draft) throw first
+    for (const id of pending) d = await chair.confirmItem(d, id)
     return chair.approve(d, applyFields)
   }
 }
@@ -633,14 +657,22 @@ export interface QaEngine {
 }
 
 export async function loadEngine(qa: Qa): Promise<QaEngine> {
-  const org = (await qa.find(['organize', 'organizeSegments', 'organizeSession', 'classifySegments', 'composeItems', 'composeDraft'], 'organizzatore L1 (M3)')) as Fn
+  const org = (await qa.find(['organizeItems', 'organize', 'organizeSegments', 'organizeSession', 'classifySegments', 'composeItems', 'composeDraft'], 'organizzatore L1 (M3)')) as Fn
   const val = (await qa.find(['validateDraft', 'validateItems'], 'validateDraft (M3)')) as Fn
+  // Giro 2: OrganizeSegment = { id, text, version (indice della versione corrente), visibility }.
   const segsOf = (s: unknown) =>
-    (((s as Obj).segments ?? []) as Obj[]).filter((x) => !x.deleted).sort((a, b) => a.seq - b.seq)
+    (((s as Obj).segments ?? []) as Obj[])
+      .filter((x) => !x.deleted)
+      .sort((a, b) => a.seq - b.seq)
+      .map((x) => ({ id: x.id, text: x.text, version: ((x['versions'] ?? []) as unknown[]).length - 1, visibility: x.visibility }))
   const wantsSession = /session|draft/i.test(org.name)
+  // Giro 2: organizeItems produce le voci; le relazioni fra voci (contraddizioni, duplicati) le aggiunge
+  // markRelations, che composeDraft applica sempre. Qui si fa lo stesso, così il motore provato è quello della bozza.
+  const relations = (await qa.tryFind(['markRelations'])) as Fn | undefined
   return {
     organize: async (s) => {
-      const out = (await org(wantsSession ? s : segsOf(s))) as Obj
+      let out = (await org(wantsSession ? s : segsOf(s))) as Obj
+      if (relations && Array.isArray(out)) out = relations(out) as Obj
       const items = Array.isArray(out) ? out : (out?.items as Obj[])
       if (!Array.isArray(items)) throw new Error('QA23 adapter: organize non ha restituito voci')
       return items.map(toItem)

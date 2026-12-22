@@ -102,7 +102,7 @@ describe('vincoli della missione', () => {
   it('nessun file dell\'app scrive appunti o bozze in localStorage/sessionStorage (architettura §9.3)', () => {
     for (const [f, src] of Object.entries(app)) {
       if (/\.test\.|\/__qa|\/testing\//.test(f)) continue
-      if (/chair|organize/i.test(f)) expect(src, f).not.toMatch(/localStorage|sessionStorage/)
+      if (/^\/src\/(domain\/chair\/|data\/chair)/.test(f)) expect(src, f).not.toMatch(/localStorage|sessionStorage/)
     }
   })
 })

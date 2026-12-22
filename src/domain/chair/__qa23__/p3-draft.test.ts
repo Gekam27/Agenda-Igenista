@@ -29,10 +29,13 @@ const find = (d: QaDraft, needle: string): QaItem => {
 }
 const visit = (env: QaEnv, ref: Ref) => env.store.visits.get(ref.visitId) as unknown as Promise<Record<string, unknown>>
 const E1 = EXAMPLES[0].segments
+const texts = (d: QaDraft) => d.items.map((i) => [i.section, i.text])
 const E2 = EXAMPLES[1].segments
 
 describe('Fase 3 · bozza versionata', () => {
-  it('ogni composizione e ogni modifica è una nuova versione con parentId; annulla/ripristina navigano fra le versioni', async () => {
+  // Giro 2: annulla/ripristina CREANO una versione che riporta il contenuto precedente/successivo (contratto,
+  // "Differenze" 6): la cronologia non si accorcia mai. Si controllano quindi contenuto e parentId, non il numero.
+  it('ogni composizione e ogni modifica è una nuova versione con parentId; annulla/ripristina riportano il contenuto', async () => {
     const { ref, chair } = await session(E1)
     const v1 = await chair.compose(ref)
     expect(v1.version).toBe(1)
@@ -44,15 +47,15 @@ describe('Fase 3 · bozza versionata', () => {
     expect(v3.version).toBe(3)
     expect(v3.parentId).toBe(v2.id)
     const u1 = await chair.undo(ref)
-    expect(u1.version).toBe(2)
-    expect(find(u1, 'richiamo').text).not.toContain('confermato')
+    expect(u1.version).toBeGreaterThan(v3.version)
+    expect(texts(u1)).toEqual(texts(v2))
     const u2 = await chair.undo(ref)
-    expect(u2.version).toBe(1)
+    expect(texts(u2)).toEqual(texts(v1))
     expect(await codeOf(() => chair.undo(ref)), 'annulla oltre la prima versione').toBeTruthy()
     const r1 = await chair.redo(ref)
-    expect(r1.version).toBe(2)
+    expect(texts(r1)).toEqual(texts(v2))
     const r2 = await chair.redo(ref)
-    expect(find(r2, 'richiamo').text).toContain('confermato')
+    expect(texts(r2)).toEqual(texts(v3))
     expect(await codeOf(() => chair.redo(ref))).toBeTruthy()
   })
 
@@ -66,7 +69,7 @@ describe('Fase 3 · bozza versionata', () => {
     expect(cur?.version).toBe(v2.version)
     expect(find(cur!, 'scovolino').text).toBe('Non utilizza lo scovolino, consigliato')
     const back = await chair2.undo(ref)
-    expect(back.version).toBe(1)
+    expect(texts(back)).toEqual(texts(v1))
   })
 
   it('una modifica dopo un annulla scarta i "ripristina" (ramo nuovo), senza perdere la versione da cui parte', async () => {
@@ -75,7 +78,8 @@ describe('Fase 3 · bozza versionata', () => {
     await chair.editItem(v1, find(v1, 'richiamo').id, 'Ramo A')
     const back = await chair.undo(ref)
     const b = await chair.editItem(back, find(back, 'richiamo').id, 'Ramo B')
-    expect(b.parentId).toBe(v1.id)
+    expect(b.parentId).toBe(back.id)
+    expect(find(b, 'ramo b')).toBeTruthy()
     expect(await codeOf(() => chair.redo(ref))).toBeTruthy()
   })
 
@@ -224,7 +228,10 @@ describe('Fase 3 · campi strutturati e approvazione', () => {
     expect(fold(plainNotes(notes))).toContain('detartrasi')
     expect(JSON.stringify(v.notesHistory)).toContain('Note scritte a mano prima')
     expect(a.version).toBe(1)
-    expect(a.fromDraftId).toBe(d.id)
+    // Giro 2: l'approvazione salva una versione 'approvata' (stesso contenuto) e la nota punta a quella.
+    const cur = await chair.current(ref)
+    expect(cur?.id).toBe(a.fromDraftId)
+    expect(texts(cur!)).toEqual(texts(d))
     expect(typeof a.sourceFingerprint).toBe('string')
     expect(typeof a.hash).toBe('string')
     expect(a.sections.map((s) => s.section)).not.toContain('personali')
@@ -307,7 +314,7 @@ describe('Fase 3 · invalidazione dell\'approvazione', () => {
     expect(b.version).toBe(a.version + 1)
     expect(b.amends).toBe(a.version)
     const v = await visit(env, ref)
-    expect(fold(String(v.notes))).toContain('tre mesi')
+    expect(fold(String(v.notes))).toMatch(/tre mesi|3 mesi/)
     expect(JSON.stringify(v.notesHistory)).toContain(notes.slice(0, 20))
     expect((await chair.approvalStatus(ref)).status).not.toBe('da-riapprovare')
   })

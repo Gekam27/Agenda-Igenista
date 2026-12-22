@@ -23,7 +23,7 @@ const rowsOfPatient = async (env: QaEnv, patientId: string) => (await chairRows(
 
 async function draftFor(env: QaEnv, ref: { visitId: string; patientId: string }, version = 1) {
   const d = await env.drafts()
-  await d.save({ id: `d-${ref.visitId}-${version}`, visitId: ref.visitId, patientId: ref.patientId, version, status: 'in_corso', items: [], createdAt: version })
+  await d.save(ref, { id: `d-${ref.visitId}-${version}`, visitId: ref.visitId, patientId: ref.patientId, version, status: 'in_corso', items: [], createdAt: version })
 }
 
 async function decryptBackupTables(env: QaEnv, file: BackupFile): Promise<Record<string, unknown[]>> {
@@ -118,6 +118,10 @@ describe('Fase 2 · cancellazione del paziente', () => {
     await eb.sync(cloud.remote())
     await ea.sync(cloud.remote())
     expect(await a.store.patients.get(ref.patientId)).toBeUndefined()
+    // Giro 2 (contratto, "Fase 2 — come è stata implementata"): subito invisibile, righe tolte dalla pulizia
+    // alla prossima apertura o al prossimo elenco.
+    expect(await a.m.get(ref.visitId)).toBeUndefined()
+    expect((await a.m.unfinished()).map((u) => u.visitId)).not.toContain(ref.visitId)
     expect(await rowsOfPatient(a, ref.patientId)).toEqual([])
   })
 })

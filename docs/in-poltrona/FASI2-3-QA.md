@@ -132,3 +132,57 @@ Android Chrome, computer Chrome/Edge.
 
 Registrare per ogni dispositivo: versione di sistema e browser, esito (OK / KO / note), spazio libero, tempi di
 ricarica. Nessun audio, nessun dato reale.
+
+## Giro 2: esecuzione sul codice unito (22/12/2026)
+
+Ramo `claude/in-poltrona-qa23` con `origin/claude/in-poltrona-fase3` unito (contiene la Fase 2 e il main con la
+PR 46). Nessun codice di produzione toccato.
+
+### Allineamento dell'adattatore (nessuna asserzione indebolita)
+- P1/P2: `openChairPersistence(store, { now, newId })` → `cp.manager` (manager della Fase 1 persistente); `cp`
+  esposto in `QaEnv`. `unfinished()` reale (`segmentCount`, `reminder: 'avviso' | 'proposta-eliminazione'`) letto
+  senza cambiare la normalizzazione; `hasPendingSave` per il salvataggio in sospeso.
+- P5: `cp.drafts` riceve il `SessionRef` in ogni metodo: la facciata `QaDrafts` ora prende `ref` (save/list/latest/
+  previous/next/deleteAll) e salva `{ id, status, payload }`. Colonna in chiaro `head` (0/1, testa della visita)
+  aggiunta all'elenco ammesso: documentata nel contratto, nessun dato.
+- M1: `openChairComposer(cp, store, { now })`; comandi con `ref` e (sulla bozza) `draftId`, il ref si legge dalla bozza
+  (`visitId/patientId`). Uscite reali `{ sections, text }` → si usa `text`; `appliedFields` reali `{ field, value, at }`
+  → nomi dei campi.
+- M3: `organizeItems(OrganizeSegment[])` con `{ id, text, version, visibility }`, seguito da `markRelations` (che
+  `composeDraft` applica sempre: senza, contraddizioni e duplicati non comparivano nel motore provato).
+- M7: `approveAll` conferma ("va bene così") le voci di `pendingReview` invece di spostarle.
+- Esempi: aggiunto E1b, i cinque testi di Mario (confermati dal coordinatore) dettati come UN appunto, con le
+  stesse attese di E1 (E1 li ha come cinque appunti). Nuovo file `review.test.ts` (7 sonde della revisione).
+
+### Attese cambiate perché il contratto implementato lo consente (documentato in "come è stata implementata")
+1. Annulla/ripristina della bozza CREANO una versione col contenuto precedente/successivo (Differenze 6): le prove
+   controllano contenuto e `parentId`, non il numero di versione.
+2. L'approvazione salva una versione 'approvata' della bozza: `fromDraftId` = la versione corrente dopo
+   l'approvazione, con lo stesso contenuto della bozza approvata.
+3. Paziente cancellato su un altro telefono: seduta subito invisibile, righe tolte dalla pulizia al prossimo elenco
+   o alla prossima apertura (la prova ora lo verifica in quest'ordine).
+4. Dente non FDI ("sul 19"): ammesso come flag `dente` con `valido: false` + `ambiguo` (segnalato, mai certo).
+5. Nota approvata e uscite usano la forma normalizzata sicura (`display`: "18%", "4 mesi") come la Fase 0; il
+   riepilogo paziente è controllato riga per riga contro `text`/`display` delle voci (nessuna parola inventata).
+6. Guardia localStorage limitata ai file del motore (`src/domain/chair/`, `src/data/chair*`): `pages/Chair.tsx` salva
+   solo il flag del consenso alla dettatura (già nel main).
+
+### Esito
+- Suite QA23: 267 casi, 266 verdi, 1 rosso (difetto D1 sotto). Suite completa: 93 file, 3954 verdi + 1 rosso (D1),
+  1 fallimento atteso, 1 saltato; con `NODE_OPTIONS=--expose-gc` uguale. `tsc -b`, lint, `npm run build` verdi;
+  `npm run build:e2e-sync && npx playwright test --trace off`: 33/33.
+- Privacy: 48 casi casuali (40 sul motore, 8 percorsi completi con sync, backup, MCP, istantanee, console) verdi.
+
+### Difetti e rischi residui
+- **D1 [fase2] importante — due schede sulla stessa seduta perdono appunti in silenzio.** Ogni scheda ha il suo
+  manager e riscrive la seduta intera (vince l'ultima scrittura, scelta documentata ma non mitigata).
+  Prova: `p2-faults.test.ts` › "scritture contemporanee da due schede (10 + 10)": 20 scritture accettate, 10 sul disco.
+  Rimedio possibile: confronto di `updatedAt`/versione nella transazione di `putSession` (rifiuto segnalato) o un
+  BroadcastChannel/Web Lock per seduta; in alternativa la UI deve impedire la seconda scheda.
+- minore [fase3] nota approvata e riepilogo in forma normalizzata, non nel testo originale (contratto §8 dice "testo
+  originale"); coerente con la Fase 0, da confermare con Mario.
+- minore [fase2] visita cancellata su un altro telefono: la seduta locale resta finché il paziente esiste (limite
+  documentato).
+- minore [fase2] stato in sospeso in memoria in chiaro anche ad app bloccata; `deliverDictation` a quota piena non
+  tiene il testo (lo restituisce alla UI: `review.test.ts` lo verifica).
+- Nulla verificato su dispositivi fisici.

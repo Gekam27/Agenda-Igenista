@@ -14,7 +14,7 @@ const qa = new Qa(import.meta.glob(['../*.ts', '../organize/**/*.ts', '../../../
 afterEach(() => vi.restoreAllMocks())
 
 const SESSION_PLAIN = ['id', 'patientId', 'status', 'updatedAt', 'owner', 'createdAt', 'payload']
-const DRAFT_PLAIN = ['id', 'visitId', 'patientId', 'version', 'status', 'owner', 'createdAt', 'updatedAt', 'payload']
+const DRAFT_PLAIN = ['id', 'visitId', 'patientId', 'version', 'status', 'owner', 'createdAt', 'updatedAt', 'payload', 'head']
 
 describe('Fase 2 · schema v8', () => {
   it('il database è alla versione ≥ 8 e ha le due tabelle locali con gli indici del contratto', async () => {
@@ -133,7 +133,7 @@ describe('Fase 2 · cifratura per riga e colonne in chiaro', () => {
     const { ref } = await seedRef(env.store)
     await env.m.start(ref)
     const drafts = await env.drafts()
-    await drafts.save({ id: 'd-qa-1', visitId: ref.visitId, patientId: ref.patientId, version: 1, status: 'in_corso', items: [{ text: 'kvbozza' }], createdAt: 1 })
+    await drafts.save(ref, { id: 'd-qa-1', visitId: ref.visitId, patientId: ref.patientId, version: 1, status: 'in_corso', items: [{ text: 'kvbozza' }], createdAt: 1 })
     const rows = await env.rows('chairDrafts')
     expect(rows).toHaveLength(1)
     for (const k of Object.keys(rows[0])) expect(DRAFT_PLAIN, `colonna in chiaro non prevista: ${k}`).toContain(k)
@@ -165,10 +165,10 @@ describe('Fase 2 · owner', () => {
     const { ref } = await seedRef(env.store)
     await env.m.start(ref)
     const drafts = await env.drafts()
-    await drafts.save({ id: 'd-own-1', visitId: ref.visitId, patientId: ref.patientId, version: 1, status: 'in_corso', items: [], createdAt: 1 })
+    await drafts.save(ref, { id: 'd-own-1', visitId: ref.visitId, patientId: ref.patientId, version: 1, status: 'in_corso', items: [], createdAt: 1 })
     await env.store.db.table('chairDrafts').toCollection().modify({ owner: 'owner-di-un-altro-account' })
-    expect(await drafts.latest(ref.visitId)).toBeFalsy()
-    expect(await drafts.list(ref.visitId)).toEqual([])
+    expect(await drafts.latest(ref)).toBeFalsy()
+    expect(await drafts.list(ref)).toEqual([])
   })
 
   it('la stessa agenda riaperta (stessa frase) vede le sue sedute: l\'owner è stabile fra le ricariche', async () => {

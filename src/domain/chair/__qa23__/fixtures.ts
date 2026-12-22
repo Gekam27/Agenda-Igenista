@@ -204,6 +204,19 @@ export const EXAMPLES: Example[] = [
   },
 ]
 
+// E1b (giro 2): i cinque esempi di Mario (testi confermati dal coordinatore) dettati come UN solo appunto.
+EXAMPLES.push({
+  id: 'E1b',
+    title: 'i cinque esempi di Mario dettati come UN solo appunto (stesse attese di E1)',
+    segments: [
+      {
+        text: 'Sensibilità al freddo settore inferiore. Controllare il 36 alla prossima seduta. Non utilizza lo scovolino. Indice di placca diciotto per cento. Richiamo tra quattro mesi.',
+      },
+    ],
+    expect: [],
+})
+EXAMPLES[5].expect = EXAMPLES[0].expect
+
 /** Termini diagnostici che il motore non deve mai introdurre se non sono negli appunti. */
 export const DIAGNOSES = [
   'gengivite',

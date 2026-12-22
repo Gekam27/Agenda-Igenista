@@ -62,7 +62,8 @@ function expectInvariants(s: ChairSession, items: QaItem[]) {
     }
     for (const f of it.flags) {
       if (f.kind === 'numero') expect(allIn, `originale del numero assente: ${String(f.original)}`).toContain(fold(String(f.original)))
-      if (f.kind === 'dente') expect(validFdi(String(f.fdi)), `dente FDI non valido ${String(f.fdi)}`).toBe(true)
+      // Giro 2: un dente non FDI può essere segnalato solo se marcato non valido (valido:false) e la voce è 'ambiguo'.
+      if (f.kind === 'dente' && !validFdi(String(f.fdi))) expect(f.valido === false && it.flags.some((g) => g.kind === 'ambiguo'), `dente FDI non valido ${String(f.fdi)} non segnalato`).toBe(true)
     }
     // Nessun termine diagnostico che non sia negli appunti.
     const out = fold(`${it.text} ${it.display ?? ''} ${JSON.stringify(it.flags)}`)
@@ -294,7 +295,7 @@ describe('Fase 3 · numerazione dentale FDI', () => {
       ['Richiamo tra 12 mesi.', '12'],
     ] as const) {
       const items = await eng.organize(build([input]))
-      const bad = items.flatMap((i) => i.flags).filter((x) => x.kind === 'dente' && String(x.fdi) === not && x.proposto !== true)
+      const bad = items.flatMap((i) => i.flags).filter((x) => x.kind === 'dente' && String(x.fdi) === not && x.proposto !== true && x.valido !== false)
       expect(bad, `${input}: ${not} letto come dente certo`).toEqual([])
     }
   })

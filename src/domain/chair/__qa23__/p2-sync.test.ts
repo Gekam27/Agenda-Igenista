@@ -55,7 +55,7 @@ describe('Fase 2 · sincronizzazione', () => {
     const { cloud, a, b, p } = await twoDevices()
     await a.env.m.start(p.ref)
     for (let i = 0; i < 5; i++) await a.env.m.add(p.ref, { text: `Appunto ${i}` })
-    await (await a.env.drafts()).save({ id: 'd-s-1', visitId: p.ref.visitId, patientId: p.ref.patientId, version: 1, status: 'in_corso', items: [], createdAt: 1 })
+    await (await a.env.drafts()).save(p.ref, { id: 'd-s-1', visitId: p.ref.visitId, patientId: p.ref.patientId, version: 1, status: 'in_corso', items: [], createdAt: 1 })
     await sync(a, cloud)
     await sync(b, cloud)
     await expectNoChairInSync(cloud, [a, b])

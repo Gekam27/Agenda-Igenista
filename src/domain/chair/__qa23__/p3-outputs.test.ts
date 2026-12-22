@@ -41,24 +41,31 @@ describe('Fase 3 · uscite separate', () => {
   it('notaStudio: sezioni cliniche in ordine del contratto, nessun personale', async () => {
     const { out } = await approvedVisit()
     const nota = fold(out.notaStudio)
-    for (const k of ['detartrasi', 'sanguinamento al sondaggio', 'scovolino rosso', 'filo interdentale', 'richiamo tra quattro mesi']) expect(nota).toContain(k)
+    for (const k of ['detartrasi', 'sanguinamento al sondaggio', 'scovolino rosso', 'filo interdentale']) expect(nota).toContain(k)
+    // Giro 2: il testo approvato usa la forma normalizzata sicura (display) come la Fase 0: "4 mesi".
+    expect(nota).toMatch(/richiamo tra (quattro|4) mesi/)
     for (const p of PERSONAL) expect(nota).not.toContain(fold(p).slice(0, 18))
     // ordine: prestazioni prima delle osservazioni, domiciliari prima del richiamo
     expect(nota.indexOf('detartrasi')).toBeLessThan(nota.indexOf('sanguinamento al sondaggio'))
-    expect(nota.indexOf('filo interdentale')).toBeLessThan(nota.lastIndexOf('richiamo tra quattro mesi'))
+    expect(nota.indexOf('filo interdentale')).toBeLessThan(nota.search(/richiamo tra (quattro|4) mesi/))
   })
 
   it('riepilogoPaziente: solo indicazioni domiciliari, richiamo e promemoria utili; testo originale, nessuna parola inventata', async () => {
-    const { out } = await approvedVisit()
+    const { out, chair, ref } = await approvedVisit()
     const r = fold(out.riepilogoPaziente)
     expect(r).toContain('filo interdentale')
     expect(r).toContain('scovolino rosso')
-    expect(r).toContain('quattro mesi')
-    for (const k of ['detartrasi', 'sanguinamento al sondaggio', 'diciotto per cento', 'asma', 'rifiuta il fluoro']) expect(r, `dato clinico non destinato al paziente: ${k}`).not.toContain(k)
+    expect(r).toMatch(/(quattro|4) mesi/)
+    for (const k of ['detartrasi', 'sanguinamento al sondaggio', 'diciotto per cento', '18%', 'asma', 'rifiuta il fluoro']) expect(r, `dato clinico non destinato al paziente: ${k}`).not.toContain(k)
     for (const p of PERSONAL) expect(r).not.toContain(fold(p).slice(0, 18))
+    // Giro 2: ogni riga è il testo originale di una voce o la sua forma normalizzata sicura (display, con
+    // l'originale nella bozza); i titoli sono quelli delle sezioni. Nessuna parola inventata.
+    const draft = await chair.current(ref)
+    const allowed = new Set((draft?.items ?? []).flatMap((i) => [strip(i.text), strip(i.display ?? '')]).filter(Boolean))
+    const titles = ['indicazioni domiciliari', 'richiamo', 'elementi da monitorare']
     for (const line of contentLines(out.riepilogoPaziente)) {
-      const isHeading = line.split(/\s+/).length <= 5 && !/\d/.test(line) && (/:$/.test(line) || /^[A-ZÀ-Ý]/.test(line))
-      if (!isHeading) expect(INPUT, `riga non presa dagli appunti: "${line}"`).toContain(strip(line))
+      if (titles.includes(strip(line))) continue
+      expect(allowed.has(strip(line)) || INPUT.includes(strip(line)), `riga non presa dagli appunti: "${line}"`).toBe(true)
     }
   })
 
