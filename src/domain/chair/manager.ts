@@ -526,14 +526,22 @@ export class ChairSessionManager {
 
   /**
    * Cancella DEFINITIVAMENTE la seduta e le sue bozze (es. dopo la proposta dei 30 giorni, confermata
-   * dall'utente). Seduta inesistente: nessun effetto.
+   * dall'utente). Seduta inesistente: nessun effetto. Seduta salvata illeggibile: viene cancellata (scelta esplicita).
    * @throws ChairError paziente-diverso
    */
   async deleteSession(ref: SessionRef): Promise<void> {
     await this.exclusive(ref.visitId, async () => {
-      const s = await this.peek(ref.visitId)
-      if (!s) return
-      if (s.patientId !== ref.patientId) throw new ChairError('paziente-diverso', 'Il paziente non coincide con la seduta.')
+      let s: ChairSession | undefined
+      let unreadable = false
+      try {
+        s = await this.peek(ref.visitId)
+      } catch (e) {
+        // Seduta salvata illeggibile (riga danneggiata): la cancellazione esplicita resta possibile.
+        if (e instanceof ChairError) throw e
+        unreadable = true
+      }
+      if (!s && !unreadable) return
+      if (s && s.patientId !== ref.patientId) throw new ChairError('paziente-diverso', 'Il paziente non coincide con la seduta.')
       if (!this.repo.delete) throw new Error('Il repository non supporta la cancellazione.')
       await this.repo.delete(ref.visitId)
       if (this.pending.delete(ref.visitId)) this.emitSaveState(ref.visitId, false)

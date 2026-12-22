@@ -38,3 +38,112 @@ Moduli puri in `src/domain/chair/organize/` (niente DOM), riusando le regole sic
 
 ## QA (agente 3)
 Scenari reali complessi e condizioni di errore: chiusura a metà salvataggio, quota piena, vault bloccato, cambio account, ripristino backup durante seduta aperta, cancellazione paziente durante seduta, due schede aperte sulla stessa seduta (BroadcastChannel/conflitto di scrittura: definire), sincronizzazione attiva, omonimi, 50 appunti × 20 sedute persistite, invalidazione dopo modifica, personali mai in output a terzi (test randomizzati), nessun cambiamento ai 216 casi della Fase 0, regressioni PR 40–46.
+
+## Fase 2 — come è stata implementata
+
+Branch `claude/in-poltrona-fase2`. File: `src/data/chairLocal.ts` (archivio Dexie, contenuto opaco),
+`src/data/dexieStore.ts` (v8, cascate, backup/ripristino/wipe), `src/domain/chair/drafts.ts` (interfaccia delle
+bozze + versione in memoria), `src/domain/chair/persistence.ts` (repository persistenti e punto d'ingresso),
+`src/domain/chair/manager.ts` (autosalvataggio, salvataggio in sospeso, recupero). Test:
+`src/domain/chair/persistence.test.ts`, `src/domain/chair/drafts.test.ts` (+ `testing/draftContract.ts`, eseguito
+anche sull'implementazione Dexie), `src/sync/chair-local.test.ts`, `src/data/migration.test.ts` (v7 → v8).
+
+### Schema e cifratura
+- **Dexie v8** (`CHAIR_STORES`): `chairSessions: 'id, patientId, status, updatedAt, owner'` (id = visitId) e
+  `chairDrafts: 'id, visitId, patientId, [visitId+version], status, owner'` (+ colonna `head` 0/1, testa della visita).
+  In chiaro solo queste colonne e le date (numeri); tutto il resto nel `payload` AES-256-GCM con AAD
+  `chairSessions:<id>:v1` / `chairDrafts:<id>:v1` e la DEK della cassaforte. Il payload contiene anche l'`owner`:
+  una riga copiata o con l'owner in chiaro falsificato è illeggibile (mai mostrata, mai cancellata da sola).
+- **owner** = `vault:<createdAt del record della cassaforte>`: stesso valore per la stessa agenda (anche dopo
+  il ripristino del suo backup o sull'altro telefono collegato), diverso per un'altra agenda. Il collegamento al
+  cloud NON cambia l'owner (scollegare non nasconde le sedute).
+- `LOCAL_ONLY_TABLES = ['chairSessions', 'chairDrafts']`: non sono in `ENCRYPTED_TABLES`/`SYNC_TABLES` (quindi né
+  in coda, né in `enqueueAll`, né in `exportAll`) e sono in `SNAPSHOT_EXCLUDED`.
+
+### Comportamento definito (e provato)
+| Evento | Sedute e bozze |
+|---|---|
+| Ogni comando del manager | salvate subito (autosalvataggio, una coda per seduta); lettura sempre da `normalizeSession` |
+| Spazio pieno (`QuotaExceededError`, anche dentro una transazione abortita) | il comando rifiuta con `ChairError('spazio-insufficiente')`; lo stato NUOVO resta in memoria (`hasPendingSave`, `pendingSaves`, `onSaveState`), gli ascoltatori lo ricevono, ritentato al comando successivo sulla seduta (anche senza effetto) o con `retryPending()`. Altri errori di scrittura (cassaforte bloccata, IndexedDB chiuso): stesso trattamento con `errore-salvataggio`. **Dettatura**: `deliverDictation` invece NON tiene il risultato in memoria e restituisce `ok:false` con `text` e `visibility` (riproporlo non crea doppioni) |
+| Bozza con spazio pieno | `spazio-insufficiente`, niente scritto |
+| Ricarica / chiusura accidentale | stato identico: appunti, cestino, cronologia, pile annulla/ripristina, pausa, visibilità |
+| Cassaforte bloccata | nessuna lettura né scrittura (`LockedError`); `openChairPersistence` lancia `LockedError`. Uno stato già in sospeso resta solo in memoria finché non si sblocca e si chiama `retryPending()` |
+| Paziente cancellato qui (`patients.remove`, anche col percorso PR 42 e le istantanee PR 44) | sedute e bozze del paziente cancellate nella stessa transazione; gli stati in sospeso scartati; una scrittura tardiva è rifiutata (`seduta-inesistente`) |
+| Paziente cancellato su un altro telefono (lapide della sync) | la seduta diventa subito invisibile (paziente assente) e viene cancellata dalla pulizia (`purge`, all'apertura e a ogni elenco) grazie alla lapide locale (`graves`). Se il paziente risorge (P2) la seduta resta |
+| Visita cancellata qui (`visits.remove`) | seduta e bozze della visita cancellate nella stessa transazione; ricrearla in questa scheda è rifiutato |
+| "Cancella tutto" (`wipe()`) | cancellate (con le istantanee) |
+| Wipe automatico (`wipe({ snapshot: 'adopt', keepSnapshots })`: collegare un'altra agenda) | cancellate; NON entrano nell'istantanea: "annulla" non le riporta |
+| Backup (`exportAll`) | mai incluse |
+| Ripristino (`importAll`) | un file che contiene `chairSessions`/`chairDrafts` le ignora (niente scritto, nessun errore). Dopo il ripristino restano solo le sedute dell'owner della cassaforte ripristinata il cui paziente esiste; le altre (altra agenda, pazienti non presenti nel backup) cancellate |
+| Annulla ripristino (`undoRestore`) | le sedute non sono nell'istantanea e restano come sono, tranne quelle di un altro owner o di pazienti che non esistono più (cancellate). Una seduta cancellata dal ripristino NON torna |
+| Sync: `link`, `sync`, conflitti, `resolveRestore('backup'|'cloud')`, record `chairSessions` scritto nel cloud da altri | mai inviate, mai ricevute, mai toccate. Con "riscarica dal cloud" le sedute restano e tornano visibili quando i pazienti tornano |
+| Scollega (`unlink`) / logout del cloud | nessun effetto (stessa cassaforte, dati locali invariati) |
+| Accesso con un altro account → `adoptRemoteVault` | cancellate (dati locali sostituiti); `isCurrent()` diventa false |
+| Offline | tutto locale: nessuna chiamata di rete (provato con `fetch` che fallisce) |
+| Log | nessun testo delle sedute in console (provato anche con errori); nessun audio |
+
+**Due schede sulla stessa seduta:** ogni scheda ha il suo manager; sulla stessa riga vince l'ultima scrittura
+(nessuna fusione, nessun BroadcastChannel per le sedute). Da evitare nella UI (es. avviso se la seduta è aperta
+altrove): decisione lasciata alla QA/UI.
+
+### API (per Codex)
+```ts
+import { store } from '@/data'
+import { openChairPersistence } from '@/domain/chair/persistence'   // file autorizzato (vedi sotto)
+
+const cp = await openChairPersistence(store)      // app sbloccata; LockedError altrimenti
+const m = cp.manager                              // ChairSessionManager della Fase 1, ora persistente
+// Schermata di recupero (all'avvio di "In poltrona" o in Oggi):
+const list = await m.unfinished()                 // UnfinishedSession[]: visitId, patientId, status, createdAt,
+                                                  // updatedAt, segmentCount, clinicalCount, personalCount, ageDays,
+                                                  // reminder 'nessuno'|'avviso'(7 g)|'proposta-eliminazione'(30 g), pendingSave
+const s = await m.recover({ visitId, patientId }) // riapre com'era (pausa inclusa); se in pausa: m.resume(ref)
+await m.discard(ref)                              // scarta: tutto nel cestino + chiusa (esplicito)
+await m.deleteSession(ref)                        // definitiva, con le bozze (dopo conferma, es. proposta 30 g)
+// Nuova seduta: invariato
+await m.start(visitId, patientId)
+// Salvataggio:
+try { await m.segments.add(ref, input) } catch (e) {
+  if (e instanceof ChairError && (e.code === 'spazio-insufficiente' || e.code === 'errore-salvataggio')) {
+    // lo stato nuovo è già visibile (subscribe): mostrare "Non salvato: libera spazio" + pulsante Riprova
+  }
+}
+m.onSaveState((visitId, pending) => …)            // indicatore "non salvato"
+await m.retryPending()                            // pulsante Riprova / dopo lo sblocco → { saved, failed }
+// Bozze (Fase 3 ne definisce il contenuto):
+cp.drafts.save(ref, { status, payload }) / list / latest / head / setHead / previous / next / setStatus / deleteAll
+// Cambio di cassaforte (Cancella tutto, ripristino di un'altra agenda, altro account):
+if (!(await cp.isCurrent())) { cp.dispose(); /* chiudere la seduta aperta, poi */ cp = await openChairPersistence(store) }
+```
+- Aprire `openChairPersistence` una volta per sblocco (es. in un contesto React) e chiamare `cp.dispose()` al
+  blocco. Dopo lo sblocco chiamare `m.retryPending()` se `m.pendingSaves().length`.
+- La UI ascolta `store.subscribe` come oggi: dopo una cancellazione (paziente/visita) `m.get(visitId)` restituisce
+  `undefined` → chiudere la schermata. `m.forget()` è chiamato da `openChairPersistence`, non dalla UI.
+- `cp.unreadable()` > 0 → sedute danneggiate: mostrarlo, mai nasconderlo; `deleteSession` le può eliminare.
+- La schermata che importa `persistence`/`manager`/`session` va aggiunta in `allowed` alla chiamata di
+  `checkChairIsolation` in `src/domain/chair/visibility.test.ts` (regola della Fase 1 invariata).
+- Nessuna modifica a componenti, CSS o testi visibili in questa fase; `src/pages/Chair.tsx` non è ancora collegato.
+
+### Differenze rispetto al contratto
+1. Il recupero si chiama `recover(ref)` e non `resume(visitId)`: `resume(ref)` esiste già (riprende una seduta in
+   pausa, Fase 1). `recover` riceve anche il paziente (isolamento).
+2. Aggiunti `deleteSession(ref)` (cancellazione definitiva, per la proposta dei 30 giorni), `hasPendingSave`,
+   `pendingSaves`, `onSaveState`, `forget`, `ChairRepository.delete?`, costanti `UNFINISHED_WARN_DAYS = 7`,
+   `UNFINISHED_DELETE_PROPOSAL_DAYS = 30`. `discard` su una seduta già chiusa non fa niente (doppia pressione).
+3. `errore-salvataggio` ora vale anche per i comandi (non solo per la dettatura): scrittura fallita per un motivo
+   diverso dallo spazio; lo stato resta in sospeso come per `spazio-insufficiente`.
+4. L'archivio delle bozze ha una **testa** persistente (`head`/`setHead`) oltre a `previous`/`next`: annulla e
+   ripristina tra versioni non creano versioni. `version` cresce sempre (un ramo dopo annulla prende il numero
+   successivo, `parentId` = la testa).
+5. La DataStore espone `store.chairLocal` (archivio a contenuto opaco, senza tipi della seduta): la UI usa
+   `openChairPersistence(store)`.
+
+### Limiti noti
+- Cancellazione di una visita arrivata da un altro telefono: la seduta locale di quella visita NON viene
+  cancellata (una visita nuova può non esistere ancora quando la seduta parte); resta finché il paziente esiste.
+- Lapidi di pazienti senza versione (app vecchie): la seduta diventa invisibile ma la riga resta finché non arriva
+  un ripristino o la cancellazione del paziente su questo telefono.
+- Con lo stato in sospeso la seduta è in memoria in chiaro anche mentre l'app è bloccata (scelta: nessun testo
+  perso). Chiudere l'app in quel momento perde l'ultima modifica non salvata (la UI deve mostrarlo).
+- Verificato in simulazione (fake-indexeddb, Node); quota e blocco simulati. Da provare su dispositivi fisici:
+  quota reale di Safari/iOS, eviction dello storage, chiusura dell'app durante la scrittura.
