@@ -253,6 +253,36 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
   let touched = false
   /** Un conflitto è stato messo in coda durante questo giro. */
   let conflictsQueued = false
+  /** Visite cancellate da un altro telefono in questo giro: le loro sedute In poltrona locali (Fase 2) da cancellare. */
+  const chairVisitGone = new Set<string>()
+
+  /**
+   * In poltrona, Fase 2 — tabelle SOLO LOCALI, mai sincronizzate: qui si cancellano soltanto. Per ogni visita
+   * cancellata altrove in questo giro (e non tornata) si cancellano seduta e bozze locali, TRANNE se la cancellazione
+   * del suo paziente è contestata (conflitto aperto sul paziente: P2, risurrezione perché qui c'erano dati nuovi).
+   * Allora la seduta è un dato nuovo che chi ha cancellato non conosceva: resta finché l'utente conferma la
+   * cancellazione (conflicts.resolve 'apply-lost' → patients.remove, che la cancella).
+   */
+  async function purgeChairOfDeletedVisits() {
+    if (!chairVisitGone.size) return
+    const ids = [...chairVisitGone]
+    chairVisitGone.clear()
+    await db.transaction('rw', [db.visits, db.conflicts, db.chairSessions, db.chairDrafts], async () => {
+      for (const id of ids) {
+        if (await db.visits.get(id)) continue
+        const session = await db.chairSessions.get(id)
+        if (session) {
+          const contested = await db.conflicts
+            .where('[tbl+recordId]')
+            .equals(['patients', session.patientId])
+            .filter((c) => c.status === 'open')
+            .count()
+          if (contested) continue
+        }
+        await deleteVisitChairIn(db, id)
+      }
+    })
+  }
 
   async function getMeta(): Promise<SyncMeta | undefined> {
     return (await db.syncMeta.get('sync')) as SyncMeta | undefined
@@ -1252,10 +1282,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       })
     }
 
-    // Visita cancellata su un altro telefono: anche la seduta In poltrona e le bozze locali di quella visita (Fase 2,
-    // tabelle solo locali: si cancellano qui, non viaggiano mai).
-    const chairToo = r.deleted && r.tbl === 'visits'
-    return db.transaction('rw', [table, db.outbox, db.syncMeta, db.conflicts, db.graves, db.recovery, db.recoveryRows, ...(chairToo ? [db.chairSessions, db.chairDrafts] : [])], async () => {
+    return db.transaction('rw', [table, db.outbox, db.syncMeta, db.conflicts, db.graves, db.recovery, db.recoveryRows], async () => {
       const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
       if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
       const local = (await table.get(r.id)) as LocalRow | undefined
@@ -1274,7 +1301,9 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         // Solo le cancellazioni fatte con "Elimina paziente" portano l'elenco dei figli (P2): le
         // lapidi di un ripristino "vince il backup" no, e quelle si devono poter annullare.
         if (r.tbl === 'patients' && Array.isArray(rLin?.children)) await store.purgePatientFromSnapshots(r.id)
-        if (chairToo) await deleteVisitChairIn(db, r.id)
+        // Visita cancellata su un altro telefono: la seduta In poltrona locale si cancella a fine giro (vedi
+        // purgeChairOfDeletedVisits), quando si sa se la cancellazione è contestata (P2).
+        if (r.tbl === 'visits') chairVisitGone.add(r.id)
         if (!local) return false
         await table.delete(r.id)
         touched = true
@@ -1470,6 +1499,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
           const filesNotResent = (await getMeta())?.healFailed?.length ?? 0
           return { pushed, pulled: changed, deferred, ...(filesNotResent ? { filesNotResent } : {}) }
         } finally {
+          await purgeChairOfDeletedVisits().catch(() => undefined)
           // Anche un giro interrotto può aver già applicato qualcosa.
           if (touched) store.notifyChanged()
         }
