@@ -311,7 +311,7 @@ export class PcReceiver {
   /** Cancella tutto dalla memoria: chiavi, segreti, nota, timer. Per pagehide, scadenza, revoca. */
   wipe(reason: PcState): void {
     const p = this.paired
-    if (p && p.secret && !this.ended && (reason === 'chiusa' || reason === 'scaduta')) {
+    if (p && p.secret && !this.ended && reason === 'chiusa') {
       // best effort: la sessione si chiude anche sul server
       this.ended = true
       void this.deps.remote.pcEnd(p.sessionId, p.secret).catch(() => {})

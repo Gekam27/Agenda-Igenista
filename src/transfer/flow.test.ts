@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { SECTION_TITLES } from '../domain/chair/organize/types'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Patient, Visit } from '../data/types'
 import { PcReceiver, INVITE_GRACE_MS, MAX_INVITE_ROUNDS } from './pc'
@@ -36,7 +37,7 @@ const build: BuildPayload = ({ visit: v, patient: p, sections, now }) => {
     visitDate: v.date,
     noteVersion: note.version,
     noteHash: note.hash,
-    sections: secs.map((s) => ({ section: s.section, title: s.section, lines: [...s.lines] })),
+    sections: secs.map((s) => ({ section: s.section, title: SECTION_TITLES[s.section], lines: [...s.lines] })),
     sentAt: now.toISOString(),
   }
 }

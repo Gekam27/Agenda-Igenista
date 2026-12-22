@@ -1,3 +1,4 @@
+import { SECTION_TITLES } from '../domain/chair/organize/types'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Patient, Visit } from '../data/types'
@@ -21,7 +22,7 @@ const build: BuildPayload = ({ visit: v, now }) => ({
   visitDate: v.date,
   noteVersion: 1,
   noteHash: 'h',
-  sections: v.approvedNote!.sections.map((s) => ({ section: s.section, title: s.section, lines: [...s.lines] })),
+  sections: v.approvedNote!.sections.map((s) => ({ section: s.section, title: SECTION_TITLES[s.section], lines: [...s.lines] })),
   sentAt: now.toISOString(),
 })
 

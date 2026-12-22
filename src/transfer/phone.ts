@@ -6,20 +6,35 @@
  * La nota si costruisce SOLO da `Visit.approvedNote` (buildTransferPayload): mai sedute, bozze o appunti personali.
  */
 import type { ClinicalSection, Patient, Visit } from '../data/types'
+import type { ApprovalStatus } from '../domain/chair/organize/types'
 import { exportPublicKey, generatePhoneKeys, importPublicKey, parseInvite, sasCode, sealPayload } from './crypto'
+import { buildTransferPayload } from './payload'
 import type { TransferRemote } from './remote'
 import { SESSION_TTL_MS, TransferError, asTransferError, type PcInvite, type PhoneState, type TransferPayload } from './types'
 
 export { asTransferError } from './types'
 
-export type BuildPayload = (input: { visit: Visit; patient: Patient; sections?: ClinicalSection[]; now: Date }) => TransferPayload
+export type BuildPayload = (input: {
+  visit: Visit
+  patient: Patient
+  sections?: readonly ClinicalSection[]
+  now: Date
+  status?: Pick<ApprovalStatus, 'state'>
+}) => TransferPayload
+
+/** Visita da inviare; `status` = stato dell'approvazione calcolato con la seduta, se disponibile. */
+export interface LoadedVisit {
+  visit: Visit
+  patient: Patient
+  status?: Pick<ApprovalStatus, 'state'>
+}
 
 export interface PhoneTransferDeps {
   remote: TransferRemote
   now(): number
   newId(): string
-  loadVisit(id: string): Promise<{ visit: Visit; patient: Patient }>
-  /** Costruzione della nota (predefinita: buildTransferPayload di payload.ts). */
+  loadVisit(id: string): Promise<LoadedVisit>
+  /** Costruzione della nota (predefinita: buildTransferPayload di payload.ts, SOLO dalla nota approvata). */
   buildPayload?: BuildPayload
 }
 
@@ -87,9 +102,9 @@ export class PhoneTransfer {
     throw err
   }
 
-  private builder(): BuildPayload {
-    if (!this.deps.buildPayload) throw new TransferError('errore-server', 'Costruzione della nota non disponibile.')
-    return this.deps.buildPayload
+  private async build(visitId: string, sections?: readonly ClinicalSection[]): Promise<TransferPayload> {
+    const { visit, patient, status } = await this.deps.loadVisit(visitId)
+    return (this.deps.buildPayload ?? buildTransferPayload)({ visit, patient, sections, status, now: new Date(this.deps.now()) })
   }
 
   parseQr(text: string): PcInvite {
@@ -142,15 +157,14 @@ export class PhoneTransfer {
   }
 
   /** Anteprima di ciò che parte: solo la nota approvata (sezioni intere selezionabili). */
-  async preview(visitId: string, sections?: ClinicalSection[]): Promise<TransferPayload> {
-    const { visit, patient } = await this.deps.loadVisit(visitId)
-    const p = this.builder()({ visit, patient, sections, now: new Date(this.deps.now()) })
+  async preview(visitId: string, sections?: readonly ClinicalSection[]): Promise<TransferPayload> {
+    const p = await this.build(visitId, sections)
     this.previewHash.set(visitId, p.noteHash)
     return p
   }
 
   /** Cifra e carica la nota. Una sola volta per collegamento (gia-inviata). */
-  async send(visitId: string, sections?: ClinicalSection[]): Promise<{ sentAt: string }> {
+  async send(visitId: string, sections?: readonly ClinicalSection[]): Promise<{ sentAt: string }> {
     if (this.sent) throw new TransferError('gia-inviata')
     const p = this.checkLive()
     const keys = p.keys
@@ -168,8 +182,7 @@ export class PhoneTransfer {
       }
       if (!st || st.revoked) return this.fail(new TransferError(st ? 'sessione-revocata' : 'sessione-scaduta'), st ? 'revocata' : 'scaduta')
     }
-    const { visit, patient } = await this.deps.loadVisit(visitId)
-    const payload = this.builder()({ visit, patient, sections, now: new Date(this.deps.now()) })
+    const payload = await this.build(visitId, sections)
     const seen = this.previewHash.get(visitId)
     if (seen && seen !== payload.noteHash) throw new TransferError('nota-cambiata')
     this.set('invio')
@@ -223,16 +236,17 @@ export class PhoneTransfer {
       this.set(this._state, err)
       return this._state
     }
+    const expired = p.expiresAt <= this.deps.now() || (!!st && Date.parse(st.expiresAt) <= this.deps.now())
     if (st?.takenAt) {
       this.sent = true
       this.dropKeys()
       this.set('ritirata')
-    } else if (!st || st.revoked) {
-      this.dropKeys()
-      this.set(st ? 'revocata' : 'scaduta')
-    } else if (Date.parse(st.expiresAt) <= this.deps.now() || p.expiresAt <= this.deps.now()) {
+    } else if (!st || expired) {
       this.dropKeys()
       this.set('scaduta')
+    } else if (st.revoked) {
+      this.dropKeys()
+      this.set('revocata')
     } else if (st.pending > 0 && this._state !== 'inviata') {
       this.sent = true
       this.set('inviata')
