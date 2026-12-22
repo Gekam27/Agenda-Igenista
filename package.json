@@ -13,7 +13,8 @@
     "build:prova": "tsc -b && vite build --mode prova --outDir dist-prova && node scripts/check-pc-bundle.mjs dist-prova",
     "db:test": "supabase/tests/run.sh",
     "build:e2e-sync": "VITE_SUPABASE_URL=https://finto.supabase.co VITE_SUPABASE_ANON_KEY=finta vite build --outDir dist-sync",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "e2e:poltrona-stack": "E2E_POLTRONA_STACK=1 playwright test -c e2e/poltrona-qa.config.ts --trace off"
   },
   "dependencies": {
     "@hpke/core": "^1.10.1",
