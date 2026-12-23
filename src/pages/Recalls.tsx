@@ -1,13 +1,15 @@
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { store } from '../data'
-import type { Appointment, Patient, RecallContactStatus, Studio, TreatmentType } from '../data/types'
+import type { Appointment, RecallContactStatus, Studio, TreatmentType } from '../data/types'
 import { addDays, capitalize, displayTime, formatMonth, formatShort, startOfWeek, today, weekdayOf, weekdayShort } from '../domain/dates'
 import { DEFAULT_SLOT_MIN, STUDIO_DAYS_HORIZON, studioDays, studioDaysText, type StudioDay } from '../domain/recallDays'
 import {
   DEFAULT_RECALL_MESSAGE,
   buildRecallList,
+  contactedDay,
   fillRecallMessage,
+  setRecallContact,
   telLink,
   whatsappLink,
   type RecallItem,
@@ -18,7 +20,6 @@ import { Empty, PageHeader, Sheet, useToast } from '../ui/Feedback'
 import { useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { StudioBadge } from '../ui/studio'
-import { nowIso } from '../data/util'
 
 /** Fumetto per WhatsApp (non c'è nel set del design system). */
 function ChatIcon({ size = 18 }: { size?: number }) {
@@ -53,7 +54,7 @@ export function Recalls() {
   const count = (st: RecallState) => list.filter((x) => x.state === st).length
   const template = settings.recallMessage || DEFAULT_RECALL_MESSAGE
   const tMap = new Map(treatments.map((t) => [t.id, t]))
-  const daysFor = (x: RecallItem) => suggestedDays(x, studioOf(x.patient, sMap, studioId), upcoming, tMap, date)
+  const daysFor = (x: RecallItem) => suggestedDays(x, studioOf(x, sMap, studioId), upcoming, tMap, date)
 
   return (
     <main className="page">
@@ -101,7 +102,7 @@ export function Recalls() {
               <p className="eyebrow">{title} ({items.length})</p>
               {!items.length && <p className="muted">{empty}</p>}
               {items.map((x) => (
-                <RecallCard key={x.patient.id} item={x} studios={sMap} studio={studioOf(x.patient, sMap, studioId)} days={daysFor(x)} onMessage={() => setOpen(x)} />
+                <RecallCard key={x.patient.id} item={x} studios={sMap} studio={studioOf(x, sMap, studioId)} days={daysFor(x)} onMessage={() => setOpen(x)} />
               ))}
             </section>
           )
@@ -116,7 +117,7 @@ export function Recalls() {
       {open && (
         <MessageSheet
           item={open}
-          studio={studioOf(open.patient, sMap, studioId)}
+          studio={studioOf(open, sMap, studioId)}
           template={template}
           days={daysFor(open)}
           onClose={() => setOpen(undefined)}
@@ -126,8 +127,10 @@ export function Recalls() {
   )
 }
 
-function studioOf(p: Patient, sMap: Map<string, Studio>, preferred?: string): Studio | undefined {
+/** Lo studio del filtro, altrimenti quello dell'ultima seduta, altrimenti il primo in cui è seguito. */
+function studioOf({ patient: p, lastVisit }: RecallItem, sMap: Map<string, Studio>, preferred?: string): Studio | undefined {
   if (preferred && p.studioIds.includes(preferred)) return sMap.get(preferred)
+  if (lastVisit.studioId && p.studioIds.includes(lastVisit.studioId) && sMap.has(lastVisit.studioId)) return sMap.get(lastVisit.studioId)
   return p.studioIds.map((id) => sMap.get(id)).find(Boolean)
 }
 
@@ -145,10 +148,6 @@ function suggestedDays(
 }
 
 const dayLabel = (d: StudioDay) => `${weekdayShort(weekdayOf(d.date))} ${formatShort(d.date)}${d.time ? ` · ${displayTime(d.time)}` : ''}`
-
-async function setContact(p: Patient, due: string, status: RecallContactStatus | undefined) {
-  await store.patients.save({ ...p, recallContact: status ? { status, at: nowIso(), due } : undefined })
-}
 
 function RecallCard({
   item: x,
@@ -168,7 +167,7 @@ function RecallCard({
   const tel = telLink(p.phone)
   const canWa = !!whatsappLink(p.phone, '')
   const mark = async (status: RecallContactStatus | undefined, msg: string) => {
-    await setContact(p, x.due, status)
+    await setRecallContact(store, p.id, x.due, status)
     toast(msg)
   }
   return (
@@ -193,7 +192,7 @@ function RecallCard({
       ) : (
         <>
           {x.state === 'contattato' && x.contactedAt && (
-            <p className="small muted">Contattato il {formatShort(x.contactedAt.slice(0, 10))}</p>
+            <p className="small muted">Contattato il {formatShort(contactedDay(x.contactedAt))}</p>
           )}
           {days.length > 0 && studio && (
             <div className="stack-sm" style={{ gap: 6 }}>
@@ -215,7 +214,7 @@ function RecallCard({
           {!p.phone && <p className="small muted">Nessun telefono in scheda. <Link to={`/pazienti/${p.id}/modifica`}>Aggiungilo</Link></p>}
           <div className="row wrap" style={{ gap: 8 }}>
             {tel && (
-              <a className="btn" href={tel} onClick={() => x.state === 'da_contattare' && setContact(p, x.due, 'contattato')}>
+              <a className="btn" href={tel} onClick={() => x.state === 'da_contattare' && setRecallContact(store, p.id, x.due, 'contattato')}>
                 <Icon name="phone" size={18} /> Chiama
               </a>
             )}
@@ -274,7 +273,7 @@ function MessageSheet({
       firstName: p.firstName,
       lastName: p.lastName,
       studio: studio?.name,
-      months: item.months,
+      months: item.monthsSince,
       days: studioDaysText(days) || undefined,
     }),
   )
@@ -296,7 +295,7 @@ function MessageSheet({
           target="_blank"
           rel="noopener noreferrer"
           onClick={() => {
-            if (item.state === 'da_contattare') setContact(p, item.due, 'contattato')
+            if (item.state === 'da_contattare') setRecallContact(store, p.id, item.due, 'contattato')
             onClose()
           }}
         >

@@ -128,8 +128,10 @@ export async function checkAndNotify(src: NotificationSource, show: ShowFn, now 
       await show(msg)
       shown.push(msg)
     }
-    settings.lastShown[kind] = day
+    // Una alla volta e sulle impostazioni di adesso: se la prossima fallisce questa non si ripete,
+    // e non si riscrivono scelte cambiate mentre si preparava il testo.
+    const current = await src.settings()
+    await src.saveSettings({ ...current, lastShown: { ...current.lastShown, [kind]: day } })
   }
-  await src.saveSettings(settings)
   return shown
 }

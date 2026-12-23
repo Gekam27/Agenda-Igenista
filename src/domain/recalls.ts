@@ -1,6 +1,7 @@
 import type { DataStore } from '../data/store'
 import type { Appointment, ISODate, Patient, RecallContactStatus, Settings, Visit } from '../data/types'
-import { addDays } from './dates'
+import { nowIso } from '../data/util'
+import { addDays, fromISODate, toISODate } from './dates'
 
 /**
  * Lista richiami: chi va richiamato per la prossima igiene.
@@ -8,6 +9,7 @@ import { addDays } from './dates'
  * Scadenza ('YYYY-MM') di un paziente:
  * 1. il "prossimo richiamo" scritto nell'ultima seduta, se c'è;
  * 2. altrimenti ultima seduta + intervallo del paziente (o quello predefinito).
+ * Conta come seduta anche un appuntamento segnato "fatto" senza note.
  * Chi non ha mai fatto una seduta non entra nella lista.
  */
 
@@ -20,14 +22,20 @@ export const RECALL_LOOKAHEAD_DAYS = 28
 
 export type RecallState = 'da_contattare' | RecallContactStatus
 
+/** L'ultima seduta: una visita, oppure un appuntamento fatto di cui non si sono scritte le note. */
+export type LastSession = Pick<Visit, 'date' | 'nextRecall' | 'treatmentTypeId' | 'studioId'>
+
 export interface RecallItem {
   patient: Patient
   /** Scadenza 'YYYY-MM'. */
   due: string
   /** true se la scadenza è in un mese già passato. */
   overdue: boolean
-  lastVisit: Visit
+  lastVisit: LastSession
+  /** Intervallo previsto tra due sedute. */
   months: number
+  /** Mesi davvero passati dall'ultima seduta (almeno 1). */
+  monthsSince: number
   state: RecallState
   /** Primo appuntamento futuro previsto, se c'è (allora lo stato è "prenotato"). */
   nextAppointment?: Appointment
@@ -45,7 +53,27 @@ export function recallMonthsFor(p: Patient, s?: Pick<Settings, 'recallMonthsDefa
   return p.recallMonths || s?.recallMonthsDefault || DEFAULT_RECALL_MONTHS
 }
 
-export function recallDue(p: Patient, last: Visit, s?: Pick<Settings, 'recallMonthsDefault'>): string {
+/**
+ * L'ultima seduta fino a `date`. Un appuntamento "fatto" più recente dell'ultima visita vale come
+ * seduta: il "prossimo richiamo" scritto in una visita precedente non è più attuale.
+ * Le visite con data futura (scritte male) non contano.
+ */
+export function lastSession(visits: Visit[], appts: Appointment[], date: ISODate): LastSession | undefined {
+  const newest = <T extends { date: ISODate }>(xs: T[]) =>
+    xs.reduce<T | undefined>((best, x) => (x.date <= date && (!best || x.date > best.date) ? x : best), undefined)
+  const visit = newest(visits)
+  const written = new Set(visits.map((v) => v.appointmentId).filter(Boolean))
+  const appt = newest(appts.filter((a) => a.status === 'fatto' && !written.has(a.id)))
+  if (!appt || (visit && visit.date >= appt.date)) return visit
+  return { date: appt.date, treatmentTypeId: appt.treatmentTypeId, studioId: appt.studioId }
+}
+
+function monthsBetween(from: ISODate, to: ISODate): number {
+  const days = Math.round((fromISODate(to).getTime() - fromISODate(from).getTime()) / 864e5)
+  return Math.max(1, Math.round(days / 30.44))
+}
+
+export function recallDue(p: Patient, last: LastSession, s?: Pick<Settings, 'recallMonthsDefault'>): string {
   return last.nextRecall || addMonths(last.date.slice(0, 7), recallMonthsFor(p, s))
 }
 
@@ -67,11 +95,12 @@ export async function buildRecallList(
   const horizon = addDays(date, RECALL_LOOKAHEAD_DAYS).slice(0, 7)
   const out: RecallItem[] = []
   for (const p of patients) {
-    const last = (await store.visits.byPatient(p.id))[0]
+    const appts = await store.appointments.byPatient(p.id)
+    const last = lastSession(await store.visits.byPatient(p.id), appts, date)
     if (!last) continue
     const due = recallDue(p, last, settings)
     if (due > horizon) continue
-    const next = (await store.appointments.byPatient(p.id))
+    const next = appts
       .filter((a) => a.date >= date && a.status === 'previsto')
       .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))[0]
     // Già prenotato con un appuntamento dopo l'ultima seduta: non serve richiamarlo.
@@ -82,6 +111,7 @@ export async function buildRecallList(
       overdue: due < month,
       lastVisit: last,
       months: recallMonthsFor(p, settings),
+      monthsSince: monthsBetween(last.date, date),
       state,
       nextAppointment: next,
       contactedAt: p.recallContact?.due === due ? p.recallContact.at : undefined,
@@ -94,6 +124,32 @@ export async function buildRecallList(
       a.due.localeCompare(b.due) ||
       a.patient.lastName.localeCompare(b.patient.lastName, 'it'),
   )
+}
+
+/** Il giorno (locale) in cui è stato segnato il contatto. */
+export function contactedDay(at: string): ISODate {
+  return toISODate(new Date(at))
+}
+
+/**
+ * Segna (o toglie) lo stato del contatto. Rilegge la scheda adesso: la lista aperta può essere
+ * vecchia e salvarla intera cancellerebbe le modifiche arrivate dopo.
+ */
+export async function setRecallContact(store: DataStore, patientId: string, due: string, status?: RecallContactStatus): Promise<void> {
+  const p = await store.patients.get(patientId)
+  if (!p) return
+  await store.patients.save({ ...p, recallContact: status ? { status, at: nowIso(), due } : undefined })
+}
+
+/**
+ * Il primo numero scritto nel campo: "333 1234567 / 02 7654321" sono due numeri, non uno solo.
+ * "02/1234567" resta un numero (una parte da sola è troppo corta).
+ */
+function firstPhone(phone?: string): string | undefined {
+  if (!phone) return undefined
+  const digits = (s: string) => s.replace(/\D/g, '').length
+  const first = phone.split(/[/,;|()\n]|[a-zà-ù]+/i).find((x) => digits(x) >= 8)
+  return first ?? phone
 }
 
 /** Riempie il modello del messaggio. */
@@ -123,12 +179,13 @@ export function fillRecallMessage(
  */
 export function whatsappNumber(phone?: string): string | undefined {
   if (!phone) return undefined
-  let d = phone.trim().replace(/[^\d+]/g, '')
+  let d = firstPhone(phone)!.trim().replace(/[^\d+]/g, '')
   if (d.startsWith('+')) d = d.slice(1)
   else if (d.startsWith('00')) d = d.slice(2)
   else if (/^[03]\d{5,10}$/.test(d)) d = `39${d}`
   d = d.replace(/\D/g, '')
-  return d.length >= 8 ? d : undefined
+  // Oltre 15 cifre non è un numero (E.164): probabilmente due numeri attaccati.
+  return d.length >= 8 && d.length <= 15 ? d : undefined
 }
 
 export function whatsappLink(phone: string | undefined, text: string): string | undefined {
@@ -137,6 +194,6 @@ export function whatsappLink(phone: string | undefined, text: string): string | 
 }
 
 export function telLink(phone?: string): string | undefined {
-  const t = phone?.replace(/[^\d+]/g, '')
-  return t ? `tel:${t}` : undefined
+  const t = firstPhone(phone)?.replace(/[^\d+]/g, '')
+  return t && t.replace(/\D/g, '').length <= 15 ? `tel:${t}` : undefined
 }
