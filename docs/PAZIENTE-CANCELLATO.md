@@ -110,3 +110,24 @@ paziente" (`keep-current`, spiegare che tornano solo i dati nuovi).
   questo il test resta `it.fails`. Ora però la perdita è dichiarata: la lapide porta il solo codice
   della versione (`unsent`) e il conflitto ha `unsentEdit: true` (test S14b, S14c). L'interfaccia deve mostrarlo.
 - Le cancellazioni fatte da app senza P2 non portano l'elenco dei figli: nessuna resurrezione.
+
+## Scheda tolta da un ripristino, dati rimasti (23 dicembre 2026)
+
+Le lapidi di "vince il backup" non portano l'elenco dei figli, quindi il paziente non risorge. Se un altro
+dispositivo gli aveva registrato qualcosa senza averle viste, quel dato resta vivo senza scheda: è voluto,
+finché l'utente non sceglie, e la scheda tolta compare tra le versioni da rivedere (`patients`, `edit`).
+
+- **"Ripristina"** riporta la scheda e quei dati tornano visibili.
+- **"Lascia cancellato"** ora vale come eliminazione confermata (`patients.remove`): toglie anche i dati e i
+  conflitti rimasti, le istantanee, e la nuova lapide porta l'elenco dei figli. Prima chiudeva solo quella
+  voce: gli appuntamenti restavano per sempre senza paziente, qui e nel cloud.
+- Se chi sceglie non conosceva un dato che sta su un altro dispositivo, a fine ricezione quel dispositivo
+  ripropone la scelta invece di chiuderla.
+- Scartare la versione di un dato di un paziente cancellato non lascia una riga "risolta" con il suo id.
+
+Test: `src/sync/patient-leftovers.test.ts`; la simulazione casuale controlla che non restino righe orfane.
+
+**Limite noto.** Un dispositivo registra un dato di un paziente che un altro ha eliminato e, prima di ricevere
+l'eliminazione, ripristina un backup scegliendo "vince il cloud". La copia della scheda non esiste più da
+nessuna parte (salvo l'istantanea di quel ripristino) e il dato resta senza paziente (2 semi su 2000 con
+ripristini). Non si toglie da solo: visto da un dispositivo è uguale a un dato la cui scheda sta per tornare.

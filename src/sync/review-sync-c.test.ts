@@ -85,7 +85,7 @@ describe('review1 C', () => {
     await b.store.visits.save({ ...VISIT, patientId: p.id, notes: 'nuova B' } as never)
     await a.store.patients.save({ ...(await a.store.patients.get(p.id))!, phone: '333 nuovo' })
     await a.store.patients.remove(p.id)
-    expect(JSON.stringify(await a.store.db.outbox.toArray())).not.toContain('333')
+    expect(JSON.stringify(await a.store.db.outbox.toArray())).not.toContain('333 nuovo')
     await syncAll(cloud, [a, b])
     for (const d of [a, b]) {
       const cs = await d.store.conflicts.list()

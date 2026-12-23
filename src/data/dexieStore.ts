@@ -564,10 +564,15 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
    */
   async function checkPatientAlive(table: string, patientId: unknown) {
     if (typeof patientId !== 'string' || !(PATIENT_CHILD_TABLES as readonly string[]).includes(table)) return
-    if (await db.patients.get(patientId)) return
-    if ((await db.graves.get(['patients', patientId])) || (await db.outbox.get(['patients', patientId]))) {
+    if (await patientGone(patientId)) {
       throw new Error('Questo paziente è stato cancellato, forse da un altro dispositivo: il dato non è stato salvato. Copia ciò che hai scritto prima di uscire.')
     }
+  }
+
+  /** La scheda non c'è e si sa che è stata cancellata (non solo mai arrivata). */
+  async function patientGone(id: string): Promise<boolean> {
+    if (await db.patients.get(id)) return false
+    return !!((await db.graves.get(['patients', id])) || (await db.outbox.get(['patients', id])))
   }
 
   /** Cifrare è asincrono e fuori transazione: se intanto la riga cambia si ricomincia dalla riga nuova. */
@@ -933,13 +938,13 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         return o?.limit ? hits.slice(0, o.limit) : hits
       },
       save: (d) => saveIn<Patient>('patients', d),
-      async remove(id) {
+      async remove(id, known = []) {
         vault.key()
         const range = (t: Table<Row, string> | Table<PhotoRow, string>) =>
           t.where('[patientId+date]').between([id, MIN], [id, MAX], true, true)
         const tables = PATIENT_CHILD_TABLES
         let chairGone: string[] = []
-        await db.transaction('rw', [db.patients, ...tables.map((t) => db[t]), db.outbox, db.conflicts, db.recovery, db.recoveryRows, db.chairSessions, db.chairDrafts], async () => {
+        await db.transaction('rw', [db.patients, ...tables.map((t) => db[t]), db.outbox, db.conflicts, db.graves, db.recovery, db.recoveryRows, db.chairSessions, db.chairDrafts], async () => {
           // Sedute In poltrona e bozze del paziente (Fase 2): solo locali, si cancellano con lui.
           chairGone = await deletePatientChairIn(db, id)
           // Cancellare un paziente lo toglie anche dalle istantanee locali (P4): un annullamento
@@ -980,8 +985,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           await db.patients.delete(id)
           // La lapide dice quali dati si conoscevano: chi riceve la cancellazione e ha dati
           // nuovi del paziente (scritti senza vederla) non li perde (vedi engine, P2).
-          const lin = prev ? await lineIn('patients', id, prev) : lineage()
-          await track('patients', id, nextStamp(prev?.updatedAt), { ...lin, children, ...(unsent ? { unsent } : {}) })
+          const lin = prev || known.length ? await lineIn('patients', id, prev, known) : lineage()
+          await track('patients', id, nextStamp(await lastKnownAt('patients', id, prev)), { ...lin, children, ...(unsent ? { unsent } : {}) })
         })
         if (chairGone.length) chairLocal.emitDeleted({ visitIds: chairGone })
         changed()
@@ -1243,8 +1248,24 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
             await removeAny(c.tbl, c.recordId)
           }
         }
+        // "Lascia cancellato" su una scheda che non c'è più: è una cancellazione confermata. Via anche i dati e i
+        // conflitti rimasti del paziente (scritti senza vedere la cancellazione, per esempio di un ripristino):
+        // senza la scheda nessuno potrebbe più aprirli né toglierli.
+        if (choice === 'keep-current' && c.kind === 'edit' && c.tbl === 'patients' && !(await db.patients.get(c.recordId)))
+          await store.patients.remove(c.recordId, [c.lostVer, c.winnerVer].filter((v): v is string => !!v))
         // Cancellazione di un paziente confermata: il conflitto è già stato cancellato con lui.
         if (!(await db.conflicts.get(id))) return
+        // Versione scartata di un dato di un paziente che non c'è più: niente riga "risolta" con il suo id.
+        if (choice === 'keep-current' && c.patientId && (await patientGone(c.patientId))) {
+          await db.transaction('rw', db.conflicts, db.outbox, async () => {
+            const cur = await db.conflicts.get(id)
+            if (!cur) return
+            await db.conflicts.delete(id)
+            await track('conflicts', id, nextStamp(cur.updatedAt), lineage())
+          })
+          changed()
+          return
+        }
         // Risolto: la versione scartata (e il suo file) non si conserva più.
         const { id: _i, createdAt: _c, updatedAt: _u, lostRow: _l, ...rest } = c
         await saveIn<StoredConflict>('conflicts', { ...rest, id: c.id, status: 'resolved', resolution: choice })

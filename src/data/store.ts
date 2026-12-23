@@ -70,8 +70,10 @@ export interface DataStore {
     /**
      * Cancella per sempre il paziente e tutto ciò che lo riguarda
      * (appuntamenti, visite, foto, consensi, registro delle condivisioni).
+     * Vale anche se la scheda qui non c'è già più ma restano dati suoi; `known` = versioni della scheda
+     * che chi cancella ha visto e scartato (vedi conflicts.resolve).
      */
-    remove(id: string): Promise<void>
+    remove(id: string, known?: string[]): Promise<void>
   }
   appointments: {
     get(id: string): Promise<Appointment | undefined>
