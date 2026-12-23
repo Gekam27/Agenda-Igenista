@@ -7,12 +7,13 @@ import type {
   Deadline,
   EcmCourse,
   ISODate,
+  PastPay,
   Payment,
   Studio,
   StudioPay,
   WorkDoc,
 } from '../data/types'
-import { addDays, fromISODate, toMinutes, toISODate } from './dates'
+import { addDays, fromISODate, monthName, toMinutes, toISODate } from './dates'
 
 // ---------------- Compensi ----------------
 
@@ -37,18 +38,44 @@ export function euro(n: number, decimals: 0 | 2 = 2): string {
   return n.toLocaleString('it-IT', { style: 'currency', currency: 'EUR', minimumFractionDigits: decimals, maximumFractionDigits: decimals })
 }
 
-/** Numero scritto all'italiana ("1.234,50") o all'inglese ("12.50"); undefined se vuoto o non valido. */
+/**
+ * Numero scritto all'italiana ("1.234,50", "1.200") o all'inglese ("12.50", "1,234.50");
+ * undefined se vuoto o non valido. Un punto seguito da tre cifre separa le migliaia: "1.200" = milleduecento.
+ */
 export function parseNum(s: string | number | undefined): number | undefined {
   if (s === undefined) return undefined
   if (typeof s === 'number') return Number.isFinite(s) ? s : undefined
-  let t = s.trim().replace(/[€\s]/g, '')
-  if (!t) return undefined
-  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.')
-  const n = Number(t)
-  return Number.isFinite(n) ? n : undefined
+  let t = s.replace(/[€%\s]/g, '')
+  if (/^-?[1-9]\d{0,2}(\.\d{3})+(,\d*)?$/.test(t)) t = t.replace(/\./g, '')
+  else if (/^-?[1-9]\d{0,2}(,\d{3})+\.\d*$/.test(t)) t = t.replace(/,/g, '')
+  if (!/^-?(\d+[.,]?\d*|[.,]\d+)$/.test(t)) return undefined
+  return Number(t.replace(',', '.'))
 }
 
-const round2 = (n: number) => Math.round(n * 100) / 100
+/** Come parseNum, ma un testo che non è un numero diventa NaN: chi salva può segnalarlo invece di perderlo. */
+export function parseField(s: string | undefined): number | undefined {
+  return s?.trim() ? (parseNum(s) ?? NaN) : undefined
+}
+
+/**
+ * Mese 'YYYY-MM' da quello che scrive l'utente: dove il browser non ha il selettore del mese
+ * (Safari e Firefox sul computer) il campo è testo libero ("11/2026", "novembre 2026").
+ */
+export function parseMonth(s: string | undefined): string | undefined {
+  const t = (s ?? '').trim().toLowerCase()
+  const ok = (y: string, m: number) => (m >= 1 && m <= 12 ? `${y}-${String(m).padStart(2, '0')}` : undefined)
+  let r = /^(\d{4})[-/.\s](\d{1,2})$/.exec(t)
+  if (r) return ok(r[1], Number(r[2]))
+  r = /^(\d{1,2})[-/.\s](\d{4})$/.exec(t)
+  if (r) return ok(r[2], Number(r[1]))
+  r = /^([a-z]{3,})\.?\s+(\d{4})$/.exec(t)
+  if (!r) return undefined
+  const name = r[1]
+  return ok(r[2], Array.from({ length: 12 }, (_, i) => monthName(i)).findIndex((m) => m.startsWith(name)) + 1)
+}
+
+// Il pizzico in più compensa la virgola mobile (1,005 in memoria è 1,00499…).
+const round2 = (n: number) => Math.round((n + Math.sign(n) * 1e-9) * 100) / 100
 
 /** Mese 'YYYY-MM' di una data. */
 export const monthOf = (date: ISODate) => date.slice(0, 7)
@@ -81,24 +108,114 @@ export interface StudioEarnings {
   incomplete: boolean
 }
 
-function counts(a: Appointment, pay: StudioPay | undefined): 'done' | 'planned' | null {
+/** Le condizioni che servono al calcolo di un mese. */
+type PayTerms = Omit<PastPay, 'until'>
+
+/** Minuti del turno (0 se lo studio non ha un orario). */
+function shiftMinutes(s: Pick<Studio, 'startTime' | 'endTime'>): number {
+  return s.startTime && s.endTime ? Math.max(0, toMinutes(s.endTime) - toMinutes(s.startTime)) : 0
+}
+
+function currentTerms(s: Studio): PayTerms | undefined {
+  if (!s.pay) return undefined
+  const { model, amount, byTreatment, payNoShow } = s.pay
+  return {
+    model,
+    amount,
+    ...(byTreatment && (model === 'seduta' || model === 'percentuale') ? { byTreatment } : {}),
+    ...(payNoShow ? { payNoShow } : {}),
+    ...(model === 'ora' ? { shiftMin: shiftMinutes(s) } : {}),
+  }
+}
+
+/** Le condizioni valide in un mese: quelle di allora, se da allora sono cambiate. */
+function termsAt(s: Studio, month: string): PayTerms | undefined {
+  const past = (s.pay?.previous ?? []).filter((p) => p.until >= month).sort((a, b) => a.until.localeCompare(b.until))[0]
+  return past ?? currentTerms(s)
+}
+
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(sortKeys(a)) === JSON.stringify(sortKeys(b))
+function sortKeys(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(sortKeys)
+  if (!v || typeof v !== 'object') return v
+  return Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => [k, sortKeys(x)]))
+}
+
+/** Un compenso impostato davvero (non lasciato a metà). */
+const isSet = (t: PayTerms | undefined): t is PayTerms => !!t && (t.amount > 0 || (t.model === 'seduta' && !!t.byTreatment))
+
+/** È cambiato quanto o come paga lo studio? (Non contano nome, colore, giorni di pagamento…) */
+export function payTermsChanged(before: Studio, after: Studio): boolean {
+  const a = currentTerms(before)
+  const b = currentTerms(after)
+  return isSet(a) && !!b && !sameJson(a, b)
+}
+
+/** Il cambio aggiunge solo prezzi che mancavano nel listino a percentuale: vale anche per i mesi passati. */
+export function onlyFillsPrices(before: Studio, after: Studio): boolean {
+  const a = currentTerms(before)
+  const b = currentTerms(after)
+  if (a?.model !== 'percentuale' || b?.model !== 'percentuale') return false
+  return sameJson({ ...a, byTreatment: { ...b.byTreatment, ...a.byTreatment } }, b)
+}
+
+/**
+ * Da applicare quando si salva uno studio esistente. Con `from` ('YYYY-MM') le nuove condizioni valgono
+ * da quel mese e i mesi prima restano calcolati con quelle di allora: senza, un aumento farebbe comparire
+ * debiti nei mesi già pagati. Con `from` assente è una correzione: vale anche per il passato
+ * (fino al cambio precedente, se c'è).
+ */
+export function withPayHistory(before: Studio, after: Studio, from: string | undefined): Studio {
+  if (!after.pay) return after
+  let previous = before.pay?.previous ?? []
+  if (from && payTermsChanged(before, after) && !onlyFillsPrices(before, after)) {
+    const until = addMonthsYM(from, -1)
+    const old = termsAt(before, until)!
+    previous = [...previous.filter((p) => p.until < until), { ...old, until }]
+  }
+  // I prezzi aggiunti adesso completano anche i listini a percentuale di prima, che ne erano privi.
+  if (after.pay.model === 'percentuale')
+    previous = previous.map((p) => (p.model === 'percentuale' ? { ...p, byTreatment: { ...after.pay!.byTreatment, ...p.byTreatment } } : p))
+  return { ...after, pay: { ...after.pay, previous: previous.length ? previous : undefined } }
+}
+
+/** Cosa non va nel compenso scritto (undefined = tutto a posto). Un numero illeggibile arriva come NaN. */
+export function checkPay(pay: StudioPay | undefined): string | undefined {
+  if (!pay) return undefined
+  const prices = Object.values(pay.byTreatment ?? {})
+  if (prices.some((p) => !Number.isFinite(p) || p < 0)) return 'Nel listino c’è un prezzo che non si legge: scrivilo come 45 o 45,50.'
+  const listOnly = pay.model === 'seduta' && pay.amount === 0 && prices.length > 0
+  if (pay.model === 'percentuale') {
+    if (!(pay.amount > 0 && pay.amount <= 100)) return 'Scrivi la percentuale, da 1 a 100.'
+  } else if (!listOnly && !(pay.amount > 0 && Number.isFinite(pay.amount))) return "Scrivi l'importo del compenso, come 35 o 35,50."
+  if (pay.paymentDays !== undefined && !(Number.isInteger(pay.paymentDays) && pay.paymentDays >= 0 && pay.paymentDays <= 365))
+    return 'I giorni per il pagamento sono un numero intero, come 30.'
+  if (pay.trackFrom !== undefined && parseMonth(pay.trackFrom) !== pay.trackFrom) return 'Scrivi da che mese tenere il conto, come 11/2026.'
+  return undefined
+}
+
+function counts(a: Appointment, pay: PayTerms | undefined): 'done' | 'planned' | null {
   if (a.status === 'fatto') return 'done'
   if (a.status === 'non_presentato' && pay?.payNoShow) return 'done'
   if (a.status === 'previsto') return 'planned'
   return null
 }
 
-function valueOf(appts: Appointment[], studio: Studio): { value: number; days: number; minutes: number; incomplete: boolean } {
-  const pay = studio.pay
+/** `skipDays`: giorni già contati altrove (il turno di un giorno si paga una volta sola). */
+function valueOf(appts: Appointment[], pay: PayTerms | undefined, skipDays = new Set<ISODate>()) {
   const days = new Set(appts.map((a) => a.date))
   if (!pay) return { value: 0, days: days.size, minutes: 0, incomplete: appts.length > 0 }
-  let incomplete = false
+  const paidDays = [...days].filter((d) => !skipDays.has(d)).length
+  let incomplete = appts.length > 0 && !(pay.amount > 0)
   let minutes = 0
   let value = 0
   switch (pay.model) {
-    case 'seduta':
-      for (const a of appts) value += pay.byTreatment?.[a.treatmentTypeId] ?? pay.amount
+    case 'seduta': {
+      const price = (a: Appointment) => pay.byTreatment?.[a.treatmentTypeId]
+      for (const a of appts) value += price(a) ?? pay.amount
+      incomplete = incomplete && appts.some((a) => price(a) === undefined)
       break
+    }
     case 'percentuale':
       for (const a of appts) {
         const price = pay.byTreatment?.[a.treatmentTypeId]
@@ -106,57 +223,60 @@ function valueOf(appts: Appointment[], studio: Studio): { value: number; days: n
         else value += (price * pay.amount) / 100
       }
       break
-    case 'ora': {
+    case 'ora':
       // Ore del turno se lo studio ha un orario, altrimenti la durata delle sedute.
-      const shift =
-        studio.startTime && studio.endTime ? Math.max(0, toMinutes(studio.endTime) - toMinutes(studio.startTime)) : 0
-      if (shift) minutes = shift * days.size
+      if (pay.shiftMin) minutes = pay.shiftMin * paidDays
       else for (const a of appts) minutes += a.durationMin
       value = (minutes / 60) * pay.amount
       break
-    }
     case 'giornata':
-      value = days.size * pay.amount
+      value = paidDays * pay.amount
       break
     case 'mensile':
-      // Il fisso non dipende dalle sedute: lo conta monthEarnings una volta al mese.
-      value = 0
+      // Il fisso non dipende dalle sedute: lo conta earnings una volta al mese.
       break
   }
   return { value: round2(value), days: days.size, minutes, incomplete }
 }
 
 /**
- * Compensi di un periodo per ogni studio.
- * `months` = quanti mesi interi copre il periodo (per il fisso mensile).
+ * Compensi di un periodo per ogni studio, mese per mese con le condizioni di allora.
+ * `months` = i mesi interi del periodo (per il fisso mensile); `now` = oggi: un fisso di un mese
+ * che deve ancora cominciare è previsto, non maturato.
  */
 export function earnings(
   studios: Studio[],
   appointments: Appointment[],
-  opts: { months?: string[] } = {},
+  opts: { months?: string[]; now?: ISODate } = {},
 ): StudioEarnings[] {
   const out: StudioEarnings[] = []
   for (const s of studios) {
     const mine = appointments.filter((a) => a.studioId === s.id)
-    const done = mine.filter((a) => counts(a, s.pay) === 'done')
-    const planned = mine.filter((a) => counts(a, s.pay) === 'planned')
-    if (!mine.length && (s.archived || s.pay?.model !== 'mensile')) continue
-    const d = valueOf(done, s)
-    const p = valueOf(planned, s)
-    let earned = d.value
-    if (s.pay?.model === 'mensile') {
-      const months = opts.months ?? [...new Set(mine.map((a) => monthOf(a.date)))]
-      earned = round2(months.length * s.pay.amount)
+    const e: StudioEarnings = { studioId: s.id, sessions: 0, days: 0, minutes: 0, earned: 0, planned: 0, incomplete: false }
+    let fixed = false
+    const worked = [...new Set(mine.map((a) => monthOf(a.date)))]
+    const full = opts.months ?? worked
+    for (const month of new Set([...worked, ...full])) {
+      const terms = termsAt(s, month)
+      const inMonth = mine.filter((a) => monthOf(a.date) === month)
+      const done = inMonth.filter((a) => counts(a, terms) === 'done')
+      const d = valueOf(done, terms)
+      const p = valueOf(inMonth.filter((a) => counts(a, terms) === 'planned'), terms, new Set(done.map((a) => a.date)))
+      e.sessions += done.length
+      e.days += d.days
+      e.minutes += d.minutes
+      e.earned += d.value
+      e.planned += p.value
+      e.incomplete ||= d.incomplete || p.incomplete
+      if (terms?.model !== 'mensile' || !full.includes(month)) continue
+      // Senza sedute il fisso si conta solo se ci lavori ancora e da quando tieni il conto.
+      if (!inMonth.length && (s.archived || (s.pay?.trackFrom && month < s.pay.trackFrom))) continue
+      fixed = true
+      if (opts.now && month > monthOf(opts.now)) e.planned += terms.amount
+      else e.earned += terms.amount
     }
-    out.push({
-      studioId: s.id,
-      sessions: done.length,
-      days: d.days,
-      minutes: d.minutes,
-      earned,
-      planned: s.pay?.model === 'mensile' ? 0 : p.value,
-      incomplete: d.incomplete || p.incomplete,
-    })
+    if (!mine.length && !fixed) continue
+    out.push({ ...e, earned: round2(e.earned), planned: round2(e.planned) })
   }
   return out.sort((a, b) => b.earned - a.earned)
 }
@@ -269,19 +389,36 @@ export const DEADLINE_CATEGORY_LABEL: Record<Deadline['category'], string> = {
 }
 
 /** Scadenze tipiche di un'igienista libera professionista, da aggiungere con un tocco. */
-export const DEADLINE_PRESETS: { title: string; category: Deadline['category']; month: number; day: number; notes?: string }[] = [
+export interface DeadlinePreset {
+  title: string
+  category: Deadline['category']
+  month: number
+  day: number
+  notes?: string
+  repeat: Deadline['repeat']
+}
+export const DEADLINE_PRESETS: DeadlinePreset[] = [
   {
     title: "Quota annuale dell'Ordine (TSRM-PSTRP)",
     category: 'albo',
     month: 1,
     day: 31,
     notes: "La data esatta la decide il tuo Ordine provinciale: controlla l'avviso PagoPA.",
+    repeat: 'annuale',
   },
-  { title: 'Rinnovo polizza RC professionale', category: 'assicurazione', month: 1, day: 1, notes: 'Obbligatoria per chi esercita (legge Gelli-Bianco).' },
-  { title: 'Rinnovo PEC', category: 'pec', month: 1, day: 1 },
-  { title: 'Rinnovo firma digitale / SPID', category: 'firma', month: 1, day: 1 },
-  { title: 'Fine triennio ECM: controlla i crediti su Co.Ge.A.P.S.', category: 'ecm', month: 12, day: 31 },
+  { title: 'Rinnovo polizza RC professionale', category: 'assicurazione', month: 1, day: 1, notes: 'Obbligatoria per chi esercita (legge Gelli-Bianco).', repeat: 'annuale' },
+  { title: 'Rinnovo PEC', category: 'pec', month: 1, day: 1, repeat: 'annuale' },
+  { title: 'Rinnovo firma digitale / SPID', category: 'firma', month: 1, day: 1, repeat: 'annuale' },
+  { title: 'Fine triennio ECM: controlla i crediti su Co.Ge.A.P.S.', category: 'ecm', month: 12, day: 31, repeat: 'nessuna' },
 ]
+
+/** La prossima data di una scadenza tipica; quella ECM cade alla fine del triennio, non ogni anno. */
+export function deadlinePresetDate(p: DeadlinePreset, now: ISODate): ISODate {
+  const y = Number(now.slice(0, 4))
+  const at = (year: number) => `${year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`
+  if (p.category === 'ecm') return at(trienniumFor(y) + 2)
+  return at(y) < now ? at(y + 1) : at(y)
+}
 
 export type DeadlineState = 'scaduta' | 'imminente' | 'futura' | 'fatta'
 
@@ -305,9 +442,13 @@ export function nextYear(date: ISODate): ISODate {
   return `${y + 1}-${String(m).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`
 }
 
-/** Segna come fatta: quelle annuali passano all'anno dopo, le altre si chiudono. */
+/**
+ * Segna come fatta: quelle annuali passano all'anno dopo, le altre si chiudono.
+ * Una annuale già segnata oggi resta com'è: un doppio tocco non salta un anno.
+ */
 export function completeDeadline(d: Deadline, now: ISODate): Deadline {
   if (d.repeat === 'annuale') {
+    if (d.lastDoneAt === now && d.due > now) return d
     let due = nextYear(d.due)
     while (daysUntil(due, now) < 0) due = nextYear(due)
     return { ...d, due, lastDoneAt: now, done: false }
@@ -358,4 +499,18 @@ export const DOC_CATEGORY_LABEL: Record<WorkDoc['category'], string> = {
   contratto: 'Contratti',
   fiscale: 'Fiscale',
   altro: 'Altro',
+}
+
+// ---------------- Moduli ----------------
+
+/**
+ * Salva un modulo rimasto aperto mentre lo stesso dato cambiava altrove (un altro telefono, un'altra scheda):
+ * dei campi si applicano solo quelli cambiati qui rispetto a `start`, gli altri restano quelli di adesso (`now`).
+ */
+export function mergeEdits<T extends object>(start: Partial<T> | undefined, mine: T, now: T | undefined): T {
+  if (!now || !start) return mine
+  const out = { ...now }
+  for (const k of new Set([...Object.keys(start), ...Object.keys(mine)]) as Set<keyof T>)
+    if (!sameJson(start[k], mine[k])) out[k] = mine[k]
+  return out
 }

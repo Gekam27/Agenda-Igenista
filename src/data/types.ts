@@ -444,6 +444,15 @@ export interface StudioPay {
   /** Da quale mese ('YYYY-MM') tieni il conto di cosa ti deve: i mesi prima non risultano "da incassare". */
   trackFrom?: string
   notes?: string
+  /** Condizioni di prima, dalla più vecchia: i mesi già lavorati si calcolano con quelle di allora. */
+  previous?: PastPay[]
+}
+
+/** Condizioni di pagamento valide fino a un certo mese compreso ('YYYY-MM'). */
+export interface PastPay extends Pick<StudioPay, 'model' | 'amount' | 'byTreatment' | 'payNoShow'> {
+  until: string
+  /** Minuti del turno di allora (modello "ora"; 0 = si contavano le sedute). */
+  shiftMin?: number
 }
 
 /** Un pagamento ricevuto da uno studio. */
