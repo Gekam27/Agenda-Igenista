@@ -92,8 +92,9 @@ export function Agenda() {
   }
   const names = new Set<string>(),
     repeated = new Set<string>()
+  const sameName = (name: string) => name.toLocaleLowerCase('it')
   for (const p of persons.values()) {
-    const name = fullName(p)
+    const name = sameName(fullName(p))
     if (names.has(name)) repeated.add(name)
     names.add(name)
   }
@@ -101,7 +102,7 @@ export function Agenda() {
     const p = person(b)
     return (
       p.name +
-      (repeated.has(p.name) ? ' · ' + (p.birth.split('-').reverse().join('/') || 'nascita assente') : '')
+      (repeated.has(sameName(p.name)) ? ' · ' + (p.birth.split('-').reverse().join('/') || 'nascita assente') : '')
     )
   }
   function colors(id: string) {

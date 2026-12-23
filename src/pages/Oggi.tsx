@@ -52,12 +52,18 @@ function greeting(now: string, name?: string): string {
   return name?.trim() ? `${g}, ${name.trim()}.` : `${g}.`
 }
 
-/** Spunte del "da preparare": restano sul telefono, solo indici (nessun dato clinico). */
+/**
+ * Spunte del "da preparare": restano sul telefono, solo id (nessun dato clinico). La chiave è della voce e non
+ * della posizione: aggiungendo un appuntamento la spunta non passa a un altro paziente.
+ */
 function usePrepChecks(date: string) {
   const key = `prep:${date}`
-  const [checked, setChecked] = useState<number[]>(() => JSON.parse(localStorage.getItem(key) ?? '[]'))
+  const [checked, setChecked] = useState<string[]>(() =>
+    // Le spunte di prima erano numeri di posizione: non si sa più a chi si riferissero.
+    (JSON.parse(localStorage.getItem(key) ?? '[]') as unknown[]).filter((x) => typeof x === 'string'),
+  )
 
-  const toggle = (i: number) => {
+  const toggle = (i: string) => {
     const next = checked.includes(i) ? checked.filter((x) => x !== i) : [...checked, i]
     setChecked(next)
     localStorage.setItem(key, JSON.stringify(next))
@@ -125,8 +131,9 @@ function Journal({ date, now }: { date: string; now: string }) {
   const single = g.studios.length === 1 ? g.studios[0].studio : undefined
   // Solo cose da preparare: gli avvisi clinici restano nella card dell'appuntamento.
   const prepItems = g.items.flatMap((it) =>
-    it.toPrepare.map((t) => ({
+    it.toPrepare.map((t, i) => ({
       t,
+      key: it.prepareKeys[i],
       who: `${it.patient ? fullName(it.patient) : 'Paziente'} · ${T(it.appointment.time)}`,
     })),
   )
@@ -148,7 +155,7 @@ function Journal({ date, now }: { date: string; now: string }) {
     g.items[0]
   const visit = (it: GiornaleItem) =>
     navigate(`/pazienti/${it.appointment.patientId}/visita?appt=${it.appointment.id}`)
-  const pending = prepItems.find((_, i) => !prep.checked.includes(i))
+  const pending = prepItems.find((p) => !prep.checked.includes(p.key))
   const preparation = prepItems.length > 0 && (
     <details key={String(wide)} open={wide} className="nc-prep">
       <summary>
@@ -162,13 +169,13 @@ function Journal({ date, now }: { date: string; now: string }) {
           )}
         </span>
         <span className="muted">
-          {prep.checked.filter((i) => i < prepItems.length).length} di {prepItems.length}
+          {prepItems.filter((p) => prep.checked.includes(p.key)).length} di {prepItems.length}
         </span>
         <Icon name="giu" size={16} />
       </summary>
-      {prepItems.map((p, i) => (
-        <label key={i} className={`prep-item${prep.checked.includes(i) ? ' done' : ''}`}>
-          <input type="checkbox" checked={prep.checked.includes(i)} onChange={() => prep.toggle(i)} />
+      {prepItems.map((p) => (
+        <label key={p.key} className={`prep-item${prep.checked.includes(p.key) ? ' done' : ''}`}>
+          <input type="checkbox" checked={prep.checked.includes(p.key)} onChange={() => prep.toggle(p.key)} />
           <span className="stack-sm" style={{ gap: 2 }}>
             <span className="prep-text" style={{ fontWeight: 500 }}>
               {p.t}

@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { store } from '../data'
 import {
   cloudConfigured,
+  currentSession,
   enrollTotp,
   signIn,
   signOut,
@@ -11,6 +12,7 @@ import {
   verifyTotp,
   type AuthStep,
 } from '../sync/cloud'
+import { dropUnlinkedSession, leaveAccount } from '../sync/leave'
 import { NoCloudDataError } from '../sync/engine'
 import { onSyncStatus, resolveRestore, syncEngine, syncNow, syncStatus, type SyncStatus } from '../sync'
 import { Sheet, useToast } from '../ui/Feedback'
@@ -37,7 +39,16 @@ export function CloudLogin({ onDone, allowSignUp = true }: { onDone: (email: str
   const login = useAsyncAction(async () => after(mode === 'up' ? await signUp(email.trim(), password) : await signIn(email.trim(), password)))
   const verify = useAsyncAction(async () => {
     await verifyTotp(code, step === 'enroll' ? enroll?.factorId : undefined)
-    await onDone(email)
+    try {
+      await onDone(email)
+    } catch (e) {
+      if (await currentSession()) throw e
+      // Accesso rifiutato (account sbagliato): si ricomincia da email e password.
+      setStep('form')
+      setCode('')
+      login.setError(e instanceof Error ? e.message : String(e))
+      return
+    }
     setStep('ok')
   })
 
@@ -68,7 +79,7 @@ export function CloudLogin({ onDone, allowSignUp = true }: { onDone: (email: str
           <span>Codice</span>
           <input className="input" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,7}" value={code} onChange={(e) => setCode(e.target.value)} autoFocus required />
         </label>
-        {verify.error && <p className="error-text">{verify.error}</p>}
+        {verify.error && <p role="alert" className="error-text">{verify.error}</p>}
         <button className="btn btn-primary" disabled={verify.busy}>{verify.busy ? 'Controllo…' : 'Conferma'}</button>
       </form>
     )
@@ -85,7 +96,7 @@ export function CloudLogin({ onDone, allowSignUp = true }: { onDone: (email: str
         <span>Password del cloud{mode === 'up' ? ' (almeno 12 caratteri, diversa dalla frase segreta)' : ''}</span>
         <PasswordInput className="input" autoComplete={mode === 'up' ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} required />
       </label>
-      {login.error && <p className="error-text">{login.error}</p>}
+      {login.error && <p role="alert" className="error-text">{login.error}</p>}
       <button className="btn btn-primary" disabled={login.busy}>{login.busy ? 'Un momento…' : mode === 'up' ? 'Crea account' : 'Accedi'}</button>
       {allowSignUp && (
         <button type="button" className="btn btn-ghost" onClick={() => setMode(mode === 'in' ? 'up' : 'in')}>
@@ -133,7 +144,7 @@ export function RestoreChoice({ onDone }: { onDone?: () => void }) {
         Hai ripristinato un backup mentre la sincronizzazione era attiva. Scegli quale versione tenere: altrimenti i dati di
         questo dispositivo e quelli del cloud si mescolerebbero.
       </p>
-      {act.error && <p className="error-text">{act.error}</p>}
+      {act.error && <p role="alert" className="error-text">{act.error}</p>}
       <button className="btn btn-primary" disabled={act.busy} onClick={() => act.run('backup')}>
         Tieni il backup (sostituisce il cloud)
       </button>
@@ -150,8 +161,7 @@ export function SyncSection() {
   const toast = useToast()
   const [sheet, setSheet] = useState<'link' | 'relogin'>()
   const unlink = useAsyncAction(async () => {
-    await syncEngine.unlink()
-    await signOut()
+    await leaveAccount()
     await syncNow()
     toast('Dispositivo scollegato dal cloud')
   })
@@ -183,6 +193,7 @@ export function SyncSection() {
             Ultima sincronizzazione: {last ? last.toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'mai'}
             {st.pending ? ` · ${st.pending} modifiche da inviare` : ''}
           </p>
+          {/* Non è un role="alert": torna a ogni giro di sincronizzazione e verrebbe riletto di continuo. */}
           {st.error && <p className="error-text">{st.error}</p>}
           {st.state === 'restore-pending' ? (
             <RestoreChoice />
@@ -191,7 +202,7 @@ export function SyncSection() {
           ) : (
             <button className="btn" disabled={st.state === 'syncing'} onClick={() => void syncNow()}>Sincronizza adesso</button>
           )}
-          {unlink.error && <p className="error-text">{unlink.error}</p>}
+          {unlink.error && <p role="alert" className="error-text">{unlink.error}</p>}
           <button className="btn btn-ghost" disabled={unlink.busy} onClick={() => unlink.run()}>Scollega questo dispositivo</button>
         </>
       ) : (
@@ -199,8 +210,18 @@ export function SyncSection() {
       )}
       {sheet === 'link' && <LinkSheet onClose={() => setSheet(undefined)} />}
       {sheet === 'relogin' && (
-        <Sheet title="Accedi al cloud" onClose={() => setSheet(undefined)}>
-          <CloudLogin allowSignUp={false} onDone={async () => { setSheet(undefined); await syncNow() }} />
+        <Sheet title="Accedi al cloud" onClose={() => { setSheet(undefined); void dropUnlinkedSession() }}>
+          <CloudLogin allowSignUp={false} onDone={async (email) => {
+            // Solo l'account a cui è collegato questo dispositivo: un altro lascerebbe la
+            // sincronizzazione bloccata, e link e notifiche finirebbero nell'account sbagliato.
+            const session = await currentSession()
+            if (st.meta && session?.userId !== st.meta.userId) {
+              await signOut()
+              throw new Error(`${email} non è l'account collegato a questo dispositivo${st.meta.email ? ` (${st.meta.email})` : ''}.`)
+            }
+            setSheet(undefined)
+            await syncNow()
+          }} />
         </Sheet>
       )}
     </section>
@@ -214,16 +235,18 @@ function LinkSheet({ onClose }: { onClose: () => void }) {
     await syncEngine.adoptRemoteVault(await supabaseRemote(), conflict?.email)
     // Il dispositivo ora è bloccato: si entra con la frase segreta dell'account.
   })
+  // Comunque si chiuda, se il dispositivo non è collegato la sessione di quell'account non resta qui.
+  const giveUp = async () => { await dropUnlinkedSession(); onClose() }
   if (conflict)
     return (
-      <Sheet title="Su questo account c'è già un'agenda" onClose={onClose}>
+      <Sheet title="Su questo account c'è già un'agenda" onClose={giveUp}>
         {conflict.localEmpty ? (
           <>
             <p className="soft">
               L'account contiene già i dati di un altro dispositivo. Puoi usarli anche qui: questo dispositivo si blocca e si
               apre con la frase segreta dell'altro dispositivo.
             </p>
-            {adopt.error && <p className="error-text">{adopt.error}</p>}
+            {adopt.error && <p role="alert" className="error-text">{adopt.error}</p>}
             <button className="btn btn-primary" disabled={adopt.busy} onClick={() => adopt.run()}>Usa i dati del cloud</button>
           </>
         ) : (
@@ -232,11 +255,11 @@ function LinkSheet({ onClose }: { onClose: () => void }) {
             facciamo niente. Usa un altro account, oppure fai un backup di questo dispositivo, cancella i dati e collegalo di nuovo.
           </p>
         )}
-        <button className="btn btn-ghost" onClick={async () => { await signOut(); onClose() }}>Annulla</button>
+        <button className="btn btn-ghost" onClick={giveUp}>Annulla</button>
       </Sheet>
     )
   return (
-    <Sheet title="Attiva la sincronizzazione" onClose={onClose}>
+    <Sheet title="Attiva la sincronizzazione" onClose={giveUp}>
       <CloudLogin
         onDone={async (email) => {
           const res = await syncEngine.link(await supabaseRemote(), email)
@@ -254,7 +277,8 @@ function LinkSheet({ onClose }: { onClose: () => void }) {
 }
 
 /** Dal primo avvio: "uso già l'app su un altro dispositivo". */
-export function JoinFromCloud({ onCancel, onDone }: { onCancel: () => void; onDone: () => void }) {
+export function JoinFromCloud({ onCancel: back, onDone }: { onCancel: () => void; onDone: () => void }) {
+  const onCancel = () => { void dropUnlinkedSession(); back() }
   const [empty, setEmpty] = useState(false)
   if (empty)
     return (
