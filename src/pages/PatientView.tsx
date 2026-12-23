@@ -1,9 +1,18 @@
 import { useNavigate, useParams } from 'react-router-dom'
 import { store } from '../data'
-import { capitalize, formatDate, formatMonth, formatShort, fromISODate, today, displayTime } from '../domain/dates'
+import {
+  capitalize,
+  formatDate,
+  formatMonth,
+  formatShort,
+  fromISODate,
+  today,
+  displayTime,
+} from '../domain/dates'
 import { encouragement, indexTrend, type IndexTrend } from '../domain/progress'
 import { Avatar } from '../ui/Avatar'
 import { useQuery } from '../ui/hooks'
+import './patients/patients.css'
 import { Icon } from '../ui/Icon'
 
 /**
@@ -13,8 +22,12 @@ import { Icon } from '../ui/Icon'
  */
 export function PatientView() {
   const { id = '' } = useParams()
+  return <PatientProgress key={id} id={id} />
+}
+
+function PatientProgress({ id }: { id: string }) {
   const navigate = useNavigate()
-  const { data } = useQuery(async () => {
+  const { data, error } = useQuery(async () => {
     const [patient, visits, appts] = await Promise.all([
       store.patients.get(id),
       store.visits.byPatient(id),
@@ -23,9 +36,23 @@ export function PatientView() {
     return { patient, visits, appts }
   }, [id])
 
+  if (error)
+    return (
+      <main className="page">
+        <p role="alert">Dati non disponibili.</p>
+        <button className="btn" onClick={() => navigate(-1)}>
+          Fine
+        </button>
+      </main>
+    )
   if (!data) return <main className="page" aria-busy="true" />
   const { patient, visits, appts } = data
-  if (!patient) return <main className="page"><p>Paziente non trovato.</p></main>
+  if (!patient)
+    return (
+      <main className="page">
+        <p>Paziente non trovato.</p>
+      </main>
+    )
 
   const plaque = indexTrend(visits, 'plaqueIndex')
   const bleeding = indexTrend(visits, 'bleedingIndex')
@@ -48,7 +75,8 @@ export function PatientView() {
         <div className="stack-sm">
           <h1 className="title">Ciao {patient.firstName}</h1>
           <p className="soft">
-            {visits.length} {visits.length === 1 ? 'visita' : 'visite'} insieme{sinceYear ? ` dal ${sinceYear}` : ''}
+            {visits.length} {visits.length === 1 ? 'visita' : 'visite'} insieme
+            {sinceYear ? ` dal ${sinceYear}` : ''}
           </p>
         </div>
       </header>
@@ -62,7 +90,9 @@ export function PatientView() {
           <p className="muted small">Più basso è meglio. Ogni punto è una visita.</p>
         </>
       ) : (
-        <p className="soft">Alla prossima visita misuriamo placca e sanguinamento, così vedrai come migliorano.</p>
+        <p className="soft">
+          Alla prossima visita misuriamo placca e sanguinamento, così vedrai come migliorano.
+        </p>
       )}
 
       {(next || recall) && (
@@ -86,18 +116,25 @@ function IndexCard({ title, hint, trend }: { title: string; hint: string; trend:
     <section className="box" aria-label={title}>
       <div className="row-between" style={{ alignItems: 'baseline' }}>
         <div>
-          <p className="strong" style={{ fontSize: 18 }}>{title}</p>
+          <p className="strong" style={{ fontSize: 18 }}>
+            {title}
+          </p>
           <p className="muted small">{hint}</p>
         </div>
-        <p className="big-number" style={{ fontSize: 44 }}>{last.value}%</p>
+        <p className="big-number" style={{ fontSize: 44 }}>
+          {last.value}%
+        </p>
       </div>
       {points.length >= 2 && <Sparkline trend={trend} label={title} />}
       {first && points.length >= 2 && (
         <p className="small">
           {improvement > 0 ? (
             <>
-              <span className="strong" style={{ color: 'var(--good)' }}>−{improvement} punti</span> dalla prima misura ({first.value}% a{' '}
-              {formatShort(first.date)} {fromISODate(first.date).getFullYear()})
+              <span className="strong" style={{ color: 'var(--good)' }}>
+                −{improvement} punti
+              </span>{' '}
+              dalla prima misura ({first.value}% a {formatShort(first.date)}{' '}
+              {fromISODate(first.date).getFullYear()})
             </>
           ) : improvement === 0 ? (
             <>Come alla prima misura ({first.value}%).</>
@@ -129,20 +166,31 @@ function Sparkline({ trend, label }: { trend: IndexTrend; label: string }) {
         aria-label={`${label}: ${pts.map((p) => `${formatShort(p.date)} ${p.value}%`).join(', ')}`}
       >
         <line x1={pad} x2={W - pad} y1={H - pad} y2={H - pad} stroke="var(--line)" strokeWidth="1" />
-        <path d={d} fill="none" stroke="var(--ink)" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
+        <path
+          d={d}
+          fill="none"
+          stroke="var(--accent)"
+          strokeWidth="2.5"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
         {pts.map((p, i) => (
           <circle
             key={i}
             cx={x(i)}
             cy={y(p.value)}
             r={i === pts.length - 1 ? 5 : 3.5}
-            fill={i === pts.length - 1 ? 'var(--ink)' : 'var(--surface)'}
-            stroke="var(--ink)"
+            fill={i === pts.length - 1 ? 'var(--accent)' : 'var(--surface)'}
+            stroke="var(--accent)"
             strokeWidth="2"
           />
         ))}
-        <text x={pad} y={H + 14} fontSize="11" fill="var(--ink-3)">{formatShort(pts[0].date)}</text>
-        <text x={W - pad} y={H + 14} fontSize="11" fill="var(--ink-3)" textAnchor="end">{formatShort(pts.at(-1)!.date)}</text>
+        <text x={pad} y={H + 14} fontSize="11" fill="var(--ink-3)">
+          {formatShort(pts[0].date)}
+        </text>
+        <text x={W - pad} y={H + 14} fontSize="11" fill="var(--ink-3)" textAnchor="end">
+          {formatShort(pts.at(-1)!.date)}
+        </text>
       </svg>
     </figure>
   )
