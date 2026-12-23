@@ -8,7 +8,7 @@ import type {
   TreatmentType,
   Visit,
 } from '../data/types'
-import { addDays, addMinutes, displayTime } from './dates'
+import { addDays, addMinutes, displayTime, fromMinutes, toMinutes } from './dates'
 import { perioPrepareNote } from './perio'
 
 /** Una riga del "giornale": appuntamento con tutto il contesto per prepararsi. */
@@ -24,6 +24,8 @@ export interface GiornaleItem {
   endTime: HHmm
   /** Cose da preparare per questa seduta, già in frasi brevi. */
   toPrepare: string[]
+  /** Una chiave stabile per ogni voce di toPrepare (solo id, nessun dato clinico): serve alle spunte. */
+  prepareKeys: string[]
   /** Avvertenze cliniche da tenere a mente (allergie, anamnesi). */
   alerts: string[]
 }
@@ -48,6 +50,11 @@ export interface Giornale {
   prepareSummary: string[]
 }
 
+/** Quando finisce l'ultima seduta: si confrontano i minuti, perché "00:30" viene dopo "23:30". */
+export function lastEnd(appts: Pick<Appointment, 'time' | 'durationMin'>[]): HHmm {
+  return fromMinutes(Math.max(...appts.map((a) => toMinutes(a.time) + a.durationMin)))
+}
+
 const ACTIVE = (a: Appointment) => a.status !== 'annullato'
 
 export function buildPrepare(
@@ -57,17 +64,22 @@ export function buildPrepare(
   previousVisits: number,
   /** Visite precedenti (servono per confrontare i sondaggi). */
   history: Visit[] = [],
-): { toPrepare: string[]; alerts: string[] } {
+): { toPrepare: string[]; keys: string[]; alerts: string[] } {
   const toPrepare: string[] = []
+  const keys: string[] = []
   const alerts: string[] = []
-  if (treatment?.prepare?.trim()) toPrepare.push(treatment.prepare.trim())
-  if (lastVisit?.nextTime?.trim()) toPrepare.push(lastVisit.nextTime.trim())
+  const add = (key: string, text: string) => {
+    keys.push(key)
+    toPrepare.push(text)
+  }
+  if (treatment?.prepare?.trim()) add(`tipo:${treatment.id}`, treatment.prepare.trim())
+  if (lastVisit?.nextTime?.trim()) add(`promemoria:${lastVisit.id}`, lastVisit.nextTime.trim())
   const perio = perioPrepareNote(history)
-  if (perio) toPrepare.push(perio)
-  if (previousVisits === 0) toPrepare.push('Nuovo paziente: foto profilo e anamnesi')
+  if (perio) add(`sondaggio:${lastVisit?.id ?? ''}`, perio)
+  if (previousVisits === 0) add('nuovo', 'Nuovo paziente: foto profilo e anamnesi')
   if (patient?.allergies?.trim()) alerts.push(`Allergie: ${patient.allergies.trim()}`)
   if (patient?.medicalNotes?.trim()) alerts.push(patient.medicalNotes.trim())
-  return { toPrepare, alerts }
+  return { toPrepare, keys, alerts }
 }
 
 /** Costruisce il giornale di una giornata leggendo dal livello dati. */
@@ -89,7 +101,7 @@ export async function buildGiornale(store: DataStore, date: ISODate): Promise<Gi
       const treatment = tMap.get(a.treatmentTypeId)
       const history = (await store.visits.byPatient(a.patientId)).filter((v) => v.date < date)
       const lastVisit = history[0]
-      const { toPrepare, alerts } = buildPrepare(patient, treatment, lastVisit, history.length, history)
+      const { toPrepare, keys, alerts } = buildPrepare(patient, treatment, lastVisit, history.length, history)
       return {
         appointment: a,
         patient,
@@ -99,6 +111,7 @@ export async function buildGiornale(store: DataStore, date: ISODate): Promise<Gi
         previousVisits: history.length,
         endTime: addMinutes(a.time, a.durationMin),
         toPrepare,
+        prepareKeys: keys.map((k) => `${a.id}:${k}`),
         alerts,
       }
     }),
@@ -115,7 +128,7 @@ export async function buildGiornale(store: DataStore, date: ISODate): Promise<Gi
       studio: sMap.get(id),
       count: list.length,
       firstTime: list[0].appointment.time,
-      endTime: list.map((i) => i.endTime).sort().at(-1)!,
+      endTime: lastEnd(list.map((i) => i.appointment)),
     }))
     .sort((a, b) => a.firstTime.localeCompare(b.firstTime))
 
@@ -133,7 +146,7 @@ export async function buildGiornale(store: DataStore, date: ISODate): Promise<Gi
     studios: studioSummaries,
     count: items.length,
     firstTime: items[0]?.appointment.time,
-    endTime: items.length ? items.map((i) => i.endTime).sort().at(-1) : undefined,
+    endTime: items.length ? lastEnd(active) : undefined,
     prepareSummary,
   }
 }

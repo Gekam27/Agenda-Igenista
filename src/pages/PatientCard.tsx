@@ -9,7 +9,7 @@ import { savePatientEdit } from '../data/rebase'
 import { fullName, nameAndBirth } from '../domain/patients'
 import { linksToClose, sentShares } from '../share/consentLinks'
 import { deletePatient } from '../share/deletePatient'
-import { recallDue, recallMonthsFor } from '../domain/recalls'
+import { lastSession, recallDue, recallMonthsFor, telLink } from '../domain/recalls'
 import { Avatar } from '../ui/Avatar'
 import { PageHeader, Sheet, useToast } from '../ui/Feedback'
 import { STATUS_LABEL } from '../ui/format'
@@ -104,7 +104,8 @@ function RecordView({ id }: { id: string }) {
     ...visits.map((v) => v.date),
     ...appts.filter((a) => a.status === 'fatto').map((a) => a.date),
   ].sort()[0]
-  const recall = visits[0] ? recallDue(patient, visits[0], settings) : undefined
+  const last = lastSession(visits, appts, date)
+  const recall = last ? recallDue(patient, last, settings) : undefined
   const shownVisits = showAll ? visits : visits.slice(0, 4)
 
   const next = upcoming[0]
@@ -363,7 +364,7 @@ function RecordView({ id }: { id: string }) {
           <Info
             label="Telefono"
             value={patient.phone}
-            href={patient.phone ? 'tel:' + patient.phone.replace(/\s/g, '') : undefined}
+            href={telLink(patient.phone)}
           />
           <Info
             label="Prossimo richiamo"
