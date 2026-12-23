@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { deletePatient } from '../share/deletePatient'
 import { store } from '../data'
 import { formatDate, formatShort, today } from '../domain/dates'
 import { currentConsent } from '../domain/informativa'
@@ -35,7 +36,7 @@ export function Privacy() {
 
   const remove = async (id: string, name: string) => {
     if (!confirm(`Cancellare per sempre la scheda di ${name}? Visite, foto, consensi e registro di questo paziente spariscono e non si possono recuperare.`)) return
-    await store.patients.remove(id)
+    if (!(await deletePatient(store, id, (m) => confirm(m)))) return
     toast('Scheda cancellata')
   }
 

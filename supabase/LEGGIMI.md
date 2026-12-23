@@ -18,6 +18,8 @@ SQL Editor servono solo per un progetto nuovo.)
    `0008_fix_sync_rev.sql`, `0009_lavoro.sql` (la 0007 serve per le note della tua AI; la 0008 corregge la
    prima sincronizzazione su progetti creati prima del 15/12/2026; la 0009 fa sincronizzare
    compensi, ECM, scadenze e documenti, e vale anche per le tabelle future).
+   Poi `0010`…`0014` e `0016_permessi_espliciti.sql`, che va dopo la 0005 e la 0010: scrive per esteso
+   i permessi, perché Supabase ha cambiato quelli predefiniti (dettagli in `docs/sicurezza/VERIFICA-ACCESSI.md`).
    (`0005` e `0006` servono solo per la notifica del mattino ad app chiusa: vedi sotto.)
 3. **Authentication › Users › Add user › Create new user**: email e password
    (almeno 12 caratteri, diversa dalla frase segreta), spunta **Auto Confirm User**.
