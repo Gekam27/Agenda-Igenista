@@ -21,6 +21,7 @@ import {
   type ConflictView,
 } from './types'
 import { newId, nextStamp, normalize, nowIso } from './util'
+import { conflictRecord } from './conflictRecord'
 import {
   aad,
   decryptBytes,
@@ -115,6 +116,8 @@ export interface StoredConflict {
   /** Paziente a cui appartiene il dato (per cancellarlo con lui anche se il dato non c'è più). */
   patientId?: string
   resolution?: ConflictView['resolution']
+  /** Vedi ConflictView.unsentEdit. */
+  unsentEdit?: boolean
 }
 
 /**
@@ -168,11 +171,19 @@ export interface OutboxEntry {
    * cancellato con lui, come "tabella:id:versione" (viaggia cifrato con la lapide, vedi P2).
    */
   children?: string[]
+  /**
+   * Solo per la lapide di un paziente: versione dell'ultima modifica della sua scheda, ancora in
+   * coda quando è stato cancellato. Se il paziente torna (P2) su un telefono che non l'ha mai ricevuta,
+   * quella modifica non c'è più: va detto. Solo il codice della versione, mai i dati (GDPR).
+   */
+  unsent?: string
 }
 
 /** Le tabelle dei dati di un paziente (con indice [patientId+date]): si cancellano con lui. */
 /** Quante versioni precedenti di ogni dato del paziente porta la sua lapide (vedi P2). */
 const CHILD_ANC = 16
+/** OutboxEntry.sent di una riga che può essere già nel cloud, senza sapere in quale versione. */
+export const SENT_UNKNOWN = '*'
 export const PATIENT_CHILD_TABLES = ['appointments', 'visits', 'photos', 'consents', 'shares', 'aiNotes'] as const
 
 /** Stato della sincronizzazione su questo telefono (id fisso 'sync'). */
@@ -406,7 +417,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   })
 
   // ---- Coda per il cloud: da chiamare dentro la transazione della scrittura ----
-  function track(tbl: string, id: string, at = nowIso(), lin?: Lineage & { children?: string[] }) {
+  function track(tbl: string, id: string, at = nowIso(), lin?: Lineage & { children?: string[]; unsent?: string }) {
     return db.outbox.put({ tbl, id, at, ...(lin ?? {}) })
   }
   /**
@@ -418,7 +429,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   async function lineIn(tbl: string, id: string, prev?: Lineage, extra: string[] = []): Promise<{ ver: string; anc: string[] }> {
     if (!prev?.ver) return lineage(prev, extra)
     const p = await db.outbox.get([tbl, id])
-    return lineage(p && p.sent !== prev.ver ? { anc: prev.anc } : prev, extra)
+    return lineage(p && p.sent !== prev.ver && p.sent !== SENT_UNKNOWN ? { anc: prev.anc } : prev, extra)
   }
   /** Come lineIn, per la riga nuova (con updatedAt `at`): vedi Row.verAt. */
   async function rowLine(tbl: string, id: string, at: string, prev?: Lineage, extra: string[] = []) {
@@ -468,12 +479,104 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     return Promise.all(rows.map((r) => decode<T>(table, r)))
   }
 
-  function stamp<T extends { id: string; createdAt: string; updatedAt: string }>(
-    draft: Draft<T>,
-    existing?: { createdAt: string; updatedAt?: string },
-  ): T {
-    const now = nextStamp(existing?.updatedAt)
-    return { ...draft, id: draft.id ?? newId(), createdAt: existing?.createdAt ?? now, updatedAt: now } as T
+  // ---- Scritture su una riga che può cambiare sotto (sincronizzazione, altre schede) ----
+  /**
+   * Versioni passate da questa scheda dell'app, per record e in ordine: quelle scritte qui (`own`)
+   * e, prima di una nostra, quella arrivata da fuori che abbiamo sostituito (`foreign`, cifrata).
+   * Un modulo che salva da solo più volte può tenere l'updatedAt con cui è stato aperto: le versioni
+   * nostre successive non sono modifiche di altri, quelle arrivate da fuori sì. Solo in memoria.
+   */
+  const history = new Map<string, { at: string; foreign?: Row; kept?: boolean }[]>()
+  const ownVers = new Set<string>()
+  const isOwn = (row: Row) => {
+    const v = trustedLineage(row).ver
+    return !!v && ownVers.has(v)
+  }
+  /** Da chiamare a transazione riuscita. */
+  function noteWrite(table: string, id: string, prev: Row | undefined, ver: string, at: string) {
+    const k = `${table}:${id}`
+    const list = history.get(k) ?? []
+    if (prev && !isOwn(prev)) {
+      const { image: _i, thumb: _t, ...row } = prev
+      list.push({ at: prev.updatedAt, foreign: row as Row })
+    }
+    list.push({ at })
+    history.set(k, list)
+    ownVers.add(ver)
+  }
+  const sameRow = (a: Row | undefined, b: Row | undefined) => a?.updatedAt === b?.updatedAt && a?.ver === b?.ver
+
+  /** L'ora dopo cui deve stare la prossima versione: la riga attuale o, se non c'è, la sua ultima cancellazione nota. */
+  async function lastKnownAt(tbl: string, id: string, cur: Row | undefined): Promise<string | undefined> {
+    if (cur) return cur.updatedAt
+    const at = [(await db.graves.get([tbl, id]))?.at, (await db.outbox.get([tbl, id]))?.at]
+    return at.filter((x): x is string => !!x).sort().pop()
+  }
+
+  /** Contenuto confrontabile di un record: chiavi in ordine, senza ore. */
+  function contentOf(rec: object): string {
+    const sort = (v: unknown): unknown =>
+      Array.isArray(v)
+        ? v.map(sort)
+        : v && typeof v === 'object'
+          ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, sort(x)]))
+          : v
+    const { createdAt: _c, updatedAt: _u, ...rest } = rec as Record<string, unknown>
+    return JSON.stringify(sort(rest))
+  }
+
+  /**
+   * La versione che sta per essere sovrascritta senza che chi salva l'abbia vista: il modulo è
+   * partito da `base` (l'updatedAt del record caricato), ma intanto la sincronizzazione o un'altra
+   * scheda ne ha scritta un'altra. Si conserva come conflitto, come una modifica parallela (P1).
+   */
+  async function overwritten(table: string, cur: Row | undefined, base: string | undefined, next: object): Promise<Row[]> {
+    if (!cur || !base || base === cur.updatedAt) return []
+    const list = history.get(`${table}:${cur.id}`) ?? []
+    const unseen = list.slice(list.findIndex((h) => h.at === base) + 1).filter((h) => h.foreign && !h.kept).map((h) => h.foreign!)
+    if (!isOwn(cur)) unseen.push(cur)
+    const out: Row[] = []
+    for (const lost of unseen) {
+      if (contentOf(await decode<object>(table, lost)) === contentOf(next)) continue
+      const rec = await conflictRecord(table, cur.id, { kind: 'edit', lostAt: lost.updatedAt, lostVer: trustedLineage(lost).ver, lostRow: lost })
+      out.push(await encode('conflicts', rec))
+    }
+    return out
+  }
+
+  /** Dentro la transazione della scrittura (con conflicts e outbox). */
+  async function keepOverwritten(conflicts: Row[]) {
+    for (const c of conflicts) {
+      if (await db.conflicts.get(c.id)) continue
+      await db.conflicts.put(c)
+      await track('conflicts', c.id, c.updatedAt)
+    }
+  }
+  /** A transazione riuscita: le versioni già conservate non si ripropongono a ogni salvataggio automatico. */
+  function markKept(table: string, id: string, conflicts: Row[]) {
+    if (conflicts.length) for (const h of history.get(`${table}:${id}`) ?? []) if (h.foreign) h.kept = true
+  }
+
+  /**
+   * Un dato (nuovo o modificato) di un paziente appena cancellato (qui o su un altro dispositivo, con il modulo
+   * ancora aperto) resterebbe salvato ma invisibile: meglio un errore, con il testo ancora sullo schermo.
+   * Dentro una transazione con patients, graves e outbox.
+   */
+  async function checkPatientAlive(table: string, patientId: unknown) {
+    if (typeof patientId !== 'string' || !(PATIENT_CHILD_TABLES as readonly string[]).includes(table)) return
+    if (await db.patients.get(patientId)) return
+    if ((await db.graves.get(['patients', patientId])) || (await db.outbox.get(['patients', patientId]))) {
+      throw new Error('Questo paziente è stato cancellato, forse da un altro dispositivo: il dato non è stato salvato. Copia ciò che hai scritto prima di uscire.')
+    }
+  }
+
+  /** Cifrare è asincrono e fuori transazione: se intanto la riga cambia si ricomincia dalla riga nuova. */
+  async function retrying<R>(attempt: () => Promise<R | 'retry'>): Promise<R> {
+    for (let i = 0; i < 10; i++) {
+      const res = await attempt()
+      if (res !== 'retry') return res
+    }
+    throw new Error('I dati stanno cambiando proprio adesso: riprova.')
   }
 
   async function saveIn<T extends { id: string; createdAt: string; updatedAt: string }>(
@@ -490,19 +593,40 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       | 'ecm'
       | 'deadlines'
       | 'conflicts',
-    draft: Draft<T>,
+    input: Draft<T>,
     extraAnc: string[] = [],
+    /** Adatta ciò che si salva alla riga attuale (rifatto se la riga cambia mentre si salva). */
+    rebase?: (draft: Draft<T>, stored: T) => Draft<T>,
   ): Promise<T> {
     vault.key()
-    const existing = draft.id ? await db[table].get(draft.id) : undefined
-    const record = stamp<T>(draft, existing)
-    // Le proprietà undefined non vanno nel payload.
-    const clean = JSON.parse(JSON.stringify(record)) as T
-    const enc = await encode(table, clean)
-    await db.transaction('rw', db[table], db.outbox, async () => {
-      const cur = (await db[table].get(record.id)) as Row | undefined
-      await db[table].put({ ...enc, ...(await rowLine(table, record.id, record.updatedAt, cur, extraAnc)) })
-      await track(table, record.id, record.updatedAt)
+    const id = input.id ?? newId()
+    const record = await retrying<T>(async () => {
+      const existing = (await db[table].get(id)) as Row | undefined
+      const draft = rebase && existing ? rebase(input, await decode<T>(table, existing)) : input
+      const floor = await lastKnownAt(table, id, existing)
+      const now = nextStamp(floor)
+      const rec = { ...draft, id, createdAt: existing?.createdAt ?? now, updatedAt: now } as unknown as T
+      // Le proprietà undefined non vanno nel payload.
+      const clean = JSON.parse(JSON.stringify(rec)) as T
+      const enc = await encode(table, clean)
+      const conflict = table === 'conflicts' ? [] : await overwritten(table, existing, draft.updatedAt, clean)
+      let ver = ''
+      const res = await db.transaction('rw', [...new Set<Table>([db[table], db.outbox, db.conflicts, db.graves, db.patients])], async () => {
+        const cur = (await db[table].get(id)) as Row | undefined
+        if (!sameRow(cur, existing) || (await lastKnownAt(table, id, cur)) !== floor) return 'retry' as const
+        await checkPatientAlive(table, (clean as { patientId?: unknown }).patientId)
+        const line = await rowLine(table, id, now, cur, extraAnc)
+        await db[table].put({ ...enc, ...line })
+        await track(table, id, now)
+        await keepOverwritten(conflict)
+        ver = line.ver
+        return rec
+      })
+      if (res !== 'retry') {
+        noteWrite(table, id, existing, ver, now)
+        markKept(table, id, conflict)
+      }
+      return res
     })
     changed()
     return record
@@ -543,11 +667,18 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   // ---- Documenti personali: come le foto, un file cifrato con una chiave sua ----
   async function saveDoc(input: import('./types').WorkDocInput): Promise<WorkDoc> {
     vault.key()
+    const newDocId = newId()
+    const meta = await retrying(() => saveDocOnce(input, newDocId))
+    changed()
+    return meta
+  }
+
+  async function saveDocOnce(input: import('./types').WorkDocInput, newDocId: string): Promise<WorkDoc | 'retry'> {
     const old = input.id ? await db.docs.get(input.id) : undefined
     const now = nextStamp(old?.updatedAt)
     if (input.id && !old) throw new Error('Documento non trovato')
     if (!old && !input.file) throw new Error('Scegli il file del documento.')
-    const id = old?.id ?? newId()
+    const id = old?.id ?? newDocId
     // Il payload del documento esistente: metadati del file e chiave del file.
     const prevMeta = old
       ? await decryptJson<WorkDoc & { fileKey: string }>(vault.key(), old.payload, aad('docs', id))
@@ -579,12 +710,13 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     } else {
       row = { ...old!, ...(await encode('docs', { ...clean, fileKey: prevMeta!.fileKey })) } as PhotoRow
     }
-    await db.transaction('rw', db.docs, db.outbox, async () => {
-      await db.docs.put({ ...row, ...(await rowLine('docs', id, now, old)) })
+    return db.transaction('rw', db.docs, db.outbox, async () => {
+      if (!sameRow(await db.docs.get(id), old)) return 'retry' as const
+      const line = await rowLine('docs', id, now, old)
+      await db.docs.put({ ...row, ...line })
       await track('docs', id, now)
+      return meta
     })
-    changed()
-    return meta
   }
 
   /**
@@ -824,11 +956,14 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
             children.push(`conflicts:${c.id}:`)
           }
           const prev = await db.patients.get(id)
+          const queued = await db.outbox.get(['patients', id])
+          // Anche se un invio l'ha già letta (`sent`): può essere caduta la rete. Decide chi fa tornare il paziente.
+          const unsent = prev?.anc?.length && queued && queued.sent !== SENT_UNKNOWN ? prev.ver : undefined
           await db.patients.delete(id)
           // La lapide dice quali dati si conoscevano: chi riceve la cancellazione e ha dati
           // nuovi del paziente (scritti senza vederla) non li perde (vedi engine, P2).
           const lin = prev ? await lineIn('patients', id, prev) : lineage()
-          await track('patients', id, nextStamp(prev?.updatedAt), { ...lin, children } as Lineage)
+          await track('patients', id, nextStamp(prev?.updatedAt), { ...lin, children, ...(unsent ? { unsent } : {}) })
         })
         if (chairGone.length) chairLocal.emitDeleted({ visitIds: chairGone })
         changed()
@@ -888,13 +1023,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       },
       async save(d) {
         // Fase 3: una visita caricata prima dell'approvazione In poltrona non cancella né fa tornare indietro la nota
-        // approvata (src/domain/approvedNoteMerge.ts).
-        if (d.id) {
-          const row = await db.visits.get(d.id)
-          const stored = row ? await decode<Visit>('visits', row) : undefined
-          if (stored?.approvedNote) d = mergeVisitAfterChair(d, stored)
-        }
-        return saveIn<Visit>('visits', d)
+        // approvata (src/domain/approvedNoteMerge.ts). Rifatto se l'approvazione arriva mentre si salva.
+        return saveIn<Visit>('visits', d, [], (draft, stored) => (stored.approvedNote ? mergeVisitAfterChair(draft, stored) : draft))
       },
       async remove(id) {
         // Come removeIn, più la seduta In poltrona e le bozze della visita (Fase 2), nella stessa transazione.
@@ -946,27 +1076,41 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         rawKey.fill(0)
         row.image = await encryptBytes(fileKey, new Uint8Array(await input.image.arrayBuffer()), aad('photos', id, 'image'))
         row.thumb = await encryptBytes(fileKey, new Uint8Array(await input.thumb.arrayBuffer()), aad('photos', id, 'thumb'))
-        await db.transaction('rw', db.photos, db.outbox, async () => {
+        await db.transaction('rw', db.photos, db.outbox, db.patients, db.graves, async () => {
+          await checkPatientAlive('photos', input.patientId)
           await db.photos.put(row)
           await track('photos', id, now)
         })
+        noteWrite('photos', id, undefined, row.ver!, now)
         changed()
         return meta
       },
       async update(photo) {
-        const row = await db.photos.get(photo.id)
-        if (!row) throw new Error('Foto non trovata')
-        const secret = await decryptJson<Record<string, unknown>>(vault.key(), row.payload, aad('photos', row.id))
-        const next = { ...photo, updatedAt: nextStamp(row.updatedAt), fileKey: secret.fileKey }
-        const enc = await encode('photos', JSON.parse(JSON.stringify(next)) as typeof next)
-        await db.transaction('rw', db.photos, db.outbox, async () => {
-          await db.photos.put({ ...row, ...enc, ...(await rowLine('photos', row.id, next.updatedAt, row)) })
-          await track('photos', row.id, next.updatedAt)
+        const out = await retrying(async () => {
+          const row = await db.photos.get(photo.id)
+          if (!row) throw new Error('Foto non trovata')
+          const secret = await decryptJson<Record<string, unknown>>(vault.key(), row.payload, aad('photos', row.id))
+          const clean = JSON.parse(JSON.stringify({ ...photo, updatedAt: nextStamp(row.updatedAt) })) as Photo
+          const enc = await encode('photos', { ...clean, fileKey: secret.fileKey })
+          const conflict = await overwritten('photos', row, photo.updatedAt, clean)
+          let ver = ''
+          const res = await db.transaction('rw', db.photos, db.outbox, db.conflicts, async () => {
+            if (!sameRow(await db.photos.get(row.id), row)) return 'retry' as const
+            const line = await rowLine('photos', row.id, clean.updatedAt, row)
+            await db.photos.put({ ...row, ...enc, ...line })
+            await track('photos', row.id, clean.updatedAt)
+            await keepOverwritten(conflict)
+            ver = line.ver
+            return clean
+          })
+          if (res !== 'retry') {
+            noteWrite('photos', row.id, row, ver, clean.updatedAt)
+            markKept('photos', row.id, conflict)
+          }
+          return res
         })
         changed()
-        const out: Record<string, unknown> = { ...next }
-        delete out.fileKey
-        return out as unknown as typeof photo
+        return out
       },
       remove: (id) => removeIn('photos', id),
     },
@@ -1054,7 +1198,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           const c = await decode<StoredConflict>('conflicts', r)
           if (c.status !== 'open' && !o?.includeResolved) continue
           const lost = c.lostRow ? await decode<Record<string, unknown>>(c.tbl, c.lostRow as Row).catch(() => undefined) : undefined
-          out.push({ id: c.id, tbl: c.tbl, recordId: c.recordId, kind: c.kind, status: c.status, lostAt: c.lostAt, lost, hasFile: !!c.file, resolution: c.resolution })
+          out.push({ id: c.id, tbl: c.tbl, recordId: c.recordId, kind: c.kind, status: c.status, lostAt: c.lostAt, lost, hasFile: !!c.file, resolution: c.resolution, ...(c.unsentEdit ? { unsentEdit: true } : {}) })
         }
         return out.sort((a, b) => b.lostAt.localeCompare(a.lostAt))
       },
@@ -1304,7 +1448,10 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       await db.transaction('rw', [...ENCRYPTED_TABLES.map((t) => db.table(t)), db.outbox], async () => {
         for (const t of ENCRYPTED_TABLES) {
           const keys = (await db.table(t).toCollection().primaryKeys()) as string[]
-          await db.outbox.bulkPut(keys.map((id) => ({ tbl: t, id, at })))
+          // Le voci già in coda restano (sanno se la versione è già partita); per le altre righe non
+          // si sa se il cloud le ha già viste (ricollegamento): SENT_UNKNOWN, mai "mai uscita da qui".
+          const queued = new Set(((await db.outbox.where('[tbl+id]').between([t, Dexie.minKey], [t, Dexie.maxKey]).primaryKeys()) as [string, string][]).map(([, id]) => id))
+          await db.outbox.bulkPut(keys.filter((id) => !queued.has(id)).map((id) => ({ tbl: t, id, at, sent: SENT_UNKNOWN })))
         }
         await db.outbox.put({ tbl: 'vault', id: 'vault', at })
       })

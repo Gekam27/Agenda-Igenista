@@ -16,9 +16,10 @@
  */
 import Dexie from 'dexie'
 import type { AgendaStore, Lineage, OutboxEntry, StoredConflict, SyncMetaRow } from '../data/dexieStore'
-import { BLOB_TABLES, PATIENT_CHILD_TABLES, SYNC_TABLES, lineage, spaceError, trustedLineage } from '../data/dexieStore'
+import { BLOB_TABLES, PATIENT_CHILD_TABLES, SENT_UNKNOWN, SYNC_TABLES, lineage, spaceError, trustedLineage } from '../data/dexieStore'
 import { aad, decryptBytes, decryptJson, encryptJson, fromB64Url, importRawKey } from '../data/crypto/crypto'
 import { newId, nextStamp } from '../data/util'
+import { conflictRecord, type ConflictDraft } from '../data/conflictRecord'
 import { validateKdf, type VaultRecord } from '../data/crypto/vault'
 import { deleteVisitChairIn } from '../data/chairLocal'
 
@@ -126,6 +127,11 @@ export interface SyncMeta {
    */
   healFailed?: { tbl: string; id: string }[]
   /**
+   * Record che il cloud rifiuta così come sono (file o contenuto troppo grande): restano in coda
+   * qui e si riprovano quando cambiano, o una volta al giorno. Il resto si sincronizza.
+   */
+  rejected?: { tbl: string; id: string; ver?: string; at: string }[]
+  /**
    * Cambia a ogni collegamento, ripartenza dal cloud o ripristino: un giro partito
    * prima non può più scrivere stato, cursore o record sul database "nuovo".
    */
@@ -151,6 +157,12 @@ export interface DeferredRecord extends RemoteRecord {
 
 /** Il database del cloud non conosce ancora questa tabella (migrazione SQL da eseguire). */
 const isUnknownTable = (e: unknown) => /records_tbl_check/i.test(e instanceof Error ? e.message : String(e))
+
+/** Il cloud non accetterà mai questo record così com'è (limiti di dimensione del bucket o della riga). */
+const isTooLarge = (e: unknown) =>
+  /maximum allowed size|payload too large|entity too large|records_payload_check/i.test(e instanceof Error ? e.message : String(e))
+/** Ogni quanto si riprova un record rifiutato e non cambiato (il limite del server può essere alzato). */
+const REJECTED_RETRY_MS = 86_400_000
 
 export class RestorePendingError extends Error {
   constructor() {
@@ -203,6 +215,8 @@ export interface SyncResult {
   deferred: number
   /** File che non si è riusciti a reinviare nel cloud (vedi SyncMeta.healFailed); 0 se nessuno. */
   filesNotResent?: number
+  /** Record che il cloud rifiuta perché troppo grandi (vedi SyncMeta.rejected); assente se nessuno. */
+  rejected?: number
 }
 
 const PUSH_BATCH = 100
@@ -467,7 +481,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         // verAt insieme a updatedAt: la discendenza delle righe del backup resta valida.
         await db.table(tb).toCollection().modify({ updatedAt: now, verAt: now })
         const keys = (await db.table(tb).toCollection().primaryKeys()) as string[]
-        await db.outbox.bulkPut(keys.map((id) => ({ tbl: tb, id, at: now })))
+        await db.outbox.bulkPut(keys.map((id) => ({ tbl: tb, id, at: now, sent: SENT_UNKNOWN })))
         for (const k of keys) alive.delete(`${tb}:${k}`)
       }
       // Conflitti del cloud: si riapplicano (sono già oltre il cursore) e si uniscono a quelli del backup.
@@ -603,45 +617,68 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     // Un gruppo per tabella: se il cloud rifiuta una tabella nuova, le altre passano lo stesso.
     const groups = new Map<string, OutboxEntry[]>()
     for (const e of all) groups.set(e.tbl, [...(groups.get(e.tbl) ?? []), e])
-    // I pazienti per ultimi: chi riceve la cancellazione di un paziente ha già ricevuto
-    // quelle dei suoi dati (e dei loro conflitti), vedi resurrectIfNewData.
-    const patients = groups.get('patients')
-    if (patients) {
-      groups.delete('patients')
-      groups.set('patients', patients)
-    }
+    // Pazienti nuovi o modificati per primi: se la rete cade a metà, gli altri non ricevono
+    // sedute di un paziente che non hanno mai visto. Le cancellazioni di pazienti per ultime:
+    // chi le riceve ha già ricevuto quelle dei loro dati e conflitti (vedi resurrectIfNewData).
+    const order: [string, OutboxEntry[]][] = [...groups].filter(([tbl]) => tbl !== 'patients')
+    const patients = groups.get('patients') ?? []
+    order.unshift(['patients', patients.filter((e) => !e.ver)])
+    order.push(['patients', patients.filter((e) => e.ver)])
     const waiting: string[] = []
+    const rejected: NonNullable<SyncMeta['rejected']> = []
+    const known = new Map(((await getMeta())?.rejected ?? []).map((x) => [`${x.tbl}:${x.id}`, x]))
     let n = 0
-    for (const [tbl, entries] of groups) {
+    for (const [tbl, entries] of order) {
       try {
-        n += await pushEntries(remote, uid, entries, run)
+        n += await pushEntries(remote, uid, entries, run, known, rejected)
       } catch (err) {
-        if (!isUnknownTable(err)) throw err
-        waiting.push(tbl)
+        if (!isUnknownTable(err)) {
+          // Rete caduta: si ricorda comunque ciò che è stato rifiutato, per non ricaricarlo a ogni giro.
+          if (rejected.length) {
+            const all = new Map([...known.values(), ...rejected].map((x) => [`${x.tbl}:${x.id}`, x]))
+            await patchMeta(link, { rejected: [...all.values()] })
+          }
+          throw err
+        }
+        if (!waiting.includes(tbl)) waiting.push(tbl)
       }
     }
     const before = (await getMeta())?.waitingTables ?? []
     if (waiting.join() !== before.join()) await patchMeta(link, { waitingTables: waiting })
+    if (!sameJson(rejected, [...known.values()])) await patchMeta(link, { rejected })
     return n
   }
 
-  async function pushEntries(remote: SyncRemote, uid: string, entries: OutboxEntry[], run: Run): Promise<number> {
+  type Rejected = NonNullable<SyncMeta['rejected']>[number]
+  async function pushEntries(remote: SyncRemote, uid: string, entries: OutboxEntry[], run: Run, known: Map<string, Rejected>, rejected: Rejected[]): Promise<number> {
     let n = 0
     for (let i = 0; i < entries.length; i += PUSH_BATCH) {
       const batch = entries.slice(i, i + PUSH_BATCH)
       const out: Omit<RemoteRecord, 'rev'>[] = []
       const resolvedFiles: string[] = []
+      const skipped = new Set<OutboxEntry>()
+      const reject = (e: OutboxEntry, ver?: string) => {
+        skipped.add(e)
+        rejected.push({ tbl: e.tbl, id: e.id, ...(ver ? { ver } : {}), at: new Date().toISOString() })
+      }
       for (const e of batch) {
         // Riga letta solo se il giro è ancora valido: dopo un ripristino una riga "mancante"
         // diventerebbe una lapide e cancellerebbe il record nel cloud.
-        const row = (await db.transaction('rw', db.table(e.tbl), db.syncMeta, db.outbox, async () => {
+        const row = await db.transaction('rw', db.table(e.tbl), db.syncMeta, db.outbox, async () => {
           await checkRun(run)
           const r = (await db.table(e.tbl).get(e.id)) as LocalRow | undefined
           // Da qui questa versione può arrivare al cloud: le versioni successive la terranno tra le antenate.
           const cur = await db.outbox.get([e.tbl, e.id])
           if (r?.ver && cur && cur.sent !== r.ver) await db.outbox.put({ ...cur, sent: r.ver })
-          return r
-        })) as Record<string, unknown> | undefined
+          // Cancellato dopo aver letto la coda: `e` non ha la discendenza (né l'elenco dei dati del
+          // paziente) della lapide. Quella giusta è in coda e parte al prossimo giro.
+          if (!r && cur?.at !== e.at) return 'later' as const
+          return r as Record<string, unknown> | undefined
+        })
+        if (row === 'later') {
+          skipped.add(e)
+          continue
+        }
         if (!row) {
           // I file nel cloud NON si tolgono qui: se il server rifiuta la lapide perché
           // un altro telefono ha modificato la foto dopo, la foto resta viva e i suoi
@@ -649,33 +686,46 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
           // La lapide porta (cifrata) la sua discendenza: serve a riconoscere i conflitti.
           // Conflitto cancellato (paziente cancellato): via anche il file della versione persa.
           if (e.tbl === 'conflicts') resolvedFiles.push(conflictBlobPath(uid, e.id, 'image'), conflictBlobPath(uid, e.id, 'thumb'))
-          const lin = { ver: e.ver, anc: e.anc ?? [], ...(e.children ? { children: e.children } : {}) }
+          const lin = { ver: e.ver, anc: e.anc ?? [], ...(e.children ? { children: e.children } : {}), ...(e.unsent ? { unsent: e.unsent } : {}) }
           const payload = e.ver ? await encryptJson(run.key, lin, aad(`sync:${e.tbl}`, e.id)) : ''
           out.push({ tbl: e.tbl, id: e.id, updatedAt: e.at, deleted: true, payload })
           continue
         }
+        const ver = row.ver as string | undefined
+        const before = known.get(`${e.tbl}:${e.id}`)
+        if (before && before.ver === ver && Math.abs(Date.now() - t(before.at)) < REJECTED_RETRY_MS) {
+          skipped.add(e)
+          rejected.push(before)
+          continue
+        }
         const { image, thumb, ...rest } = row
         const withFile = BLOB_TABLES.includes(e.tbl) || (e.tbl === 'conflicts' && ArrayBuffer.isView(image))
-        if (BLOB_TABLES.includes(e.tbl)) {
-          // Prima la versione immutabile (mai sovrascritta da un altro telefono), poi il
-          // percorso vecchio per le app senza P3. Il record parte solo dopo i file.
-          const v = await blobVersion(await innerFileKey(e.tbl, row as LocalRow))
-          await remote.putBlob(versionPath(uid, e.id, v, 'image'), image as Uint8Array<ArrayBuffer>)
-          await remote.putBlob(versionPath(uid, e.id, v, 'thumb'), thumb as Uint8Array<ArrayBuffer>)
-          // Documento: se il cloud ha già una versione più recente (che vincerà), il percorso
-          // vecchio non si tocca: potrebbe essere l'unica copia del file di un'app senza P3.
-          const cloudRec = LEGACY_BLOB_WRITE && e.tbl === 'docs' ? await remote.getRecord(e.tbl, e.id) : undefined
-          const losing = !!cloudRec && t(cloudRec.updatedAt) > t((row.updatedAt as string) || e.at)
-          if (LEGACY_BLOB_WRITE && !losing) {
-            await remote.putBlob(blobPath(uid, e.id, 'image'), image as Uint8Array<ArrayBuffer>)
-            await remote.putBlob(blobPath(uid, e.id, 'thumb'), thumb as Uint8Array<ArrayBuffer>)
+        try {
+          if (BLOB_TABLES.includes(e.tbl)) {
+            // Prima la versione immutabile (mai sovrascritta da un altro telefono), poi il
+            // percorso vecchio per le app senza P3. Il record parte solo dopo i file.
+            const v = await blobVersion(await innerFileKey(e.tbl, row as LocalRow))
+            await remote.putBlob(versionPath(uid, e.id, v, 'image'), image as Uint8Array<ArrayBuffer>)
+            await remote.putBlob(versionPath(uid, e.id, v, 'thumb'), thumb as Uint8Array<ArrayBuffer>)
+            // Documento: se il cloud ha già una versione più recente (che vincerà), il percorso
+            // vecchio non si tocca: potrebbe essere l'unica copia del file di un'app senza P3.
+            const cloudRec = LEGACY_BLOB_WRITE && e.tbl === 'docs' ? await remote.getRecord(e.tbl, e.id) : undefined
+            const losing = !!cloudRec && t(cloudRec.updatedAt) > t((row.updatedAt as string) || e.at)
+            if (LEGACY_BLOB_WRITE && !losing) {
+              await remote.putBlob(blobPath(uid, e.id, 'image'), image as Uint8Array<ArrayBuffer>)
+              await remote.putBlob(blobPath(uid, e.id, 'thumb'), thumb as Uint8Array<ArrayBuffer>)
+            }
+            // Le foto non cambiano mai file; un documento sì: la sua versione vecchia diventa da togliere.
+            if (e.tbl === 'docs') pruneLater.add(`${e.tbl}:${e.id}`)
+            checkLater.set(`${e.tbl}:${e.id}`, v)
+          } else if (withFile) {
+            await remote.putBlob(conflictBlobPath(uid, e.id, 'image'), image as Uint8Array<ArrayBuffer>)
+            await remote.putBlob(conflictBlobPath(uid, e.id, 'thumb'), thumb as Uint8Array<ArrayBuffer>)
           }
-          // Le foto non cambiano mai file; un documento sì: la sua versione vecchia diventa da togliere.
-          if (e.tbl === 'docs') pruneLater.add(`${e.tbl}:${e.id}`)
-          checkLater.set(`${e.tbl}:${e.id}`, v)
-        } else if (withFile) {
-          await remote.putBlob(conflictBlobPath(uid, e.id, 'image'), image as Uint8Array<ArrayBuffer>)
-          await remote.putBlob(conflictBlobPath(uid, e.id, 'thumb'), thumb as Uint8Array<ArrayBuffer>)
+        } catch (err) {
+          if (!isTooLarge(err)) throw err
+          reject(e, ver) // il record non parte senza il suo file, ma gli altri sì
+          continue
         }
         // Conflitto risolto: il file della versione persa non serve più nel cloud.
         if (e.tbl === 'conflicts' && row.file && row.status === 'resolved') {
@@ -689,8 +739,23 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
           payload: await encryptJson(run.key, withFile ? rest : row, aad(`sync:${e.tbl}`, e.id)),
         })
       }
-      await remote.push(out)
-      for (const e of batch) await removeIfUnchanged(e, run)
+      try {
+        await remote.push(out)
+      } catch (err) {
+        if (!isTooLarge(err)) throw err
+        // Il cloud rifiuta tutto il blocco per un solo record: uno alla volta, così passa il resto.
+        for (const o of [...out]) {
+          try {
+            await remote.push([o])
+          } catch (one) {
+            if (!isTooLarge(one)) throw one
+            out.splice(out.indexOf(o), 1)
+            const e = batch.find((x) => x.id === o.id)!
+            reject(e, ((await db.table(e.tbl).get(e.id)) as LocalRow | undefined)?.ver)
+          }
+        }
+      }
+      for (const e of batch) if (!skipped.has(e)) await removeIfUnchanged(e, run)
       // Anche le lapidi di foto/documenti: i loro file si toglieranno dopo l'attesa.
       for (const o of out) if (BLOB_TABLES.includes(o.tbl) && o.deleted) pruneLater.add(`${o.tbl}:${o.id}`)
       await savePruneLater(run.link)
@@ -979,50 +1044,14 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     return loser.ver !== winner.ver && !(winner.anc ?? []).includes(loser.ver)
   }
 
-  /** Id del conflitto uguale su ogni dispositivo che lo rileva: niente doppioni. Dipende solo dalla versione persa. */
-  async function conflictId(tbl: string, id: string, lostVer: string): Promise<string> {
-    const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`conflict:${tbl}:${id}:${lostVer}`)))
-    h[6] = (h[6] & 0x0f) | 0x50
-    h[8] = (h[8] & 0x3f) | 0x80
-    const x = [...h.slice(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join('')
-    return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20, 32)}`
-  }
-
-  interface ConflictDraft {
-    kind: StoredConflict['kind']
-    lostAt: string
-    lostVer?: string
-    winnerVer?: string
-    lostRow?: LocalRow
+  interface EngineConflict extends Omit<ConflictDraft, 'file'> {
     /** Foto/documenti: il file della versione persa (cifrato con la sua chiave). */
     file?: { image: Uint8Array; thumb: Uint8Array }
-    /** Paziente del dato (se la versione persa non c'è, es. cancellazione persa). */
-    patientId?: string
   }
 
-  async function buildConflict(tbl: string, recordId: string, c: ConflictDraft) {
-    // Versione senza discendenza (app vecchia): la si riconosce dall'ora, uguale ovunque.
-    const lostVer = c.lostVer ?? `senza-versione:${c.lostAt}`
-    const id = await conflictId(tbl, recordId, lostVer)
-    // Ora fissa per quella versione persa, uguale su ogni dispositivo: una risoluzione
-    // (nextStamp) è sempre più recente di qualunque nuova rilevazione dello stesso conflitto.
-    const at = c.lostAt
-    const rec: StoredConflict = {
-      id,
-      createdAt: at,
-      updatedAt: at,
-      tbl,
-      recordId,
-      kind: c.kind,
-      status: 'open',
-      lostAt: c.lostAt,
-      lostVer,
-      ...(c.winnerVer ? { winnerVer: c.winnerVer } : {}),
-      ...(c.lostRow ? { lostRow: withoutBlobs(c.lostRow) } : {}),
-      ...(tbl === 'patients' ? { patientId: recordId } : typeof c.lostRow?.patientId === 'string' ? { patientId: c.lostRow.patientId } : c.patientId ? { patientId: c.patientId } : {}),
-      ...(c.file ? { file: true } : {}),
-    }
-    const row = (await store.encodeRow('conflicts', JSON.parse(JSON.stringify(rec)) as StoredConflict & Record<string, unknown>)) as LocalRow
+  async function buildConflict(tbl: string, recordId: string, c: EngineConflict) {
+    const rec = await conflictRecord(tbl, recordId, { ...c, file: !!c.file })
+    const row = (await store.encodeRow('conflicts', rec as StoredConflict & Record<string, unknown>)) as LocalRow
     if (c.file) {
       row.image = c.file.image
       row.thumb = c.file.thumb
@@ -1195,7 +1224,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     const key = vault.key()
 
     let row: LocalRow | undefined
-    let rLin: (Lineage & { children?: string[] }) | undefined
+    let rLin: (Lineage & { children?: string[]; unsent?: string }) | undefined
     if (!r.deleted) {
       try {
         row = await decryptJson<LocalRow>(key, r.payload, aad(`sync:${r.tbl}`, r.id))
@@ -1209,7 +1238,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       }
       rLin = trustedLineage(row)
     } else if (r.payload) {
-      rLin = await decryptJson<Lineage & { children?: string[] }>(key, r.payload, aad(`sync:${r.tbl}`, r.id)).catch(() => undefined)
+      rLin = await decryptJson<Lineage & { children?: string[]; unsent?: string }>(key, r.payload, aad(`sync:${r.tbl}`, r.id)).catch(() => undefined)
     }
     const grave0 = local0 || pending0 ? undefined : await db.graves.get([r.tbl, r.id])
     const lLin: Lineage | undefined = local0
@@ -1330,7 +1359,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     r: RemoteRecord,
     local0: LocalRow,
     pending0: OutboxEntry | undefined,
-    rLin: (Lineage & { children?: string[] }) | undefined,
+    rLin: (Lineage & { children?: string[]; unsent?: string }) | undefined,
   ): Promise<boolean | 'retry' | 'no'> {
     if (!rLin?.ver || !Array.isArray(rLin.children)) return 'no'
     // Per ogni dato conosciuto: la versione cancellata e le sue precedenti più recenti.
@@ -1360,7 +1389,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     const anc = [...new Set([rLin.ver, ...(base.ver ? [base.ver] : []), ...(base.anc ?? []), ...(rLin.anc ?? [])])].slice(0, 128)
     // Subito dopo la cancellazione, uguale su ogni telefono (niente "adesso").
     const at = new Date(t(r.updatedAt) + 1).toISOString()
-    const conflict = await buildConflict('patients', r.id, { kind: 'deleted-elsewhere', lostAt: r.updatedAt, lostVer: rLin.ver, winnerVer: ver })
+    const conflict = await buildConflict('patients', r.id, { kind: 'deleted-elsewhere', lostAt: r.updatedAt, lostVer: rLin.ver, winnerVer: ver, ...(rLin.unsent && rLin.unsent !== base.ver && !base.anc?.includes(rLin.unsent) ? { unsentEdit: true } : {}) })
     return db.transaction('rw', [db.patients, db.outbox, db.syncMeta, db.conflicts, db.graves, ...PATIENT_CHILD_TABLES.map((x) => db.table(x))], async () => {
       const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
       if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
@@ -1496,8 +1525,10 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
           if (conflictsQueued) pushed += await push(remote, run)
           await pruneGraves()
           await patchMeta(linkOf(meta), { lastSyncAt: new Date().toISOString() })
-          const filesNotResent = (await getMeta())?.healFailed?.length ?? 0
-          return { pushed, pulled: changed, deferred, ...(filesNotResent ? { filesNotResent } : {}) }
+          const done = await getMeta()
+          const filesNotResent = done?.healFailed?.length ?? 0
+          const rejected = done?.rejected?.length ?? 0
+          return { pushed, pulled: changed, deferred, ...(filesNotResent ? { filesNotResent } : {}), ...(rejected ? { rejected } : {}) }
         } finally {
           await purgeChairOfDeletedVisits().catch(() => undefined)
           // Anche un giro interrotto può aver già applicato qualcosa.
@@ -1514,7 +1545,23 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     return db.outbox.count()
   }
 
-  return { link, adoptRemoteVault, resolveRestore, unlink, sync, getMeta, pendingCount }
+  /**
+   * Quante modifiche in coda possono partire adesso: senza quelle che il cloud rifiuta così
+   * come sono (tabella non ancora nota, record troppo grande). Per decidere se fare subito un altro giro.
+   */
+  async function sendableCount(): Promise<number> {
+    const meta = await getMeta()
+    const waiting = meta?.waitingTables ?? []
+    const queued = new Set(((await db.outbox.toArray()).filter((e) => !waiting.includes(e.tbl))).map((e) => `${e.tbl}:${e.id}`))
+    // Rifiutato solo finché è ancora la stessa versione: sostituito con uno più piccolo può partire.
+    for (const r of meta?.rejected ?? []) {
+      const row = (await db.table(r.tbl).get(r.id)) as LocalRow | undefined
+      if (row && row.ver === r.ver) queued.delete(`${r.tbl}:${r.id}`)
+    }
+    return queued.size
+  }
+
+  return { link, adoptRemoteVault, resolveRestore, unlink, sync, getMeta, pendingCount, sendableCount }
 }
 
 export type SyncEngine = ReturnType<typeof createSyncEngine>

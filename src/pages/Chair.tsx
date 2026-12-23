@@ -101,6 +101,8 @@ export function Chair() {
   const [editTemplates, setEditTemplates] = useState(false)
   const [askDictation, setAskDictation] = useState(false)
   const savedId = useRef<string | undefined>(undefined)
+  // updatedAt dell'ultima versione salvata da qui: se intanto ne arriva una da un altro dispositivo, lo store la conserva.
+  const savedAt = useRef<string | undefined>(undefined)
   const [saved, setSaved] = useState(false)
   const [myTemplates, setMyTemplates] = useState<string[]>()
 
@@ -143,10 +145,11 @@ export function Chair() {
   const persist = useCallback((f: Partial<Visit>) => {
     queuedEdits.current = edits.current
     const run = queue.current.catch(() => {}).then(async () => {
-      const v = await store.visits.save({ ...(f as Visit), id: savedId.current ?? f.id, notes: f.notes ?? '', perio: hasPerioData(f.perio) ? f.perio : undefined })
+      const v = await store.visits.save({ ...(f as Visit), id: savedId.current ?? f.id, updatedAt: savedAt.current ?? f.updatedAt, notes: f.notes ?? '', perio: hasPerioData(f.perio) ? f.perio : undefined })
       // Smontata la pagina (salvataggio allo smontaggio) l'indirizzo non va più toccato: è già un'altra pagina.
       if (!savedId.current && !apptId && alive.current) setParams({ visita: v.id }, { replace: true })
       savedId.current = v.id
+      savedAt.current = v.updatedAt
       setSaved(true)
       return v
     })

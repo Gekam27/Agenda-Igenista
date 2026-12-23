@@ -105,4 +105,8 @@ paziente" (`keep-current`, spiegare che tornano solo i dati nuovi).
   torna con i dati che quel telefono conosceva: la modifica mai inviata non c'è. La lapide non porta i
   dati del paziente di proposito (resterebbero nel cloud dopo la cancellazione, GDPR). Resta il
   conflitto "cancellato altrove", che chiede di confermare o tenere.
+  **Riesame del 23 dicembre 2026:** la condizione esiste ancora. La lapide resta nel cloud senza
+  scadenza, quindi metterci i dati del paziente vorrebbe dire conservarli dopo la cancellazione. Per
+  questo il test resta `it.fails`. Ora però la perdita è dichiarata: la lapide porta il solo codice
+  della versione (`unsent`) e il conflitto ha `unsentEdit: true` (test S14b, S14c). L'interfaccia deve mostrarlo.
 - Le cancellazioni fatte da app senza P2 non portano l'elenco dei figli: nessuna resurrezione.
