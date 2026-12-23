@@ -3,9 +3,10 @@ import { Link, useNavigate } from 'react-router-dom'
 import { deletePatient } from '../share/deletePatient'
 import { store } from '../data'
 import { formatDate, formatShort, today } from '../domain/dates'
-import { currentConsent } from '../domain/informativa'
-import { fullName } from '../domain/patients'
+import { currentConsent, latestConsent } from '../domain/informativa'
+import { fullName, nameAndBirth } from '../domain/patients'
 import { overdueForReview, RETENTION_YEARS } from '../domain/retention'
+import { sentShares } from '../share/consentLinks'
 import { PageHeader, useToast } from '../ui/Feedback'
 import { useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
@@ -27,7 +28,8 @@ export function Privacy() {
     return { patients, shares, consents, visits, appts }
   }, [])
   if (!data) return <main className="page" aria-busy="true" />
-  const { patients, shares, consents } = data
+  const { patients, consents } = data
+  const shares = sentShares(data.shares)
   const byId = new Map(patients.map((p) => [p.id, p]))
   const overdue = overdueForReview(patients, data.visits, data.appts, today())
   const active = patients.filter((p) => !p.archived)
@@ -60,6 +62,7 @@ export function Privacy() {
               <span className="strong small">{formatDate(s.date)} · {p ? fullName(p) : 'Paziente'}</span>
               <span className="muted small">
                 A {s.recipient} ({s.recipientRole}){s.purpose ? ` · ${s.purpose}` : ''} · {s.visitCount} visite, {s.photoIds.length} foto · {s.fields.length} sezioni
+                {s.consentElsewhere ? ' · consenso raccolto fuori dall’app' : ''}
               </span>
             </Link>
           )
@@ -79,8 +82,8 @@ export function Privacy() {
         ) : (
           (allMissing ? withoutConsent : withoutConsent.slice(0, 5)).map((p) => (
             <Link key={p.id} to={`/pazienti/${p.id}/consenso`} className="row-between" style={{ color: 'var(--color-text)', minHeight: 40 }}>
-              <span className="small">{fullName(p)}</span>
-              <span className="small">Firma <Icon name="next" size={16} /></span>
+              <span className="small">{nameAndBirth(p)}</span>
+              <span className="small">{latestConsent(consents.filter((c) => c.patientId === p.id)) ? 'Revocato' : 'Firma'} <Icon name="next" size={16} /></span>
             </Link>
           ))
         )}
@@ -99,10 +102,10 @@ export function Privacy() {
         {overdue.map(({ patient: p, lastActivity }) => (
           <div key={p.id} className="row-between" style={{ minHeight: 44 }}>
             <Link to={`/pazienti/${p.id}`} className="stack-sm" style={{ color: 'var(--color-text)' }}>
-              <span className="small strong">{fullName(p)}</span>
+              <span className="small strong">{nameAndBirth(p)}</span>
               <span className="muted small">Ultima attività {formatShort(lastActivity)} {lastActivity.slice(0, 4)}</span>
             </Link>
-            <button className="btn btn-danger small" onClick={() => remove(p.id, fullName(p))}><Icon name="trash" size={16} /> Cancella</button>
+            <button className="btn btn-danger small" onClick={() => remove(p.id, nameAndBirth(p))}><Icon name="trash" size={16} /> Cancella</button>
           </div>
         ))}
       </section>
