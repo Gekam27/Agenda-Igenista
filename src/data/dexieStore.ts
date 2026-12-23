@@ -20,7 +20,8 @@ import {
   type WorkDoc,
   type ConflictView,
 } from './types'
-import { newId, nextStamp, normalize, nowIso } from './util'
+import { matchesPatient } from '../domain/patients'
+import { newId, nextStamp, nowIso } from './util'
 import { conflictRecord } from './conflictRecord'
 import {
   aad,
@@ -339,6 +340,11 @@ const MAX = '9999-99-99'
 
 function byDateTime(a: Appointment, b: Appointment) {
   return a.date === b.date ? a.time.localeCompare(b.time) : a.date.localeCompare(b.date)
+}
+
+/** Dalla più recente; nello stesso giorno dall'ultima creata (uguale su ogni dispositivo). */
+function latestFirst(a: Row, b: Row) {
+  return (b.date as string).localeCompare(a.date as string) || b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)
 }
 
 export interface DexieStoreOptions {
@@ -929,12 +935,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         return (await cachedAll<Patient>('patients')).filter((p) => set.has(p.id))
       },
       async search(query, o) {
-        const tokens = normalize(query).split(' ').filter(Boolean)
-        const list = await store.patients.list({ studioId: o?.studioId })
-        const hits = list.filter((p) => {
-          const hay = normalize(`${p.firstName} ${p.lastName} ${p.taxCode ?? ''} ${p.phone ?? ''} ${p.birthDate ?? ''}`)
-          return tokens.every((t) => hay.includes(t))
-        })
+        const hits = (await store.patients.list({ studioId: o?.studioId })).filter((p) => matchesPatient(p, query))
         return o?.limit ? hits.slice(0, o.limit) : hits
       },
       save: (d) => saveIn<Patient>('patients', d),
@@ -1030,16 +1031,22 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         const rows = await db.visits
           .where('[patientId+date]')
           .between([patientId, MIN], [patientId, MAX], true, true)
-          .reverse()
           .toArray()
-        return decodeAll<Visit>('visits', rows)
+        return decodeAll<Visit>('visits', rows.sort(latestFirst))
       },
       async lastBefore(patientId, date) {
-        const row = await db.visits.where('[patientId+date]').between([patientId, MIN], [patientId, date], true, false).last()
+        const before = db.visits.where('[patientId+date]').between([patientId, MIN], [patientId, date], true, false)
+        const day = (await before.last())?.date as string | undefined
+        if (!day) return undefined
+        const [row] = (await db.visits.where('[patientId+date]').equals([patientId, day]).toArray()).sort(latestFirst)
         return row ? decode<Visit>('visits', row) : undefined
       },
       async byAppointment(appointmentId) {
-        const row = await db.visits.where('appointmentId').equals(appointmentId).first()
+        const rows = (await db.visits.where('appointmentId').equals(appointmentId).toArray()).sort(latestFirst)
+        // Appuntamento passato a un altro paziente (omonimo scelto per errore): la visita già scritta resta
+        // nella cartella di prima e non si riapre sotto il nome nuovo.
+        const appt = rows.length ? await db.appointments.get(appointmentId) : undefined
+        const row = appt ? rows.find((r) => r.patientId === appt.patientId) : rows[0]
         return row ? decode<Visit>('visits', row) : undefined
       },
       async range(from, to) {
