@@ -102,7 +102,7 @@ Nessuna schermata è stata toccata. L'interfaccia usa solo il `DataStore`:
 ```ts
 store.conflicts.count(): Promise<number>          // conflitti aperti
 store.conflicts.list({ includeResolved?: boolean }): Promise<ConflictView[]>
-store.conflicts.resolve(id, 'keep-current' | 'apply-lost'): Promise<void>
+store.conflicts.resolve(id, 'keep-current' | 'apply-lost', seen?: string | null): Promise<void> // seen = updatedAt mostrato; errore se intanto è cambiato
 ```
 
 `ConflictView` (in `src/data/types.ts`): `id`, `tbl` (`visits`, `patients`, `appointments`,

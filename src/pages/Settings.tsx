@@ -19,6 +19,7 @@ import { createPasskey, isCancel, passkeySupport, PasskeyUnsupportedError } from
 import { InsufficientSpaceError } from '../data/dexieStore'
 import { SyncSection } from './Sync'
 import { setTestMode, testModeOn } from '../ui/testMode'
+import { ConflictNotice } from './Conflicts'
 import { syncNow } from '../sync'
 import { NativeDateTime } from '../ui/NativeDateTime'
 
@@ -58,6 +59,7 @@ export function Settings() {
       <Notifications s={s} save={save} />
       <Voice s={s} save={save} />
       <Security s={s} save={save} />
+      <ConflictNotice />
       <SyncSection />
       <Backup s={s} />
       <Storage />

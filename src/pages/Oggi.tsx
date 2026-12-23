@@ -1,3 +1,4 @@
+import { ConflictNotice } from './Conflicts'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { store } from '../data'
@@ -421,6 +422,7 @@ function Journal({ date, now }: { date: string; now: string }) {
             </Link>
           )}
 
+          <ConflictNotice />
           {showBackupReminder && (
             <div className="callout callout-neutral" style={{ ['--i' as string]: 5 }}>
               <p className="callout-title">

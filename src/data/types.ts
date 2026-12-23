@@ -91,6 +91,12 @@ export interface Appointment extends BaseRecord {
   notes?: string
 }
 
+/**
+ * Ciò che serve per calcolare un compenso, e niente di più. È anche tutto quello che resta delle sedute di un
+ * paziente eliminato (tabella `worked`): nessun nome, nessun legame con il paziente, nessuna nota, nessun orario.
+ */
+export type WorkedSession = Pick<Appointment, 'id' | 'date' | 'studioId' | 'treatmentTypeId' | 'durationMin' | 'status'>
+
 export interface Visit extends BaseRecord {
   patientId: string
   appointmentId?: string
@@ -461,6 +467,15 @@ export interface StudioPay {
   /** Da quale mese ('YYYY-MM') tieni il conto di cosa ti deve: i mesi prima non risultano "da incassare". */
   trackFrom?: string
   notes?: string
+  /** Condizioni di prima, dalla più vecchia: i mesi già lavorati si calcolano con quelle di allora. */
+  previous?: PastPay[]
+}
+
+/** Condizioni di pagamento valide fino a un certo mese compreso ('YYYY-MM'). */
+export interface PastPay extends Pick<StudioPay, 'model' | 'amount' | 'byTreatment' | 'payNoShow'> {
+  until: string
+  /** Minuti del turno di allora (modello "ora"; 0 = si contavano le sedute). */
+  shiftMin?: number
 }
 
 /** Un pagamento ricevuto da uno studio. */
@@ -565,6 +580,8 @@ export interface ConflictView {
   lostAt: string
   /** La versione superata, decifrata (solo per `edit`; per foto/documenti solo i dati: il file c'è se `hasFile`). */
   lost?: Record<string, unknown>
+  /** La versione attuale dello stesso record, se esiste (solo conflitti aperti). */
+  current?: Record<string, unknown>
   /** Foto/documenti: anche il file della versione persa è conservato e torna con "applica". */
   hasFile?: boolean
   /** Come è stato risolto. */
