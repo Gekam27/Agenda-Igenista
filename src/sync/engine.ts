@@ -131,7 +131,7 @@ export interface SyncMeta {
    * qui e si riprovano quando cambiano, o una volta al giorno. Il resto si sincronizza.
    */
   rejected?: { tbl: string; id: string; ver?: string; at: string }[]
-  /** Cancellazioni di conflitti arrivate dal cloud da decidere a fine ricezione (vedi decideContested). */
+  /** Cancellazioni (conflitti e schede paziente) arrivate dal cloud da decidere a fine ricezione (vedi decideContested). */
   contested?: RemoteRecord[]
   /**
    * Cambia a ogni collegamento, ripartenza dal cloud o ripristino: un giro partito
@@ -1127,7 +1127,15 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
    */
   async function decideContested(remote: SyncRemote, link: string): Promise<number> {
     let n = 0
-    for (const r of (await getMeta())?.contested ?? []) if (await apply(remote, link, r, true)) n++
+    for (const r of (await getMeta())?.contested ?? []) {
+      for (let attempt = 0; ; attempt++) {
+        const res = r.tbl === 'patients' ? await settleDeletedPatient(link, r) : await apply(remote, link, r, true)
+        if (res === 'retry' && attempt < 4) continue
+        if (res === 'retry') throw new Error('Dati cambiati durante la sincronizzazione, riprovo.')
+        if (res) n++
+        break
+      }
+    }
     await patchMeta(link, { contested: [] })
     return n
   }
@@ -1221,7 +1229,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       }
       if (r.deleted && local?.status === 'open' && local.tbl === 'patients' && !(await db.patients.get(local.recordId as string)) && (await hasPatientData(local.recordId as string))) {
         if (!last) {
-          await db.syncMeta.put({ ...meta, contested: [...(meta.contested ?? []).filter((x) => x.id !== r.id), r], id: 'sync' } as SyncMetaRow)
+          await db.syncMeta.put({ ...meta, contested: [...(meta.contested ?? []).filter((x) => x.tbl !== r.tbl || x.id !== r.id), r], id: 'sync' } as SyncMetaRow)
           return false
         }
         const at = nextStamp(r.updatedAt)
@@ -1361,7 +1369,12 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         // locali, così un annullamento di ripristino non lo riporta su tutti i telefoni (GDPR).
         // Solo le cancellazioni fatte con "Elimina paziente" portano l'elenco dei figli (P2): le
         // lapidi di un ripristino "vince il backup" no, e quelle si devono poter annullare.
-        if (r.tbl === 'patients' && Array.isArray(rLin?.children)) await store.purgePatientFromSnapshots(r.id)
+        // Senza la scheda qui (appena riscaricato tutto dal cloud) si aspetta la fine della ricezione: se arriva un
+        // dato che chi ha cancellato non conosceva, l'istantanea può avere l'unica copia della scheda.
+        if (r.tbl === 'patients' && Array.isArray(rLin?.children)) {
+          if (local) await store.purgePatientFromSnapshots(r.id)
+          else await db.syncMeta.put({ ...meta, contested: [...(meta.contested ?? []).filter((x) => x.tbl !== r.tbl || x.id !== r.id), r], id: 'sync' } as SyncMetaRow)
+        }
         // Visita cancellata su un altro telefono: la seduta In poltrona locale si cancella a fine giro (vedi
         // purgeChairOfDeletedVisits), quando si sa se la cancellazione è contestata (P2).
         if (r.tbl === 'visits') chairVisitGone.add(r.id)
@@ -1392,6 +1405,8 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     local0: LocalRow,
     pending0: OutboxEntry | undefined,
     rLin: (Lineage & { children?: string[]; unsent?: string }) | undefined,
+    /** La scheda viene da un'istantanea: tra i dati di adesso non c'è. */
+    fromSnapshot = false,
   ): Promise<boolean | 'retry' | 'no'> {
     if (!rLin?.ver || !Array.isArray(rLin.children)) return 'no'
     // Per ogni dato conosciuto: la versione cancellata e le sue precedenti più recenti.
@@ -1425,7 +1440,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     return db.transaction('rw', [db.patients, db.outbox, db.syncMeta, db.conflicts, db.graves, ...PATIENT_CHILD_TABLES.map((x) => db.table(x))], async () => {
       const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
       if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
-      if (!same((await db.patients.get(r.id)) as LocalRow | undefined, local0) || !samePending(await db.outbox.get(['patients', r.id]), pending0)) return 'retry' as const
+      if (!same((await db.patients.get(r.id)) as LocalRow | undefined, fromSnapshot ? undefined : local0) || !samePending(await db.outbox.get(['patients', r.id]), pending0)) return 'retry' as const
       await db.patients.put({ ...local0, updatedAt: at, ver, anc, verAt: at, ...(base.ver ? { rez: base.ver } : {}) } as never)
       // `sent`: questa versione può esistere anche altrove (stessa su ogni telefono).
       await db.outbox.put({ tbl: 'patients', id: r.id, at, sent: ver })
@@ -1433,6 +1448,40 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       await putConflict(conflict)
       touched = true
       return true
+    })
+  }
+
+  /** La copia più recente della scheda nelle istantanee di questa agenda (non quelle di un'altra, con un'altra chiave). */
+  async function cardFromSnapshots(id: string): Promise<LocalRow | undefined> {
+    const rows: LocalRow[] = []
+    for (const h of await db.recovery.toArray())
+      for (const x of await db.recoveryRows.where('[snap+tbl]').equals([h.id, 'patients']).filter((y) => (y.row as LocalRow).id === id).toArray()) rows.push(x.row as LocalRow)
+    for (const row of rows.sort((a, b) => t(b.updatedAt!) - t(a.updatedAt!))) {
+      const readable = await decryptJson(vault.key(), row.payload!, aad('patients', id)).then(() => true, () => false)
+      if (readable) return row
+    }
+    return undefined
+  }
+
+  /**
+   * Eliminazione di un paziente arrivata quando qui la scheda non c'era: di solito dopo "vince il cloud", che
+   * riscarica tutto. Se c'è un dato che chi ha eliminato non conosceva, vale la regola P2 come se il ripristino
+   * non ci fosse stato: la scheda torna, dall'istantanea, e si chiede di confermare. Altrimenti sparisce anche
+   * dalle istantanee (GDPR).
+   */
+  async function settleDeletedPatient(link: string, r: RemoteRecord): Promise<boolean | 'retry'> {
+    // Intanto è tornata viva (o si sta già modificando qui): decide chi l'ha fatta tornare.
+    if ((await db.patients.get(r.id)) || (await db.outbox.get(['patients', r.id]))) return false
+    const rLin = await decryptJson<Lineage & { children?: string[]; unsent?: string }>(vault.key(), r.payload, aad('sync:patients', r.id)).catch(() => undefined)
+    const card = await cardFromSnapshots(r.id)
+    const res = card ? await resurrectIfNewData(link, r, card, undefined, rLin, true) : 'no'
+    if (res !== 'no') return res
+    return db.transaction('rw', [db.patients, db.syncMeta, db.recovery, db.recoveryRows], async () => {
+      const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
+      if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
+      if (await db.patients.get(r.id)) return 'retry' as const
+      await store.purgePatientFromSnapshots(r.id)
+      return false
     })
   }
 

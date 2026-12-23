@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { createDexieStore, type AgendaStore } from '../data/dexieStore'
+import type { BackupFile } from '../data/types'
 import { freshStore } from '../test/helpers'
 import { createSyncEngine, type SyncEngine } from './engine'
 import { FakeCloud } from './fakeRemote'
@@ -73,7 +74,7 @@ async function setup() {
     for (let i = 0; i < n; i++) await d.store.treatmentTypes.save({ name: `x${i}`, durationMin: 30, color: '#112233' })
     await sync(d)
   }
-  return { join, a, b, c, p, sync, settle, restore, card, traces, syncOnePage, offlinePull, filler }
+  return { cloud, passphrase, join, a, b, c, p, sync, settle, restore, card, traces, syncOnePage, offlinePull, filler }
 }
 
 describe('dati di un paziente tolto da un ripristino', () => {
@@ -239,5 +240,55 @@ describe('dati di un paziente tolto da un ripristino', () => {
     const list = (await a.store.conflicts.list()).sort((x) => (x.tbl === 'patients' ? -1 : 1))
     for (const x of list) await a.store.conflicts.resolve(x.id, 'keep-current')
     expect(await a.store.conflicts.count()).toBe(0)
+  })
+})
+
+/** `a` ripristina un backup e sceglie "vince il cloud" prima di ricevere l'eliminazione fatta da `b`. */
+describe('eliminazione non ancora ricevuta e ripristino "vince il cloud"', () => {
+  async function restoreCloud(d: Dev, copy: BackupFile, passphrase: string, cloud: FakeCloud) {
+    await tick()
+    await d.store.backup.importAll(copy, { passphrase })
+    await d.engine.resolveRestore(cloud.remote(), 'cloud')
+  }
+  const inSnapshots = async (d: Dev, id: string) => JSON.stringify(await d.store.db.recoveryRows.toArray()).includes(id)
+
+  for (const [name, withCard, late] of [
+    ['il backup non aveva il paziente', false, false],
+    ['il backup aveva il paziente', true, false],
+    ['l appuntamento arriva al cloud dopo l eliminazione', true, true],
+  ] as const)
+    it(`appuntamento mai visto da chi ha eliminato: la scheda torna e si chiede (${name})`, async () => {
+      const { a, b, c, p, sync, settle, card, traces, offlinePull, cloud, passphrase } = await setup()
+      const copy = withCard ? await a.store.backup.exportAll() : await c.store.backup.exportAll()
+      await a.store.appointments.save({ ...APPT, patientId: p.id })
+      if (!late) await sync(a)
+      await b.store.patients.remove(p.id)
+      // b invia l'eliminazione senza aver ricevuto l'appuntamento.
+      await offlinePull(b)
+      if (late) await offlinePull(a)
+      await restoreCloud(a, copy, passphrase, cloud)
+      await settle()
+      for (const d of [a, b, c]) {
+        expect((await d.store.patients.get(p.id))?.lastName).toBe('Prova')
+        expect(await d.store.appointments.byPatient(p.id)).toHaveLength(1)
+        expect((await card(d))?.kind).toBe('deleted-elsewhere')
+      }
+      await a.store.conflicts.resolve((await card(a))!.id, 'apply-lost')
+      await settle()
+      expect(await traces()).toEqual([])
+      expect(await inSnapshots(a, p.id)).toBe(false)
+    })
+
+  it('niente di nuovo: il paziente resta eliminato e sparisce anche dalle istantanee', async () => {
+    const { a, b, p, sync, settle, traces, cloud, passphrase } = await setup()
+    await a.store.appointments.save({ ...APPT, patientId: p.id })
+    await sync(a, b)
+    const copy = await a.store.backup.exportAll()
+    await b.store.patients.remove(p.id)
+    await sync(b)
+    await restoreCloud(a, copy, passphrase, cloud)
+    await settle()
+    expect(await traces()).toEqual([])
+    expect(await inSnapshots(a, p.id)).toBe(false)
   })
 })
