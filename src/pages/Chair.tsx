@@ -147,7 +147,10 @@ export function Chair() {
     const run = queue.current.catch(() => {}).then(async () => {
       const v = await store.visits.save({ ...(f as Visit), id: savedId.current ?? f.id, updatedAt: savedAt.current ?? f.updatedAt, notes: f.notes ?? '', perio: hasPerioData(f.perio) ? f.perio : undefined })
       // Smontata la pagina (salvataggio allo smontaggio) l'indirizzo non va più toccato: è già un'altra pagina.
-      if (!savedId.current && !apptId && alive.current) setParams({ visita: v.id }, { replace: true })
+      // Ma se la pagina è sparita per il blocco dell'app l'indirizzo è ancora questo: va aggiornato, altrimenti
+      // allo sblocco si aprirebbe una seduta vuota e nascerebbe una seconda visita.
+      const here = alive.current || window.location.hash.split('?')[0] === `#/pazienti/${patientId}/poltrona`
+      if (!savedId.current && !apptId && here) setParams({ visita: v.id }, { replace: true })
       savedId.current = v.id
       savedAt.current = v.updatedAt
       setSaved(true)
@@ -155,7 +158,7 @@ export function Chair() {
     })
     queue.current = run
     return run
-  }, [apptId, setParams])
+  }, [apptId, patientId, setParams])
 
   // Se l'app va in background (telefono bloccato, altra app) si salva subito:
   // in background i timer si fermano e dopo 1 minuto l'app si blocca.

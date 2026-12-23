@@ -296,6 +296,20 @@ describe('invio', () => {
 })
 
 describe('trovati dalla revisione indipendente', () => {
+  it('R-L: l app si blocca mentre un salvataggio è in corso: il testo si salva lo stesso', async () => {
+    const { a, v, passphrase } = await setup()
+    const form = (await a.store.visits.get(v.id))!
+    const get = a.store.db.visits.get.bind(a.store.db.visits)
+    vi.spyOn(a.store.db.visits, 'get').mockImplementation((async (id: string) => {
+      const r = await get(id)
+      a.store.vault.lock()
+      return r
+    }) as never)
+    await a.store.visits.save({ ...form, notes: 'ultima frase' })
+    vi.restoreAllMocks()
+    await a.store.vault.unlock(passphrase)
+    expect((await a.store.visits.get(v.id))!.notes).toBe('ultima frase')
+  })
   it('R-A: visita nuova da In poltrona, salvataggi automatici con l ultima versione salvata: la modifica di B resta', async () => {
     const { cloud, a, b, p } = await setup()
     // Come Chair.tsx persist(): modulo senza id, poi id e updatedAt dell'ultimo salvataggio.
