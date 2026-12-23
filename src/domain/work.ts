@@ -505,12 +505,12 @@ export const DOC_CATEGORY_LABEL: Record<WorkDoc['category'], string> = {
 
 /**
  * Salva un modulo rimasto aperto mentre lo stesso dato cambiava altrove (un altro telefono, un'altra scheda):
- * dei campi si applicano solo quelli cambiati qui rispetto a `start`, gli altri restano quelli di adesso (`now`).
+ * dei campi di `mine` si applicano solo quelli cambiati qui rispetto a `start`, gli altri restano quelli di adesso (`now`).
  */
 export function mergeEdits<T extends object>(start: Partial<T> | undefined, mine: T, now: T | undefined): T {
   if (!now || !start) return mine
   const out = { ...now }
-  for (const k of new Set([...Object.keys(start), ...Object.keys(mine)]) as Set<keyof T>)
+  for (const k of Object.keys(mine) as (keyof T)[])
     if (!sameJson(start[k], mine[k])) out[k] = mine[k]
   return out
 }

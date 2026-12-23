@@ -162,7 +162,9 @@ describe('modifiche da due dispositivi', () => {
     const mine = { ...start, address: 'Via Milano' }
     const now = { id: 's', name: 'Studio 1', address: 'Via Roma', pay: { amount: 40 }, archived: true }
     expect(mergeEdits(start, mine, now)).toEqual({ id: 's', name: 'Studio 1', address: 'Via Milano', pay: { amount: 40 }, archived: true })
-    expect(mergeEdits(start, { ...start, address: undefined }, now).address).toBeUndefined()
+    expect(mergeEdits<{ address?: string }>(start, { ...start, address: undefined }, now).address).toBeUndefined()
     expect(mergeEdits(start, mine, undefined)).toEqual(mine)
+    // Un campo che il modulo non conosce (scritto da una versione più nuova dell'app) resta.
+    expect(mergeEdits<object>({ ...start, nuovo: 1 }, mine, { ...now, nuovo: 1 })).toMatchObject({ nuovo: 1 })
   })
 })

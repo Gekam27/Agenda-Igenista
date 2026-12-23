@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { store } from '../data'
 import type { Studio, TreatmentType } from '../data/types'
-import { weekdayName } from '../domain/dates'
+import { formatMonth, today, toMinutes, weekdayName } from '../domain/dates'
+import { addMonthsYM, checkPay, mergeEdits, monthOf, onlyFillsPrices, payTermsChanged, withPayHistory } from '../domain/work'
 import { Empty, PageHeader, Sheet, useToast } from '../ui/Feedback'
 import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
@@ -54,30 +55,54 @@ export function StudioForm() {
   const { data: existing } = useQuery(async () => (id ? (await store.studios.get(id)) ?? null : null), [id])
   const { data: all } = useQuery(() => store.studios.list({ includeArchived: true }), [])
   const [form, setForm] = useState<Partial<Studio>>()
+  // Com'era lo studio quando il modulo si è aperto: serve a capire cosa è stato cambiato qui.
+  const [start, setStart] = useState<Studio>()
+  const [payFrom, setPayFrom] = useState<'mese' | 'prossimo' | 'sempre'>('mese')
+  const month = monthOf(today())
   useEffect(() => {
-    if (form || existing === undefined || !all) return
+    if (form || existing === undefined || !all || (id && !existing)) return
     const used = all.filter((s) => !s.archived).map((s) => studioHex(s))
     const free = STUDIO_PALETTE.find((c) => used.every((u) => distance(u, c.hex) > 12))
-    setForm(existing ?? { name: `Studio ${all.length + 1}`, color: free?.hex ?? STUDIO_PALETTE[0].hex, weekdays: [] })
-  }, [existing, all, form])
+    setStart(existing ?? undefined)
+    let n = all.length + 1
+    while (all.some((s) => s.name.trim().toLowerCase() === `studio ${n}`)) n++
+    setForm(existing ?? { name: `Studio ${n}`, color: free?.hex ?? STUDIO_PALETTE[0].hex, weekdays: [] })
+  }, [existing, all, form, id])
 
   const save = useAsyncAction(async () => {
     if (!form?.name?.trim()) throw new Error('Dai un nome allo studio.')
-    const saved = await store.studios.save({
+    if (form.startTime && form.endTime && toMinutes(form.endTime) <= toMinutes(form.startTime))
+      throw new Error("Controlla l'orario: la fine viene prima dell'inizio.")
+    const wrongPay = checkPay(form.pay)
+    if (wrongPay) throw new Error(wrongPay)
+    const mine = {
       ...(form as Studio),
       name: form.name.trim(),
       address: form.address?.trim() || undefined,
       secretaryContact: form.secretaryContact?.trim() || undefined,
       startTime: form.startTime || undefined,
       endTime: form.endTime || undefined,
-    })
+    }
+    // Nel frattempo lo studio può essere cambiato (un altro telefono): si parte da com'è adesso.
+    const now = id ? await store.studios.get(id) : undefined
+    const merged = mergeEdits<Studio>(start, mine, now)
+    const from = { mese: month, prossimo: addMonthsYM(month, 1), sempre: undefined }[payFrom]
+    const saved = await store.studios.save(now ? withPayHistory(now, merged, from) : merged)
     toast(id ? 'Studio aggiornato' : 'Studio aggiunto')
     if (id) navigate(-1)
     else navigate('/studi', { replace: true })
     return saved
   })
 
+  if (id && existing === null)
+    return (
+      <main className="page">
+        <PageHeader back={<button className="btn btn-ghost" onClick={() => navigate(-1)}><Icon name="back" size={18} /> Indietro</button>} title="Studio" />
+        <Empty><p>Questo studio non c'è più.</p></Empty>
+      </main>
+    )
   if (!form) return <main className="page" aria-busy="true" />
+  const payChanged = !!start && !checkPay(form.pay) && payTermsChanged(start, form as Studio) && !onlyFillsPrices(start, form as Studio)
   const upd = (p: Partial<Studio>) => setForm((f) => ({ ...f, ...p }))
   return (
     <main className="page">
@@ -126,6 +151,16 @@ export function StudioForm() {
           <input className="input" value={form.secretaryContact ?? ''} onChange={(e) => upd({ secretaryContact: e.target.value })} placeholder="Nome e telefono" />
         </label>
         <StudioPayEditor value={form.pay} onChange={(pay) => upd({ pay })} />
+        {payChanged && (
+          <label className="field">
+            <span>Il nuovo compenso vale</span>
+            <select className="input" value={payFrom} onChange={(e) => setPayFrom(e.target.value as typeof payFrom)}>
+              <option value="mese">Da {formatMonth(month)}: i mesi prima restano come sono</option>
+              <option value="prossimo">Da {formatMonth(addMonthsYM(month, 1))}</option>
+              <option value="sempre">Anche per i mesi passati (era sbagliato)</option>
+            </select>
+          </label>
+        )}
         {id && (
           <label className="checkbox">
             <input type="checkbox" checked={!!form.archived} onChange={(e) => upd({ archived: e.target.checked })} />
@@ -206,15 +241,24 @@ export function TreatmentList() {
   const [edit, setEdit] = useState<Partial<TreatmentType>>()
   const navigate = useNavigate()
   const toast = useToast()
+  const [start, setStart] = useState<Partial<TreatmentType>>()
+  const open = (t: Partial<TreatmentType>) => {
+    save.setError(undefined)
+    setStart(t)
+    setEdit(t)
+  }
   const save = useAsyncAction(async () => {
     if (!edit?.name?.trim()) throw new Error('Serve un nome.')
-    await store.treatmentTypes.save({
+    const durationMin = Number(edit.durationMin)
+    if (!Number.isInteger(durationMin) || durationMin < 1 || durationMin > 600) throw new Error('Scrivi la durata in minuti, da 1 a 600.')
+    const mine = {
       ...(edit as TreatmentType),
       name: edit.name.trim(),
-      durationMin: Number(edit.durationMin) || 30,
+      durationMin,
       prepare: edit.prepare?.trim() || undefined,
       color: edit.color ?? 'neutral',
-    })
+    }
+    await store.treatmentTypes.save(mergeEdits<TreatmentType>(start, mine, edit.id ? await store.treatmentTypes.get(edit.id) : undefined))
     toast('Tipo di seduta salvato')
     setEdit(undefined)
   })
@@ -223,12 +267,12 @@ export function TreatmentList() {
       <PageHeader
         back={<button className="btn btn-ghost" onClick={() => navigate(-1)}><Icon name="back" size={18} /> Indietro</button>}
         title="Tipi di seduta"
-        action={<button className="btn btn-primary" onClick={() => setEdit({ durationMin: 40 })}><Icon name="plus" size={18} /> Nuovo</button>}
+        action={<button className="btn btn-primary" onClick={() => open({ durationMin: 40 })}><Icon name="plus" size={18} /> Nuovo</button>}
       />
       <p className="soft">La durata è quella proposta per i nuovi appuntamenti. “Cosa preparare” finisce nel giornale del giorno.</p>
       <div className="stack" style={{ gap: 8 }}>
         {list?.map((t) => (
-          <button key={t.id} type="button" className="card" style={{ textAlign: 'left', cursor: 'pointer', opacity: t.archived ? 0.55 : 1 }} onClick={() => setEdit(t)}>
+          <button key={t.id} type="button" className="card" style={{ textAlign: 'left', cursor: 'pointer', opacity: t.archived ? 0.55 : 1 }} onClick={() => open(t)}>
             <div className="grow stack-sm" style={{ gap: 2 }}>
               <p className="strong">{t.name}</p>
               <p className="muted">{t.durationMin} min{t.prepare ? ` · ${t.prepare}` : ''}</p>
