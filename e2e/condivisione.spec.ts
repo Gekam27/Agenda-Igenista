@@ -64,7 +64,7 @@ test('consenso firmato, PDF della scheda e registro delle condivisioni', async (
   await go(page, `#/pazienti/${pid}/consenso`)
   await page.getByRole('button', { name: 'Revoca', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: /Invio della scheda/ }).click()
-  await expect(page.getByText('condivisione revocata')).toBeVisible()
+  await expect(page.getByText(/Revoca del consenso: Invio della scheda/)).toBeVisible()
   await go(page, `#/pazienti/${pid}/condividi`)
   await expect(page.getByText('Consenso alla condivisione revocato')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Crea PDF e condividi' })).toBeDisabled()

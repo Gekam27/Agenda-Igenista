@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 
-const h = vi.hoisted(() => ({ emit: (_: { state: string }) => {}, close: vi.fn(async () => ({ closed: 0, left: 0 })), vault: { unlocked: true } }))
+const h = vi.hoisted(() => ({ emit: (() => {}) as (s: { state: string }) => void, close: vi.fn(async () => ({ closed: 0, left: 0 })), vault: { unlocked: true } }))
 vi.mock('../data', () => ({ store: {}, vault: h.vault }))
 vi.mock('../sync', () => ({ onSyncStatus: (l: typeof h.emit) => void (h.emit = l) }))
 vi.mock('./consentLinks', () => ({ closeRefusedLinks: h.close }))
