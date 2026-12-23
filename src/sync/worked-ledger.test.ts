@@ -369,6 +369,25 @@ describe('più dispositivi che non si sono ancora visti (revisione indipendente)
     await both(async (d) => expect(await kept(d)).toEqual([]))
   })
 
+  it('lo stesso se anche la scheda è stata modificata altrove dopo la cancellazione', async () => {
+    const { a, b, p, edit, wait, all, both, kept } = await pair()
+    const phone = async (d: Dev, value: string) => d.store.patients.save({ ...(await d.store.patients.get(p.id))!, phone: value })
+    await phone(a, '1')
+    await a.store.patients.remove(p.id)
+    await wait()
+    await phone(b, '2')
+    await edit(b, { notes: 'nota' })
+    await all()
+    const open = await a.store.conflicts.list()
+    expect(open.map((c) => `${c.tbl}:${c.kind}`).sort()).toEqual(['appointments:deleted-here', 'patients:deleted-here'])
+    for (const tbl of ['appointments', 'patients']) await a.store.conflicts.resolve(open.find((c) => c.tbl === tbl)!.id, 'apply-lost')
+    await all()
+    await both(async (d) => {
+      expect(await d.store.patients.get(p.id)).toBeUndefined()
+      expect(await kept(d)).toHaveLength(1)
+    })
+  })
+
   it('un conflitto qualunque sulla scheda del paziente non fa restare pagata una seduta tolta', async () => {
     const { a, b, p, v, edit, wait, all, both, kept } = await pair()
     const phone = async (d: Dev, value: string) => d.store.patients.save({ ...(await d.store.patients.get(p.id))!, phone: value })

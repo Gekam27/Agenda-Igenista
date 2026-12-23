@@ -937,12 +937,12 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     await dropWorkedIn(id, nextStamp(known, workedAt(removedAt)))
   }
 
-  /** Conflitti aperti del paziente che dicono "eliminato altrove": aspettano la conferma dell'eliminazione. */
+  /** Conflitti aperti che aspettano la conferma dell'eliminazione del paziente (eliminato qui o altrove, non modifiche). */
   async function leavingConflicts(patientId: unknown): Promise<string[]> {
     if (typeof patientId !== 'string') return []
     const open = await db.conflicts.where('[tbl+recordId]').equals(['patients', patientId]).filter((c) => c.status === 'open').toArray()
     const kinds = await Promise.all(open.map((c) => decode<StoredConflict>('conflicts', c)))
-    return kinds.filter((c) => c.kind === 'deleted-elsewhere').map((c) => c.id)
+    return kinds.filter((c) => c.kind !== 'edit').map((c) => c.id)
   }
 
   /**
