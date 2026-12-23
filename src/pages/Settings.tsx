@@ -14,6 +14,7 @@ import { DEFAULT_RECALL_MESSAGE, DEFAULT_RECALL_MONTHS } from '../domain/recalls
 import { hasGoodVoice, pickVoice, speak, speechAvailable, useItalianVoices, voiceGender, voiceQuality } from '../ui/speech'
 import { createPasskey, isCancel, passkeySupport, PasskeyUnsupportedError } from '../platform/passkey'
 import { SyncSection } from './Sync'
+import { ConflictNotice } from './Conflicts'
 import { syncNow } from '../sync'
 import { NativeDateTime } from '../ui/NativeDateTime'
 
@@ -53,6 +54,7 @@ export function Settings() {
       <Notifications s={s} save={save} />
       <Voice s={s} save={save} />
       <Security s={s} save={save} />
+      <ConflictNotice />
       <SyncSection />
       <Backup s={s} />
       <Storage />

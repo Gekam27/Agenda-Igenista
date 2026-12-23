@@ -18,6 +18,7 @@ import { PatientForm, PatientList } from './pages/Patients'
 import { Privacy } from './pages/Privacy'
 import { Recap } from './pages/Recap'
 import { Recalls } from './pages/Recalls'
+import { ConflictsPage } from './pages/Conflicts'
 import { Settings } from './pages/Settings'
 import { SharedCardPage } from './pages/SharedCard'
 import { LINK_ROUTE } from './share/link'
@@ -108,6 +109,7 @@ function Gate() {
         <Route path="/recap" element={<Recap />} />
         <Route path="/richiami" element={<Recalls />} />
         <Route path="/impostazioni" element={<Settings />} />
+        <Route path="/da-rivedere" element={<ConflictsPage />} />
         <Route path="/esporta-ai" element={<AiExport />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
