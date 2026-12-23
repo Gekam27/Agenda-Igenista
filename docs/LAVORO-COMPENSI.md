@@ -40,16 +40,22 @@ appuntamenti. Delle sedute fatte o non presentate resta una riga nella tabella `
 - **Perché le sedute e non un importo:** turni e giornate si pagano una volta al giorno, insieme agli altri pazienti;
   un importo fisso si conterebbe due volte. Così valgono anche le correzioni del compenso.
 - **Mai due volte:** la riga ha lo stesso id della seduta. `appointments.worked()` la ignora se la seduta esiste ancora
-  (backup vecchio, paziente tornato per dati nuovi). Togliere una singola seduta toglie anche la sua riga.
+  (backup vecchio, paziente tornato per dati nuovi).
+- **Più dispositivi:** la riga ha l'ora della versione della seduta da cui viene (più 1 ms), non quella
+  dell'eliminazione. Vale quindi la seduta più recente, non l'ultimo telefono che elimina. Contano anche le versioni
+  ancora aperte nei conflitti. Una seduta tolta apposta manda sempre la sua lapide e non torna pagata.
 - **Sincronizzazione:** la riga la scrive solo chi elimina e parte prima delle lapidi, così gli altri dispositivi non
   vedono i compensi scendere. Vince la più recente, senza conflitti. Nel cloud è cifrata come tutto il resto.
+  Se il paziente torna per dati nuovi, una modifica in conflitto ("fatto") si conta solo dopo la scelta di chi usa l'app.
 - **Ripristino:** l'eliminazione aggiunge le righe anche alle istantanee, quindi "Annulla ripristino" non riporta il
-  paziente e non abbassa i compensi. Sono nei backup; un backup vecchio, senza la tabella, resta valido.
-- **Collegabilità:** l'id non identifica nessuno da solo. Chi ha un backup fatto prima dell'eliminazione può
+  paziente e non abbassa i compensi. Sono nei backup; un backup vecchio, senza la tabella, resta valido:
+  anche se sostituisce il cloud, le righe contabili di questa agenda si conservano.
+- **Collegabilità:** le righe non hanno orari comuni che dicano quali erano dello stesso paziente. l'id non identifica nessuno da solo. Chi ha un backup fatto prima dell'eliminazione può
   ricollegarlo, ma in quel file c'è già il paziente intero. L'id compare anche nella lapide cifrata del paziente.
 - **Limiti:** un'eliminazione fatta da un'app non aggiornata non lascia righe; i pazienti eliminati prima di questa
   versione non si recuperano; una seduta passata rimasta "prevista" non è maturata e sparisce col paziente.
-  I riepiloghi non economici (Recap) contano solo i pazienti presenti.
+  Se un'app non aggiornata ripristina un backup e lo fa vincere sul cloud, le righe si perdono: prima si aggiornano
+  tutti i dispositivi. I riepiloghi non economici (Recap) contano solo i pazienti presenti.
 
 ## Limiti noti
 

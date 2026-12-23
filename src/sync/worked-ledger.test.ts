@@ -4,6 +4,7 @@
  * senza niente che lo identifichi. Dati inventati, cloud in memoria.
  */
 import { describe, expect, it } from 'vitest'
+import { aad, decryptJson, encryptJson } from '../data/crypto/crypto'
 import { createDexieStore, type AgendaStore } from '../data/dexieStore'
 import type { AppointmentStatus, StudioPay } from '../data/types'
 import { balances, earnings } from '../domain/work'
@@ -246,5 +247,124 @@ describe('backup e ripristino', () => {
       expect(await s.patients.get(gone.id)).toBeUndefined()
       expect(await report(s)).toEqual(before)
     }
+  })
+})
+
+describe('più dispositivi che non si sono ancora visti (revisione indipendente)', () => {
+  /** Due telefoni, un paziente con una sola seduta (a 30 € l'una), già sincronizzata. */
+  async function pair(status: AppointmentStatus = 'fatto') {
+    const { store, passphrase } = await freshStore()
+    const cloud = new FakeCloud()
+    const s = await store.studios.save({ name: 'S', color: '#000', weekdays: [], pay: { model: 'seduta', amount: 30 } })
+    const p = await store.patients.save({ firstName: 'Zenobia', lastName: 'Inventata', studioIds: [s.id] })
+    const v = await store.appointments.save({ patientId: p.id, studioId: s.id, date: '2026-11-10', time: '09:00', durationMin: 45, treatmentTypeId: 'igiene', status })
+    const a: Dev = { store, engine: createSyncEngine(store, { allowTestKdf: true }) }
+    await a.engine.link(cloud.remote())
+    const b = await device(cloud, passphrase)
+    const wait = () => new Promise((r) => setTimeout(r, 5))
+    const all = async (rounds = 3) => {
+      for (let i = 0; i < rounds; i++) for (const d of [a, b]) await d.engine.sync(cloud.remote())
+    }
+    const edit = async (d: Dev, patch: object) => {
+      await wait()
+      await d.store.appointments.save({ ...(await d.store.appointments.get(v.id))!, ...patch })
+      await wait()
+    }
+    /** Conferma l'eliminazione del paziente se è tornato per dati nuovi. */
+    const confirmGone = async () => {
+      for (const c of await a.store.conflicts.list()) if (c.tbl === 'patients') await a.store.conflicts.resolve(c.id, 'apply-lost')
+      await all()
+    }
+    const both = async (check: (d: Dev) => Promise<void>) => {
+      for (const d of [a, b]) await check(d)
+    }
+    const kept = (d: Dev) => d.store.appointments.worked(FROM, TO)
+    return { cloud, passphrase, a, b, p, v, wait, all, edit, confirmGone, both, kept }
+  }
+
+  it.each([['previsto', { status: 'fatto' }, { status: 'fatto', durationMin: 45 }], ['fatto', { durationMin: 90 }, { status: 'fatto', durationMin: 90 }]] as const)(
+    'chi elimina non aveva visto la modifica (%s poi %o): dopo la conferma il compenso è quello giusto',
+    async (status, patch, expected) => {
+      const { a, b, p, edit, wait, all, confirmGone, both, kept } = await pair(status)
+      await edit(b, patch)
+      await wait()
+      await a.store.patients.remove(p.id)
+      await all()
+      await confirmGone()
+      await both(async (d) => {
+        expect(await d.store.patients.get(p.id)).toBeUndefined()
+        expect(await kept(d)).toMatchObject([expected])
+      })
+    },
+  )
+
+  it.each([[{ durationMin: 90 }, 90], [{ status: 'annullato' }, undefined], [{ date: '2026-10-01' }, 45]] as const)(
+    'un telefono rimasto indietro elimina dopo: vale la seduta più recente (%o)',
+    async (patch, minutes) => {
+      const { cloud, a, b, p, edit, wait, all, both, kept } = await pair()
+      await edit(b, patch)
+      await b.engine.sync(cloud.remote())
+      await b.store.patients.remove(p.id)
+      await b.engine.sync(cloud.remote())
+      await wait()
+      await a.store.patients.remove(p.id)
+      await all()
+      await both(async (d) => {
+        const w = await kept(d)
+        expect(w.map((x) => x.durationMin)).toEqual(minutes ? [minutes] : [])
+        if ('date' in patch) expect(w[0].date).toBe('2026-10-01')
+      })
+    },
+  )
+
+  it.each(['prima la seduta', 'prima il paziente'])('una seduta tolta apposta su un telefono non resta pagata (%s)', async (order) => {
+    const { a, b, p, v, wait, all, confirmGone, both, kept } = await pair()
+    const steps = [() => a.store.appointments.remove(v.id), () => b.store.patients.remove(p.id)]
+    if (order === 'prima il paziente') steps.reverse()
+    for (const s of steps) {
+      await s()
+      await wait()
+    }
+    await all()
+    await confirmGone()
+    await both(async (d) => expect(await kept(d)).toEqual([]))
+  })
+
+  it('confermare prima la seduta e poi il paziente non toglie il compenso', async () => {
+    const { a, b, p, edit, all, confirmGone, both, kept } = await pair()
+    await a.store.patients.remove(p.id)
+    await edit(b, { notes: 'solo una nota' })
+    await all()
+    for (const c of await a.store.conflicts.list()) if (c.tbl === 'appointments') await a.store.conflicts.resolve(c.id, 'apply-lost')
+    await all()
+    await confirmGone()
+    await both(async (d) => expect(await kept(d)).toHaveLength(1))
+  })
+
+  it("un backup senza la tabella (app non aggiornata) che vince sul cloud non cancella i compensi degli eliminati", async () => {
+    const { cloud, passphrase, a, p, all, both, kept } = await pair()
+    await a.store.patients.remove(p.id)
+    await all()
+    const old = await a.store.backup.exportAll()
+    const key = a.store.vault.key()
+    const tables = await decryptJson<Record<string, unknown[]>>(key, old.data, aad('backup', old.exportedAt))
+    delete tables.worked
+    const file = { ...old, data: await encryptJson(key, tables, aad('backup', old.exportedAt)) }
+    await a.store.backup.importAll(file, { passphrase })
+    expect(await kept(a)).toHaveLength(1) // anche senza cloud
+    await a.store.db.worked.clear() // come su un telefono nuovo, che le righe non le ha mai avute
+    await a.engine.resolveRestore(cloud.remote(), 'backup')
+    await all()
+    await both(async (d) => expect(await kept(d)).toHaveLength(1))
+  })
+
+  it('le righe di uno stesso paziente non si riconoscono dagli orari, e delle righe tolte non resta niente di leggibile', async () => {
+    const { store, gone } = await agenda()
+    await store.patients.remove(gone.id)
+    const rows = await ledger(store)
+    expect(new Set(rows.map((r) => r.createdAt)).size).toBe(1)
+    expect(rows[0].createdAt < '2001').toBe(true)
+    expect(new Set(rows.map((r) => r.updatedAt)).size).toBeGreaterThan(1)
+    expect(JSON.stringify(rows.map((r) => [r.ver, r.anc]))).not.toMatch(/2026-1|igiene|fatto/)
   })
 })

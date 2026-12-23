@@ -336,19 +336,24 @@ const PLAIN: Record<string, readonly string[]> = {
  * Riga contabile di una seduta di un paziente eliminato, o undefined se non può valere un compenso.
  * - Stesso id della seduta: due telefoni che eliminano lo stesso paziente scrivono la stessa riga, e se la seduta
  *   torna (backup vecchio, P2) si conta una volta sola.
- * - Versione calcolata dal contenuto: righe uguali scritte su telefoni diversi non sono modifiche parallele.
+ * - L'ora `at` è quella della seduta (vedi workedAt), mai quella dell'eliminazione, e createdAt è uguale per tutte:
+ *   altrimenti gli orari direbbero quali righe erano dello stesso paziente.
  * - Solo campi che la seduta ha già in chiaro su questo dispositivo, quindi payload vuoto: si può scrivere dentro
  *   una transazione (cifrare no) e anche nelle istantanee di un'altra cassaforte. Nel cloud va tutta cifrata.
  */
 function workedRow(a: Row, at: string, prev?: Row): Row | undefined {
   if (a.status !== 'fatto' && a.status !== 'non_presentato') return undefined
   const data = Object.fromEntries(PLAIN.worked.map((k) => [k, a[k]]))
-  const ver = `w ${Object.values(data).join(' ')}`
-  const old = prev && trustedLineage(prev)
-  if (prev && old?.ver === ver) return prev
-  const anc = [...new Set([...(old?.ver ? [old.ver] : []), ...(old?.anc ?? [])])].slice(0, ANC_MAX)
-  return { id: a.id, createdAt: prev?.createdAt ?? at, updatedAt: at, ...data, payload: '', ver, anc, verAt: at }
+  return { id: a.id, createdAt: WORKED_CREATED, updatedAt: at, ...data, payload: '', ...lineage(prev && trustedLineage(prev)), verAt: at }
 }
+const WORKED_CREATED = '2000-01-01T00:00:00.000Z'
+/**
+ * Un attimo dopo la versione della seduta da cui la riga discende. Così fra più dispositivi vale la seduta più
+ * recente, non l'ultimo che elimina il paziente (che può non aver visto una modifica o una cancellazione).
+ */
+const workedAt = (appointmentAt: string) => nextStamp(appointmentAt, appointmentAt)
+/** Mai pagabile, per quanto se ne sa qui: non serve nemmeno dire agli altri dispositivi che non lo è. */
+const neverWorked = (a: Row, known: string | undefined) => a.status === 'previsto' && !a.anc?.length && !known
 /** Tabelle con file cifrati a parte (campi image e thumb, ognuno con la sua chiave per file). */
 export const BLOB_TABLES = ['photos', 'docs']
 const ALWAYS_PLAIN = ['id', 'createdAt', 'updatedAt']
@@ -458,13 +463,14 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     return { ...(await lineIn(tbl, id, prev, extra)), verAt: at }
   }
   async function removeIn(table: 'appointments' | 'visits' | 'photos' | 'payments' | 'ecm' | 'deadlines' | 'docs', id: string) {
-    await db.transaction('rw', db[table], db.outbox, db.worked, async () => {
+    await db.transaction('rw', db[table], db.outbox, db.worked, db.graves, async () => {
       const prev = await db[table].get(id)
       await db[table].delete(id)
-      if (table === 'appointments') await dropWorkedIn(id)
       // La lapide è sempre più recente della versione che cancella (vedi nextStamp)
       // e ne discende (vedi lineage): così le modifiche parallele si riconoscono.
-      await track(table, id, nextStamp(prev?.updatedAt), prev ? await lineIn(table, id, prev) : undefined)
+      const at = nextStamp(prev?.updatedAt)
+      if (table === 'appointments') await unworkIn(prev, id, at)
+      await track(table, id, at, prev ? await lineIn(table, id, prev) : undefined)
     })
     changed()
   }
@@ -787,12 +793,18 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   async function removeAny(tbl: string, id: string) {
     if (tbl === 'patients') return store.patients.remove(id)
     vault.key()
-    await db.transaction('rw', db.table(tbl), db.outbox, db.worked, async () => {
+    await db.transaction('rw', db.table(tbl), db.outbox, db.worked, db.graves, db.conflicts, async () => {
       const prev = (await db.table(tbl).get(id)) as Row | undefined
       if (!prev) return
       await db.table(tbl).delete(id)
-      if (tbl === 'appointments') await dropWorkedIn(id)
-      await track(tbl, id, nextStamp(prev.updatedAt), await lineIn(tbl, id, prev))
+      const at = nextStamp(prev.updatedAt)
+      if (tbl === 'appointments') {
+        // Con l'eliminazione del paziente ancora da confermare, la seduta se ne va perché se ne va lui: il compenso resta.
+        const leaving = await db.conflicts.where('[tbl+recordId]').equals(['patients', prev.patientId as string]).filter((c) => c.status === 'open').count()
+        if (leaving) await keepWorkedIn([prev])
+        else await unworkIn(prev, id, at)
+      }
+      await track(tbl, id, at, await lineIn(tbl, id, prev))
     })
     changed()
   }
@@ -853,42 +865,59 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     const old = new Map((await inTable('worked').filter((r) => ids.has((r.row as Row).id)).toArray()).map((r) => [(r.row as Row).id, r]))
     for (const a of appts) {
       const prev = old.get(a.id)
-      const row = workedRow(a, nextStamp((prev?.row as Row | undefined)?.updatedAt ?? a.updatedAt), prev?.row as Row | undefined)
-      if (row && row === prev?.row) continue
+      const queued = inTable('outbox').filter((r) => (r.row as OutboxEntry).tbl === 'worked' && (r.row as OutboxEntry).id === a.id)
+      const known = [(prev?.row as Row | undefined)?.updatedAt, ...(await queued.toArray()).map((r) => (r.row as OutboxEntry).at)].filter((x): x is string => !!x).sort().pop()
+      const at = workedAt(a.updatedAt)
+      if (neverWorked(a, known) || (known && known >= at)) continue
+      const row = workedRow(a, at, prev?.row as Row | undefined)
       if (prev) await db.recoveryRows.delete(prev.n!)
       if (row) await db.recoveryRows.add({ snap, tbl: 'worked', row })
-      if (!row && !prev) continue
-      await inTable('outbox').filter((r) => (r.row as OutboxEntry).tbl === 'worked' && (r.row as OutboxEntry).id === a.id).delete()
-      const at = row?.updatedAt ?? nextStamp((prev!.row as Row).updatedAt)
-      await db.recoveryRows.add({ snap, tbl: 'outbox', row: { tbl: 'worked', id: a.id, at, ...(row ? {} : lineage(trustedLineage(prev!.row as Row))) } })
+      await queued.delete()
+      await db.recoveryRows.add({ snap, tbl: 'outbox', row: { tbl: 'worked', id: a.id, at, ...(row ? {} : lineage(prev && trustedLineage(prev.row as Row))) } })
     }
   }
 
   /**
    * Le sedute pagabili di un paziente che si sta eliminando restano come righe contabili anonime. Dentro la
-   * transazione dell'eliminazione, con worked, graves e outbox.
+   * transazione dell'eliminazione, con worked, graves e outbox. Della stessa seduta si possono passare più versioni
+   * (quella attuale e quelle perse nei conflitti aperti): vale la più recente.
    */
-  async function keepWorkedIn(appts: Row[]) {
-    for (const a of appts) {
+  async function keepWorkedIn(versions: Row[]) {
+    for (const a of versions) {
       const prev = await db.worked.get(a.id)
-      const row = workedRow(a, nextStamp(await lastKnownAt('worked', a.id, prev)), prev)
-      if (row === prev) continue
-      if (!row) {
-        await dropWorkedIn(a.id)
-        continue
+      const known = await lastKnownAt('worked', a.id, prev)
+      const at = workedAt(a.updatedAt)
+      if (neverWorked(a, known) || (known && known >= at)) continue
+      const row = workedRow(a, at, prev)
+      if (row) {
+        await db.worked.put(row)
+        await track('worked', a.id, at)
+      } else {
+        await dropWorkedIn(a.id, at)
       }
-      await db.worked.put(row)
-      await track('worked', a.id, row.updatedAt)
     }
   }
 
-  /** La seduta tornata in vita è stata tolta o annullata: via anche la sua vecchia riga contabile. */
-  async function dropWorkedIn(id: string) {
+  /** Via la riga contabile di una seduta, qui e (lapide con ora `at`) sugli altri dispositivi. */
+  async function dropWorkedIn(id: string, at: string) {
     const prev = await db.worked.get(id)
-    if (!prev) return
     await db.worked.delete(id)
-    await track('worked', id, nextStamp(prev.updatedAt), await lineIn('worked', id, prev))
+    await track('worked', id, at, await lineIn('worked', id, prev))
   }
+
+  /**
+   * Una seduta tolta apposta non si paga, nemmeno se un altro dispositivo ha eliminato il paziente senza saperlo:
+   * la lapide parte anche se qui la riga contabile non c'è.
+   */
+  async function unworkIn(prev: Row | undefined, id: string, removedAt: string) {
+    const kept = await db.worked.get(id)
+    if (!kept && prev?.status !== 'fatto' && prev?.status !== 'non_presentato') return
+    await dropWorkedIn(id, nextStamp(await lastKnownAt('worked', id, kept), workedAt(removedAt)))
+  }
+
+  /** Versioni perse di sedute del paziente, ancora da scegliere: possono dire che la seduta è stata fatta. */
+  const lostAppointments = (patientId: string) =>
+    db.conflicts.where('status').equals('open').filter((c) => c.tbl === 'appointments' && c.patientId === patientId)
 
   /** Toglie le istantanee scadute e le più vecchie oltre `keep` (per ordine di creazione). */
   async function pruneSnapshotsIn(keep: number) {
@@ -997,52 +1026,63 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           t.where('[patientId+date]').between([id, MIN], [id, MAX], true, true)
         const tables = PATIENT_CHILD_TABLES
         let chairGone: string[] = []
-        await db.transaction('rw', [db.patients, ...tables.map((t) => db[t]), db.outbox, db.conflicts, db.worked, db.graves, db.recovery, db.recoveryRows, db.chairSessions, db.chairDrafts], async () => {
-          // Sedute In poltrona e bozze del paziente (Fase 2): solo locali, si cancellano con lui.
-          chairGone = await deletePatientChairIn(db, id)
-          // Cancellare un paziente lo toglie anche dalle istantanee locali (P4): un annullamento
-          // di ripristino non lo riporta indietro (GDPR, cancellazione confermata).
-          await purgePatientFromSnapshots(id)
-          const gone: [string, string][] = [['patients', id]]
-          const children: string[] = []
-          for (const t of tables) {
-            // Ogni cancellazione va in coda, così sparisce anche dagli altri telefoni.
-            const rows = (await range(db[t]).toArray()) as Row[]
-            // Prima di cancellarle: ciò che serve ai compensi resta, senza il paziente.
-            if (t === 'appointments') await keepWorkedIn(rows)
-            for (const row of rows) {
-              await track(t, row.id, nextStamp(row.updatedAt), await lineIn(t, row.id, row))
-              gone.push([t, row.id])
-              // Versione attuale e le precedenti più recenti: un telefono rimasto indietro
-              // su questo dato lo conosce comunque (non è un dato nuovo).
-              const tl = trustedLineage(row)
-              children.push(`${t}:${row.id}:${[tl.ver ?? '', ...(row.anc ?? []).slice(0, CHILD_ANC)].join('|')}`)
+        // Decifrare non si può dentro la transazione: se intanto i conflitti cambiano si ricomincia.
+        await retrying(async () => {
+          const lostRows = await lostAppointments(id).toArray()
+          const lostVersions: Row[] = []
+          for (const c of lostRows) {
+            const { lostRow } = await decode<StoredConflict>('conflicts', c)
+            if (lostRow) lostVersions.push({ ...(lostRow as Row), id: c.recordId as string })
+          }
+          const seen = (rows: Row[]) => rows.map((c) => `${c.id} ${c.updatedAt}`).sort().join()
+          return db.transaction('rw', [db.patients, ...tables.map((t) => db[t]), db.outbox, db.conflicts, db.worked, db.graves, db.recovery, db.recoveryRows, db.chairSessions, db.chairDrafts], async () => {
+            if (seen(await lostAppointments(id).toArray()) !== seen(lostRows)) return 'retry' as const
+            // Sedute In poltrona e bozze del paziente (Fase 2): solo locali, si cancellano con lui.
+            chairGone = await deletePatientChairIn(db, id)
+            // Cancellare un paziente lo toglie anche dalle istantanee locali (P4): un annullamento
+            // di ripristino non lo riporta indietro (GDPR, cancellazione confermata).
+            await purgePatientFromSnapshots(id)
+            const gone: [string, string][] = [['patients', id]]
+            const children: string[] = []
+            for (const t of tables) {
+              // Ogni cancellazione va in coda, così sparisce anche dagli altri telefoni.
+              const rows = (await range(db[t]).toArray()) as Row[]
+              // Prima di cancellarle: ciò che serve ai compensi resta, senza il paziente.
+              if (t === 'appointments') await keepWorkedIn([...rows, ...lostVersions])
+              for (const row of rows) {
+                await track(t, row.id, nextStamp(row.updatedAt), await lineIn(t, row.id, row))
+                gone.push([t, row.id])
+                // Versione attuale e le precedenti più recenti: un telefono rimasto indietro
+                // su questo dato lo conosce comunque (non è un dato nuovo).
+                const tl = trustedLineage(row)
+                children.push(`${t}:${row.id}:${[tl.ver ?? '', ...(row.anc ?? []).slice(0, CHILD_ANC)].join('|')}`)
+              }
+              await range(db[t]).delete()
             }
-            await range(db[t]).delete()
-          }
-          // Anche le versioni perse (conflitti) del paziente e dei suoi dati: cancellare
-          // un paziente cancella tutto ciò che lo riguarda, su ogni dispositivo e nel cloud.
-          const own = (await db.conflicts.where('[tbl+recordId]').anyOf(gone).toArray()) as Row[]
-          // Anche le versioni perse di dati suoi che qui non ci sono più.
-          const lost = (await db.conflicts.filter((c) => c.patientId === id).toArray()) as Row[]
-          for (const c of new Map([...own, ...lost].map((x) => [x.id, x])).values()) {
-            await db.conflicts.delete(c.id)
-            // Con una versione: distingue questa cancellazione dalle voci in coda lasciate da un
-            // ripristino di un'app senza P1 (vedi engine, adoptLegacyPending).
-            await track('conflicts', c.id, nextStamp(c.updatedAt), lineage())
-            // Anche i conflitti nell'elenco: chi riceve la lapide e li ha ancora aperti (la loro
-            // cancellazione arriva dopo, o è stata superata da una risoluzione) non li conta come nuovi.
-            children.push(`conflicts:${c.id}:`)
-          }
-          const prev = await db.patients.get(id)
-          const queued = await db.outbox.get(['patients', id])
-          // Anche se un invio l'ha già letta (`sent`): può essere caduta la rete. Decide chi fa tornare il paziente.
-          const unsent = prev?.anc?.length && queued && queued.sent !== SENT_UNKNOWN ? prev.ver : undefined
-          await db.patients.delete(id)
-          // La lapide dice quali dati si conoscevano: chi riceve la cancellazione e ha dati
-          // nuovi del paziente (scritti senza vederla) non li perde (vedi engine, P2).
-          const lin = prev ? await lineIn('patients', id, prev) : lineage()
-          await track('patients', id, nextStamp(prev?.updatedAt), { ...lin, children, ...(unsent ? { unsent } : {}) })
+            // Anche le versioni perse (conflitti) del paziente e dei suoi dati: cancellare
+            // un paziente cancella tutto ciò che lo riguarda, su ogni dispositivo e nel cloud.
+            const own = (await db.conflicts.where('[tbl+recordId]').anyOf(gone).toArray()) as Row[]
+            // Anche le versioni perse di dati suoi che qui non ci sono più.
+            const lost = (await db.conflicts.filter((c) => c.patientId === id).toArray()) as Row[]
+            for (const c of new Map([...own, ...lost].map((x) => [x.id, x])).values()) {
+              await db.conflicts.delete(c.id)
+              // Con una versione: distingue questa cancellazione dalle voci in coda lasciate da un
+              // ripristino di un'app senza P1 (vedi engine, adoptLegacyPending).
+              await track('conflicts', c.id, nextStamp(c.updatedAt), lineage())
+              // Anche i conflitti nell'elenco: chi riceve la lapide e li ha ancora aperti (la loro
+              // cancellazione arriva dopo, o è stata superata da una risoluzione) non li conta come nuovi.
+              children.push(`conflicts:${c.id}:`)
+            }
+            const prev = await db.patients.get(id)
+            const queued = await db.outbox.get(['patients', id])
+            // Anche se un invio l'ha già letta (`sent`): può essere caduta la rete. Decide chi fa tornare il paziente.
+            const unsent = prev?.anc?.length && queued && queued.sent !== SENT_UNKNOWN ? prev.ver : undefined
+            await db.patients.delete(id)
+            // La lapide dice quali dati si conoscevano: chi riceve la cancellazione e ha dati
+            // nuovi del paziente (scritti senza vederla) non li perde (vedi engine, P2).
+            const lin = prev ? await lineIn('patients', id, prev) : lineage()
+            await track('patients', id, nextStamp(prev?.updatedAt), { ...lin, children, ...(unsent ? { unsent } : {}) })
+          })
         })
         if (chairGone.length) chairLocal.emitDeleted({ visitIds: chairGone })
         changed()
@@ -1413,9 +1453,14 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           const syncMeta = await db.syncMeta.get('sync')
           // Si tiene la scelta "chiedi la frase all'apertura", non la vecchia chiave.
           const device = (await db.table('vault').get('device')) as DeviceUnlock | undefined
+          // Un backup di un'app che non aveva ancora le righe contabili non dice che non ce ne sono: quelle di
+          // questa agenda restano, e se il backup sostituisce il cloud restano anche lì (vedi resolveRestore).
+          const keepWorked = !tables.worked
+          const sameAgenda = (await db.vault.get('vault'))?.createdAt === rec.createdAt
+          const worked = keepWorked && sameAgenda ? await db.worked.toArray() : []
           await Promise.all(snapshotTables().filter((t) => t.name !== 'syncMeta').map((t) => t.clear()))
           // Nuova generazione del collegamento: un giro di sync in corso non scrive sul ripristino.
-          if (syncMeta) await db.syncMeta.put({ ...syncMeta, restorePending: true, linkId: linkAfter })
+          if (syncMeta) await db.syncMeta.put({ ...syncMeta, restorePending: true, keepWorked, linkId: linkAfter })
           for (const t of ENCRYPTED_TABLES) {
             const rows = tables[t] ?? []
             await db.table(t).bulkPut(
@@ -1424,6 +1469,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
                 : rows,
             )
           }
+          await db.worked.bulkPut(worked)
           if (tables.settings?.length) await db.settings.bulkPut(tables.settings as unknown as Settings[])
           // Le passkey sono legate al telefono: dopo un ripristino si riattivano da Impostazioni.
           const { passkeys: _passkeys, ...vaultRec } = rec

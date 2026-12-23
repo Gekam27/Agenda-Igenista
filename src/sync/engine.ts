@@ -91,6 +91,8 @@ export interface SyncMeta {
    * finché non si sceglie resolveRestore('backup' | 'cloud').
    */
   restorePending?: boolean
+  /** Il backup ripristinato è di un'app senza righe contabili (worked): su quelle il cloud non perde niente. */
+  keepWorked?: boolean
   /**
    * Tabelle che il cloud non accetta ancora (manca una migrazione SQL):
    * le loro modifiche restano in coda sul telefono, il resto si sincronizza.
@@ -417,7 +419,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         await store.snapshotIn('cloud', linkAfter)
         await Promise.all([...SYNC_TABLES.map((tb) => db.table(tb).clear()), db.outbox.clear(), db.graves.clear()])
         // vaultUpdatedAt vuoto: la cassaforte del cloud (frase segreta attuale) torna qui.
-        await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false, deferred: [], skipped: undefined, orphanBlobs: [], blobPrune: [], blobCheck: [], healFailed: [], linkId: linkAfter } as SyncMetaRow)
+        await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false, keepWorked: undefined, deferred: [], skipped: undefined, orphanBlobs: [], blobPrune: [], blobCheck: [], healFailed: [], linkId: linkAfter } as SyncMetaRow)
       }).catch((e) => {
         // Spazio pieno durante l'istantanea: niente è cambiato, l'app mostra "libera spazio".
         throw spaceError(e)
@@ -437,13 +439,17 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     /** Cancellati nel cloud (ultima versione = lapide). */
     const gone = new Set<string>()
     const seen: RemoteRecord[] = []
+    /** Righe contabili come sono nel cloud, lapidi comprese (solo con keepWorked). */
+    const ledger = new Map<string, RemoteRecord>()
     let cursor = 0
     for (;;) {
       const recs = await remote.pull(cursor, PULL_BATCH)
       for (const r of recs) {
         seen.push({ ...r, payload: '' })
         const key = `${r.tbl}:${r.id}`
-        if (r.deleted) {
+        if (meta.keepWorked && r.tbl === 'worked') {
+          ledger.set(r.id, r)
+        } else if (r.deleted) {
           alive.delete(key)
           gone.add(key)
         } else {
@@ -478,6 +484,11 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
           await db.outbox.bulkPut(send.map((r) => ({ tbl: tb, id: r.id as string, at: revive.includes(r.id as string) ? now : r.updatedAt! })))
           continue
         }
+        if (tb === 'worked' && meta.keepWorked) {
+          // Il backup non sa niente di queste righe: ognuna con la sua ora, e quelle del cloud si riapplicano sotto.
+          await db.outbox.bulkPut((await db.worked.toArray()).map((r) => ({ tbl: tb, id: r.id, at: r.updatedAt, sent: SENT_UNKNOWN })))
+          continue
+        }
         // verAt insieme a updatedAt: la discendenza delle righe del backup resta valida.
         await db.table(tb).toCollection().modify({ updatedAt: now, verAt: now })
         const keys = (await db.table(tb).toCollection().primaryKeys()) as string[]
@@ -485,12 +496,12 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         for (const k of keys) alive.delete(`${tb}:${k}`)
       }
       // Conflitti del cloud: si riapplicano (sono già oltre il cursore) e si uniscono a quelli del backup.
-      const keep = [...alive.values()].filter((r) => r.tbl === 'conflicts')
+      const keep = [...[...alive.values()].filter((r) => r.tbl === 'conflicts'), ...ledger.values()]
       // Lapidi per ciò che il backup non contiene (mai per i conflitti: sono le versioni perse).
       await db.outbox.bulkPut([...alive.values()].filter((r) => r.tbl !== 'conflicts').map((r) => ({ tbl: r.tbl, id: r.id, at: now })))
       await db.outbox.put({ tbl: 'vault', id: 'vault', at: now })
-      const deferred = keep.map(({ tbl, id, updatedAt, deleted, payload, rev }) => ({ tbl, id, updatedAt, deleted, payload, rev, reason: 'conflitto da unire dopo il ripristino' }))
-      await db.syncMeta.put({ ...meta, cursor, restorePending: false, deferred, skipped: undefined } as SyncMetaRow)
+      const deferred = keep.map(({ tbl, id, updatedAt, deleted, payload, rev }) => ({ tbl, id, updatedAt, deleted, payload, rev, reason: 'da unire dopo il ripristino' }))
+      await db.syncMeta.put({ ...meta, cursor, restorePending: false, keepWorked: undefined, deferred, skipped: undefined } as SyncMetaRow)
     })
     store.notifyChanged()
     await running?.catch(() => undefined)
