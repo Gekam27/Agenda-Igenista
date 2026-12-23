@@ -29,7 +29,7 @@ function problems(css: string): string[] {
 }
 
 describe('fogli di stile', () => {
-  for (const f of ['base.css', 'tokens.css']) {
+  for (const f of ['base.css', 'tokens.css', 'navigation.css']) {
     it(`${f}: graffe bilanciate, nessuna regola annidata per sbaglio`, async () => {
       // Vitest svuota gli import di CSS: si legge il file da disco (i test girano in Node).
       const fsModule = 'node:fs'
