@@ -4,6 +4,7 @@
 //
 //   node supabase/pipeline/migrazioni.mjs controlla [--base <ref>]   solo i file
 //   node supabase/pipeline/migrazioni.mjs prova [--base <ref>]       su un database temporaneo
+//   node supabase/pipeline/migrazioni.mjs avvia                      solo il database temporaneo
 //   node supabase/pipeline/migrazioni.mjs stato                      legge il database vero
 //   node supabase/pipeline/migrazioni.mjs riconcilia [--registra]    storico ← effetti verificati
 //   node supabase/pipeline/migrazioni.mjs applica [--solo-prova]     applica le mancanti
@@ -15,7 +16,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { candidate, chiaviDiverse, classifica, conteggiCalati, connessione, controllaFile, controlloPrima, differenze, distruttiva, estranei, numero, piano, ripulisci, stessaLista, toccaDati, varianti } from './logica.mjs'
+import { avvisi, candidate, chiaviDiverse, classifica, conteggiCalati, connessione, controllaFile, controlloPrima, differenze, distruttiva, estranei, numero, piano, ripulisci, stessaLista, toccaDati, varianti } from './logica.mjs'
 
 const QUI = dirname(fileURLToPath(import.meta.url))
 const RADICE = join(QUI, '../..')
@@ -75,12 +76,12 @@ async function psql(c, sql, { args = [], secondi = 60 } = {}) {
 // Sola lettura imposta dal server alla sessione (i parametri di avvio il pooler può ignorarli).
 const leggi = (c, sql) => psql(c, `set default_transaction_read_only = on; set statement_timeout = '45s'; set lock_timeout = '5s';\n${sql}`)
 
-const ATTESA_LOCK = '10s'
-const TEMPO_ISTRUZIONE = '120s'
+// Limiti scritti in testa alla COPIA del file data alla CLI: il pooler di Supabase ignora in
+// silenzio quelli messi nella connessione. "set local" vale solo per quella migrazione.
+const LIMITI = "set local lock_timeout = '10s';\nset local statement_timeout = '120s';\n"
 const urlCli = (c) => {
   const q = new URLSearchParams({ application_name: 'migrazioni', connect_timeout: '15', ...(c.tls ? { sslmode: 'verify-full', sslrootcert: CA } : { sslmode: 'disable' }) })
-  const opzioni = `-c lock_timeout=${ATTESA_LOCK} -c statement_timeout=${TEMPO_ISTRUZIONE}`
-  return `postgresql://${encodeURIComponent(c.utente)}@${c.host}:${c.porta}/${c.db}?${q.toString().replaceAll('+', '%20')}&options=${encodeURIComponent(opzioni)}`
+  return `postgresql://${encodeURIComponent(c.utente)}@${c.host}:${c.porta}/${c.db}?${q}`
 }
 // La CLI prende la password da PGPASSWORD (non dagli argomenti) e risponde in JSON.
 async function cli(c, cartella, args, secondi = 300) {
@@ -99,11 +100,11 @@ const contenuto = (f) => readFileSync(join(MIGRAZIONI, f), 'utf8')
 const verifiche = () => (existsSync(join(QUI, 'verifiche')) ? readdirSync(join(QUI, 'verifiche')).filter((f) => /^\d{4}\.sql$/.test(f)).map(numero) : [])
 let cartelle = 0
 // Cartella di lavoro per la CLI con SOLO i file dati (le rinviate non ci sono).
-function cartellaCli(file, sql = contenuto) {
+function cartellaCli(file, intestazione = '') {
   const d = join(LAVORO, `cli${++cartelle}`)
   mkdirSync(join(d, 'supabase/migrations'), { recursive: true })
   writeFileSync(join(d, 'supabase/config.toml'), `project_id = "migrazioni_prova_${PORTA}"\n[db]\nport = ${PORTA}\nshadow_port = ${PORTA + 1000}\nmajor_version = 17\n`)
-  for (const f of file) writeFileSync(join(d, 'supabase/migrations', f), sql(f))
+  for (const f of file) writeFileSync(join(d, 'supabase/migrations', f), intestazione + contenuto(f))
   return d
 }
 
@@ -128,6 +129,13 @@ async function avviaTemporaneo() {
     if (i === 3) blocca(`il database temporaneo non parte: ${r.err.trim().split('\n').at(-1)}`)
     await esegui(CLI, ['stop', '--no-backup', '--workdir', d], { cwd: d, secondi: 60 })
   }
+  // Il servizio pg_net muore (e trascina il server) se il suo database sparisce mentre si
+  // ricollega: lo si sposta su un altro, perché qui "postgres" si ricrea di continuo.
+  await admin("alter system set pg_net.database_name = '_supabase'")
+  await admin('alter system set cron.launch_active_jobs = off')
+  await admin('alter system set fsync = off') // è usa e getta: conta la velocità
+  await admin("select pg_reload_conf(); select pg_terminate_backend(pid) from pg_stat_activity where backend_type like 'pg_net%';")
+  await new Promise((ok) => setTimeout(ok, 1500))
   await admin(`alter database postgres with allow_connections false;
     select pg_terminate_backend(pid) from pg_stat_activity where datname = 'postgres';
     create database vergine_storici template postgres;
@@ -145,17 +153,22 @@ async function azzera(modello, estensioni = []) {
   await admin(`drop database if exists postgres with (force); create database postgres template vergine_${modello} owner postgres;`)
   for (const e of estensioni) await psql(TEMP, `create extension if not exists "${e.replaceAll('"', '')}" cascade;`)
 }
-async function spingi(c, file, { includeAll = false, prova = false, sql } = {}) {
-  const r = await cli(c, cartellaCli(file, sql), ['db', 'push', '--skip-vault', ...(includeAll ? ['--include-all'] : []), ...(prova ? ['--dry-run'] : [])])
+async function spingi(c, file, { includeAll = false, prova = false } = {}) {
+  const r = await cli(c, cartellaCli(file, LIMITI), ['db', 'push', '--skip-vault', ...(includeAll ? ['--include-all'] : []), ...(prova ? ['--dry-run'] : [])])
   if (!r.errore && (r.dryRun !== prova || !Array.isArray(r.migrations))) return { errore: 'risposta inattesa dalla CLI' }
   return r
 }
 // Esegue i gruppi di file uno dopo l'altro (l'ordine vero) e restituisce l'impronta finale.
-async function costruisci(modello, gruppi, { estensioni, dopoOgni } = {}) {
+async function costruisci(modello, gruppi, { estensioni, dopoOgni, conPsql } = {}) {
   await azzera(modello, estensioni)
   const fatti = []
   for (const g of gruppi.filter((x) => x.length)) {
     fatti.push(...g)
+    if (conPsql) {
+      for (const f of g) await psql(TEMP, contenuto(f), { args: ['-1'] })
+      await dopoOgni?.(g)
+      continue
+    }
     const r = await spingi(TEMP, fatti, { includeAll: true })
     if (r.errore) blocca(`sul database temporaneo (${modello}) non passa: ${g.join(', ')}: ${r.errore}`)
     if (!stessaLista(r.migrations, g)) blocca(`sul database temporaneo sono state applicate migrazioni diverse da quelle attese: ${r.migrations.join(', ')}`)
@@ -197,6 +210,15 @@ async function verificheFallite(c, file) {
 }
 const estensioniDi = (imp) => Object.keys(imp).filter((k) => k.startsWith('estensione:')).map((k) => k.slice('estensione:'.length))
 
+// Aspetta che nessun'altra sessione dello stesso utente abbia una transazione aperta.
+async function attendiQuiete(c) {
+  for (const fine = Date.now() + 150_000; ; await new Promise((ok) => setTimeout(ok, 2000))) {
+    const n = await leggi(c, "select count(*) from pg_stat_activity where datname = current_database() and usename = current_user and backend_type = 'client backend' and xact_start is not null and pid <> pg_backend_pid()")
+    if (n === '0') return
+    if (Date.now() > fine) blocca('esito incerto: c’è ancora una transazione aperta nel database. Aspetta qualche minuto e lancia "stato"')
+  }
+}
+
 // Una sola esecuzione alla volta sullo stesso database, anche fuori da GitHub: blocco consultivo
 // tenuto da una sessione psql aperta finché questo programma lavora.
 let sessioneLucchetto
@@ -220,7 +242,10 @@ async function lucchetto(c) {
 
 function apriTarget() {
   const app = existsSync(join(RADICE, '.env.production')) ? readFileSync(join(RADICE, '.env.production'), 'utf8') : ''
-  conn = connessione(process.env, /^VITE_SUPABASE_URL=https:\/\/([a-z]+)\.supabase\.co/m.exec(app)?.[1])
+  try {
+    conn = connessione(process.env, /^VITE_SUPABASE_URL=https:\/\/([a-z]+)\.supabase\.co/m.exec(app)?.[1])
+  } catch (e) { blocca(e.message) }
+  if (conn.tls && (process.env.CARTELLA_MIGRAZIONI || process.env.CONFIG_PIPELINE)) blocca('CARTELLA_MIGRAZIONI e CONFIG_PIPELINE valgono solo nel collaudo')
   segreti.push(...(conn.tls || conn.password !== 'postgres' ? varianti(conn.password) : []))
   if (process.env.GITHUB_ACTIONS) for (const s of segreti) console.log(`::add-mask::${s.replaceAll('%', '%25')}`)
   delete process.env.SUPABASE_DB_PASSWORD
@@ -248,6 +273,13 @@ async function controlla(opz) {
   })
   if (errori.length) blocca('controllo dei file non superato', errori.map((e) => ({ chiave: e, tipo: 'errore' })))
   di(`Controllo dei file: ${elenco().length} migrazioni in regola.`)
+}
+
+// Una migrazione arrivata dopo una con numero più alto deve dare lo stesso risultato dell'ordine
+// giusto: se no potrebbe rimettere una versione vecchia di una funzione o di un permesso.
+function stessoRisultato(fuoriOrdine, inOrdine) {
+  const diverse = chiaviDiverse(fuoriOrdine, inOrdine)
+  if (diverse.length) blocca('applicata fuori ordine dà un risultato diverso dall’ordine dei numeri: rinumerala', diverse.map((chiave) => ({ chiave, tipo: 'diverso' })))
 }
 
 async function prova(opz) {
@@ -288,8 +320,7 @@ async function prova(opz) {
       if (calate.length && !nuove.some((f) => distruttiva(contenuto(f)))) blocca(`l'aggiornamento (${m}) perde righe in: ${calate.join(', ')}`)
       const guasti = await verificheFallite(TEMP, attive)
       if (guasti.length) blocca(`verifiche dei dati non superate dopo l'aggiornamento (${m})`, guasti.map((g) => ({ chiave: g, tipo: 'fallita' })))
-      const diverse = chiaviDiverse(await costruisci(m, [attive]), finale)
-      if (diverse.length) di(`Attenzione (${m}): aggiornare da main dà un risultato diverso dalla catena in ordine su: ${diverse.join(', ')}`)
+      stessoRisultato(finale, await costruisci(m, [attive]))
     }
     di(`Aggiornamento simulato da main con dati finti (${nuove.join(', ')}): ok.`)
   }
@@ -322,12 +353,17 @@ async function estensioniEsterne(reale, H) {
   return estensioniDi(reale).filter((e) => !(`estensione:${e}` in v) && new RegExp(`create extension if not exists "?${e}\\b`).test(sql))
 }
 
+function mostraAvvisi(v, reale, toccate) {
+  const lista = avvisi(v, reale, toccate)
+  if (!lista.length) return
+  di('Avviso, da guardare: oggetti o permessi in "public" che nessuna migrazione ha creato (non bloccano):')
+  mostraDiff(lista)
+}
+
 async function stato() {
   await lucchetto(conn)
   const H0 = await storico(conn)
   di(`PostgreSQL ${await leggi(conn, 'show server_version')} · permessi predefiniti: ${await modelloPredefinito(conn)}`)
-  const limiti = await esegui('psql', ['-XqtA', '-c', 'show lock_timeout'], { env: { ...ambientePg(conn), PGOPTIONS: `-c lock_timeout=${ATTESA_LOCK}` } })
-  if (limiti.out.trim() !== ATTESA_LOCK) di('Nota: il collegamento ignora i limiti di attesa; valgono quelli del database e il tempo massimo del workflow.')
   const p = piano({ file: elenco(), storico: H0, tabelleEsistono: await tabelleEsistono(conn), config: CONFIG })
   di(`Registrate nello storico: ${H0.map((h) => h.version).join(', ') || 'nessuna'}`)
   if (p.blocco && !H0.length) return di(`Da fare: ${p.blocco}.`)
@@ -339,6 +375,7 @@ async function stato() {
   const esiti = await modelloCorrispondente(p.H, p.P, reale, await estensioniEsterne(reale, p.H))
   const buono = await scegli(esiti)
   if (!buono) blocca(meno(esiti).blocco, meno(esiti).diff)
+  mostraAvvisi(buono.vergine, reale, new Set(chiaviDiverse(buono.vergine, buono.attesoHP)))
   di(`Il database è esattamente quello previsto dallo storico (permessi "${buono.modello}").`)
 }
 
@@ -352,10 +389,11 @@ async function riconcilia(opz) {
   const esiti = []
   for (const m of MODELLI) {
     const v = await vergine(m)
+    // Solo per proporre l'insieme: qui basta psql, molto più veloce. La prova finale usa la CLI.
     const catena = async (file, estensioni = []) => {
       const passi = []
       let prima = estensioni.length ? await costruisci(m, [], { estensioni }) : v
-      await costruisci(m, file.map((f) => [f]), { estensioni, dopoOgni: async ([f]) => { const dopo = await impronta(TEMP); passi.push({ file: f, prima, dopo }); prima = dopo } })
+      await costruisci(m, file.map((f) => [f]), { estensioni, conPsql: true, dopoOgni: async ([f]) => { const dopo = await impronta(TEMP); passi.push({ file: f, prima, dopo }); prima = dopo } })
       return classifica(passi, reale)
     }
     // Prima le rinviate (pg_cron cambia anche l'effetto di altre migrazioni), poi tutte le altre.
@@ -369,6 +407,7 @@ async function riconcilia(opz) {
       // Le chiavi delle migrazioni non provate devono essere come se non fossero mai passate.
       const altre = classi.length > V.length ? chiaviDiverse(atteso, await costruisci(m, [V, classi.map((c) => c.file).filter((f) => !V.includes(f))], { estensioni })) : []
       const toccate = new Set([...chiaviDiverse(v, atteso), ...altre])
+      Object.assign(e, { vergine: v, toccate })
       e.diff = [...differenze(atteso, reale, toccate), ...estranei(v, reale, toccate).map((chiave) => ({ chiave, tipo: 'estraneo' }))]
     } catch (x) {
       if (!(x instanceof Blocco)) throw x
@@ -385,6 +424,7 @@ async function riconcilia(opz) {
   for (const f of elenco().filter((x) => rinviata(x) && !e.classi.some((c) => c.file === x))) di(`| ${f} | rinviata, non presente |`)
   di()
   if (!buoni.length) blocca(e.V.length ? 'il database non coincide con nessuna ricostruzione: niente è stato registrato' : 'nessuna migrazione risulta applicata: niente da registrare', e.diff)
+  mostraAvvisi(e.vergine, reale, e.toccate)
   const fallite = await verificheFallite(conn, e.V)
   if (fallite.length) blocca('verifiche dei dati non superate: niente è stato registrato', fallite.map((chiave) => ({ chiave, tipo: 'fallita' })))
   const registrati = H0.map((h) => h.version)
@@ -411,8 +451,8 @@ async function applica(opz) {
   const p = piano({ file: elenco(), storico: H0, tabelleEsistono: await tabelleEsistono(conn), config: CONFIG })
   if (p.blocco) blocca(p.blocco)
   if (p.rinviate.length) di(`Rinviate (config.json): ${p.rinviate.join(', ')}`)
-  if (!p.P.length) return di('Il database è già aggiornato: niente da applicare.')
-  di(`Da applicare, in quest'ordine: ${p.P.join(', ')}${p.includeAll ? ' (fuori ordine, dichiarato)' : ''}`)
+  if (!p.P.length && !p.daVerificare) return di('Il database è già aggiornato: niente da applicare.')
+  if (p.P.length) di(`Da applicare, in quest'ordine: ${p.P.join(', ')}${p.includeAll ? ' (fuori ordine, dichiarato)' : ''}`)
   await avviaTemporaneo()
   const reale = await impronta(conn)
   const estensioni = await estensioniEsterne(reale, p.H)
@@ -421,9 +461,12 @@ async function applica(opz) {
     if (esiti.every((x) => x.blocco)) blocca(meno(esiti).blocco, meno(esiti).diff)
     return esiti
   })())
+  if (!p.P.length) return di('Il database è già aggiornato, confrontato per intero: niente da applicare.')
   const oggi = await modelloPredefinito(conn)
   if (oggi !== e.modello) blocca(`i permessi predefiniti del database sono "${oggi}", le tabelle esistenti seguono "${e.modello}": serve una decisione (docs/database/PIPELINE.md)`)
+  mostraAvvisi(e.vergine, reale, new Set(chiaviDiverse(e.vergine, e.attesoHP)))
   di(`Prova sul database temporaneo superata (permessi "${e.modello}"); il database vero è quello previsto.`)
+  if (p.includeAll) stessoRisultato(e.attesoHP, await costruisci(e.modello, [[...p.H, ...p.P].sort()], { estensioni }))
   const cambi = chiaviDiverse(e.attesoH, e.attesoHP)
   di(`Cambieranno ${cambi.length} proprietà, tutte e solo quelle previste dai file.`)
 
@@ -436,11 +479,15 @@ async function applica(opz) {
 
   const prima = await conteggi(conn)
   const r = await spingi(conn, tutte, { includeAll: p.includeAll })
-  // Si guarda sempre il database, non la risposta: la connessione può cadere dopo il commit.
+  // Si guarda sempre il database, non la risposta: se la CLI muore a metà il server può finire
+  // da solo e registrare la migrazione qualche secondo dopo.
+  if (r.errore) {
+    di(`Errore: ${r.errore}`)
+    await attendiQuiete(conn)
+  }
   const ora = (await storico(conn)).map((h) => h.version)
   const fatte = p.P.filter((f) => ora.includes(numero(f)))
   if (r.errore) {
-    di(`Errore: ${r.errore}`)
     blocca(`applicazione non completata. Applicate davvero: ${fatte.join(', ') || 'nessuna (storico invariato, la migrazione fallita è stata annullata per intero)'}`)
   }
   if (!stessaLista(ora, tutte.map(numero))) blocca(`lo storico non è quello atteso: ${ora.join(', ')}`)
@@ -456,7 +503,7 @@ async function applica(opz) {
 }
 
 // ---------- Avvio ----------
-const COMANDI = { controlla: ['base'], prova: ['base'], stato: [], riconcilia: ['registra'], applica: ['solo-prova'] }
+const COMANDI = { avvia: [], controlla: ['base'], prova: ['base'], stato: [], riconcilia: ['registra'], applica: ['solo-prova'] }
 async function main() {
   const [comando, ...resto] = process.argv.slice(2)
   if (!(comando in COMANDI)) blocca(`comando sconosciuto: usa ${Object.keys(COMANDI).join(', ')}`)
@@ -468,7 +515,7 @@ async function main() {
   }
   di(`## Database: ${[comando, ...Object.keys(opz).filter((k) => k !== 'base')].join(' ')}\n`)
   if (['stato', 'riconcilia', 'applica'].includes(comando)) apriTarget()
-  await { controlla, prova, stato, riconcilia, applica }[comando](opz)
+  await { avvia: avviaTemporaneo, controlla, prova, stato, riconcilia, applica }[comando](opz)
 }
 let codice = 0
 try {

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { candidate, classifica, conteggiCalati, connessione, controllaFile, controllaSql, controlloPrima, istruzioni, piano, ripulisci, stessaLista, toccaDati, varianti } from './logica.mjs'
 
-const config = { primaControllata: '0003', rinviate: { '0002': 'x' }, numeriRiservati: { '0005': 'x' }, fuoriOrdine: ['0005'] }
+const config = { primaControllata: '0003', rinviate: { '0002': 'x' }, numeriRiservati: { '0005': 'x' }, fuoriOrdine: ['0005'], maiApplicate: {} }
 const ok = (file, extra = {}) => controllaFile({ file, base: null, verifiche: [], config, ...extra })
 const catena = { '0001_a.sql': 'select 1', '0002_b.sql': 'select 1', '0003_c.sql': 'create table t(i int);' }
 
@@ -46,6 +46,7 @@ test('file: nomi, numeri, modifiche a quelli già su main', () => {
   const base = { base: catena, numeriBase: ['0001', '0002', '0003'] }
   assert.deepEqual(ok(sei, base), [])
   assert.match(ok({ ...catena, '0001_a.sql': 'select 2' }, base).join(), /non si può modificare/)
+  assert.deepEqual(ok({ ...catena, '0003_c.sql': 'create table t2(i int)' }, { ...base, config: { ...config, maiApplicate: { '0003': 'fallita' } } }), [])
   assert.match(ok({ '0001_a.sql': 'select 1', '0002_b2.sql': 'select 1', '0003_c.sql': catena['0003_c.sql'] }, base).join(), /cancellare o rinominare/)
   assert.deepEqual(ok({ ...sei, '0005_e.sql': 'create table e(i int)' }, { base: sei, numeriBase: ['0006'] }), [])
   assert.match(ok(sei, { ...base, numeriBase: ['0003', '0007'] }).join(), /più basso/)
@@ -76,8 +77,9 @@ test('piano: storico, rinviate, fuori ordine', () => {
   assert.match(p([]).blocco, /riconciliazione/)
   assert.deepEqual(p([], false).P, f.filter((x) => x !== '0002_b.sql'))
   assert.match(p(h('0001', '0099')).blocco, /0099/)
+  assert.equal(piano({ file: f, storico: h('0001'), tabelleEsistono: true, config: { ...config, maiApplicate: { '0001': 'x' } } }).daVerificare, true)
   assert.match(p([{ version: '0001', name: 'altro' }]).blocco, /altro/)
-  assert.deepEqual(p(h('0001', '0003')), { H: ['0001_a.sql', '0003_c.sql'], P: ['0004_d.sql', '0005_e.sql', '0006_f.sql'], rinviate: ['0002_b.sql'], includeAll: false })
+  assert.deepEqual(p(h('0001', '0003')), { H: ['0001_a.sql', '0003_c.sql'], P: ['0004_d.sql', '0005_e.sql', '0006_f.sql'], rinviate: ['0002_b.sql'], includeAll: false, daVerificare: false })
   assert.deepEqual(p(h('0001', '0002', '0003')).rinviate, [])
   assert.equal(p(h('0001', '0003', '0004', '0006')).includeAll, true)
   assert.match(p(h('0001', '0004')).blocco, /fuori ordine.*0003/)

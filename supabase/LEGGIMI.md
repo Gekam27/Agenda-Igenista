@@ -6,6 +6,9 @@ note, date degli appuntamenti né foto leggibili.
 
 ## Da fare una volta (Mario), circa 10 minuti
 
+(Le migrazioni del progetto già in uso le applica GitHub: `docs/database/PIPELINE.md`. I passi con il
+SQL Editor servono solo per un progetto nuovo.)
+
 1. Su <https://supabase.com> crea un progetto, regione **Central EU (Frankfurt)**.
    Il piano gratuito va bene per provare (si mette in pausa dopo una settimana senza
    uso); per l'uso vero conviene Pro, che ha anche i backup giornalieri.

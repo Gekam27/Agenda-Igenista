@@ -147,6 +147,8 @@ export function controllaFile({ file, base, numeriBase = [], verifiche, config }
   }
   if (base) {
     for (const [n, sql] of Object.entries(base)) {
+      // Fallita in produzione e quindi mai applicata: si può correggere (se era passata, applica() se ne accorge).
+      if (numero(n) in config.maiApplicate) continue
       if (!(n in file)) errori.push(`${n}: già su main, non si può cancellare o rinominare`)
       else if (file[n] !== sql) errori.push(`${n}: già su main, non si può modificare (scrivi una migrazione nuova)`)
     }
@@ -182,6 +184,11 @@ export function estranei(vergine, reale, toccate) {
   const nostri = new Set([...toccate].flatMap(relazioni))
   return Object.keys(reale).filter((k) => !(k in vergine) && !toccate.has(k) && relazioni(k).some((r) => nostri.has(r))).sort()
 }
+// Il resto di ciò che non viene dalle migrazioni si mostra soltanto: per esempio una vista su una
+// nostra tabella (salta le regole RLS) o permessi cambiati sullo schema.
+export const avvisi = (vergine, reale, toccate) =>
+  chiaviDiverse(vergine, reale).filter((k) => !toccate.has(k) && k in reale && /\bpublic\b|^illeggibile:/.test(k) && !/^predefiniti:/.test(k))
+    .map((chiave) => ({ chiave, tipo: 'non viene dalle migrazioni' }))
 const relazioni = (k) => k.match(/\b(public|storage|auth)\.[a-z_][a-z0-9_]*/g) ?? []
 
 // ---------- Riconciliazione ----------
@@ -235,7 +242,9 @@ export function piano({ file, storico, tabelleEsistono, config }) {
   const prima = P.filter((f) => f < ultima)
   const vietate = prima.filter((f) => !config.fuoriOrdine.includes(numero(f)))
   if (vietate.length) return { blocco: `fuori ordine e non dichiarate in config.json › fuoriOrdine: ${vietate.join(', ')}` }
-  return { H, P, rinviate, includeAll: prima.length > 0 }
+  // Un file corretto dopo un fallimento ma in realtà già applicato: serve il confronto completo.
+  const daVerificare = H.some((f) => numero(f) in config.maiApplicate)
+  return { H, P, rinviate, includeAll: prima.length > 0, daVerificare }
 }
 
 // Prima di applicare: il reale deve essere quello atteso da H su tutto ciò che H e P toccano.
