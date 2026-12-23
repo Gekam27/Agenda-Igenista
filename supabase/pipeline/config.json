@@ -1,0 +1,11 @@
+{
+  "primaControllata": "0015",
+  "rinviate": {
+    "0006": "sveglia del mattino: richiede i segreti nel Vault e la funzione pubblicata (supabase/LEGGIMI.md)"
+  },
+  "numeriRiservati": {
+    "0015": "In poltrona, PR 52: la 0016 può arrivare su main prima"
+  },
+  "fuoriOrdine": ["0015"],
+  "tabelleSenzaConteggio": ["poltrona_sessions", "poltrona_transfers", "poltrona_usage", "push_subscriptions"]
+}

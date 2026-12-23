@@ -9,34 +9,50 @@ permissions:
   contents: read
   pages: write
   id-token: write
-concurrency:
-  group: pages
-  cancel-in-progress: true
 jobs:
+  # Prima il database, poi l'app. Finché la variabile del repository
+  # MIGRAZIONI_AUTOMATICHE non vale "attive" questo lavoro si salta e l'app si pubblica
+  # come sempre: è anche l'interruttore per spegnere tutto (docs/database/PIPELINE.md).
+  database:
+    if: vars.MIGRAZIONI_AUTOMATICHE == 'attive' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/database.yml
+    with:
+      operazione: applica
+    secrets:
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
   deploy:
+    needs: database
+    # Mai pubblicare se il database è fallito o è stato interrotto.
+    if: ${{ !cancelled() && contains(fromJSON('["success", "skipped"]'), needs.database.result) }}
     runs-on: ubuntu-latest
+    # Solo qui, non su tutto il workflow: un push nuovo non deve fermare a metà una migrazione.
+    concurrency:
+      group: pages
+      cancel-in-progress: true
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url || steps.first.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
           path: dist
       # A volte GitHub non "vede" subito l'artefatto appena caricato ("No artifacts named
       # github-pages"): si riprova dopo una pausa invece di fallire e mandare l'email.
       - id: first
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
         continue-on-error: true
       - if: steps.first.outcome == 'failure'
         run: sleep 30
       - id: deployment
         if: steps.first.outcome == 'failure'
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
