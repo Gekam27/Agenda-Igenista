@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | App | PWA, Vite + React + TypeScript | un solo codice per iPhone e Android, niente store |
 | Navigazione | `HashRouter` | funziona su qualsiasi hosting statico, anche in sottocartella |
-| Dati | IndexedDB tramite Dexie, sul telefono | la v1 non ha server: nessun dato sanitario lascia il dispositivo |
+| Dati | IndexedDB tramite Dexie, sul telefono | il dispositivo è la fonte; il server è facoltativo e riceve solo testo cifrato |
 | Cifratura | Web Crypto AES-256-GCM, Argon2id (hash-wasm) | piano del thread sicurezza |
 | Offline | service worker (vite-plugin-pwa, `injectManifest`) | l'app si apre senza rete |
 | Font | self-hosted (@fontsource) | nessuna richiesta a terzi, CSP rigida possibile |
@@ -21,19 +21,21 @@ src/
     crypto/        primitive (crypto.ts) e cassaforte delle chiavi (vault.ts)
     types.ts       modello dati
   domain/          logica pura e testata: giornale, recap, omonimi, date, dati di esempio
+    chair/         motori di In poltrona (appunti, persistenza, revisione della nota)
   notifications/   quando e cosa notificare (schedule.ts), da dove leggere (sources.ts), client
   platform/        blocco automatico, archivio persistente
   sw/sw.ts         service worker: cache offline, notifiche periodiche, push
   theme/           tokens.css (del thread grafica) + base.css (componenti)
   ui/              componenti condivisi e hook
-  pages/           schermate
+  pages/           schermate (`chair/` per In poltrona)
+  share/           PDF, consensi, link cifrati, eliminazione del paziente
+  sync/            sincronizzazione cifrata (motore, Supabase, uscita dall'account)
 ```
 
 ## Livello dati
 
 Le schermate non toccano mai Dexie: chiamano `store.*` (vedi `DataStore`).
-Un backend cloud (es. Supabase in UE) sarà una nuova implementazione di
-`DataStore`, senza cambiare le schermate. `store.subscribe` notifica ogni
+La sincronizzazione lavora sotto questo livello (`src/sync/`), senza cambiare le schermate. `store.subscribe` notifica ogni
 modifica (anche tra schede via `BroadcastChannel`); l'hook `useQuery` rilegge.
 
 Modello: `Studio`, `TreatmentType`, `Patient`, `Appointment`, `Visit`,
@@ -80,9 +82,8 @@ worker gestisce già l'evento `push`).
 
 ## Tema
 
-`theme/tokens.css` è una copia dei token del design system
-(`/mnt/project-files/design/tokens.css`) più un blocco di alias usati da
-`base.css`. Il colore è riservato agli studi (slot `s1`, `s2`, `s3`, sempre con
+`theme/tokens.css` contiene i token del design Nordic Clinical (responsabile: Codex) più
+un blocco di alias usati da `base.css`. Il colore è riservato agli studi (slot `s1`, `s2`, `s3`, sempre con
 il numero: `StudioBadge`). Tema scuro automatico da `prefers-color-scheme` o
 `data-theme`.
 
@@ -97,7 +98,7 @@ il numero: `StudioBadge`). Tema scuro automatico da `prefers-color-scheme` o
 - `store.patients.remove` cancella paziente, appuntamenti, visite, foto, consensi e registro.
 - `domain/retention.ts`: schede senza attività da oltre 10 anni; `domain/informativa.ts`: testo
   dell'informativa (modello, da far rivedere) con versione.
-- Il link cifrato con scadenza arriverà con la sincronizzazione.
+- Link cifrato con scadenza: vedi sotto, "Link cifrato della scheda".
 
 ## Sincronizzazione cifrata (opzionale)
 
@@ -114,8 +115,9 @@ versione locale ha un'ora sempre successiva a quella che modifica (`nextStamp`).
 Invarianti, difetti corretti e rischi aperti: `docs/AFFIDABILITA-DATI.md`.
 Schema e istruzioni: `supabase/`.
 
-Nuove tabelle cifrate: aggiungerle a `PLAIN` in `dexieStore.ts` e al vincolo
-`tbl in (...)` in una nuova migrazione SQL, e chiamare `track()` nelle scritture.
+Nuove tabelle cifrate: aggiungerle a `PLAIN` in `dexieStore.ts` e chiamare `track()` nelle
+scritture. Dalla migrazione 0009 il server accetta tabelle nuove: non serve SQL.
+Numeri di versione Dexie e SQL già prenotati: `docs/PROJECT-STATUS.md`.
 
 ## Link cifrato della scheda
 

@@ -98,6 +98,10 @@ dati incoerenti recuperabili; **B** = raro o senza perdita.
 
 ## Rischi residui e decisioni architetturali aperte
 
+> **Aggiornamento:** elenco storico, scritto alla PR 37. Conflitti (P1), paziente cancellato con dati nuovi (P2),
+> file immutabili (P3), ripristino annullabile (P4) e protocollo minimo (P5) sono stati realizzati nelle PR 40-44.
+> L'orologio ibrido è stato scartato. I limiti ancora validi sono in [TECHNICAL-DEBT.md](TECHNICAL-DEBT.md).
+
 - **Ultima-modifica-vince per record intero**: due modifiche offline allo stesso record su due
   telefoni → una delle due si perde (quella con l'ora più vecchia). È la regola di progetto;
   un'unione per campo (o la conservazione della versione perdente come "conflitto") è una

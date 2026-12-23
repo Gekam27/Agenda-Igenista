@@ -5,6 +5,9 @@ vero non toccato. Le ipotesi sono verificate con test deterministici in
 `src/sync/consolidation.test.ts`. I difetti confermati ma non ancora corretti sono marcati
 `it.fails`: il test passa finché il difetto c'è, e va cambiato in `it` quando arriva la correzione.
 
+> **Stato:** documento storico. Le decisioni P1-P5 sono state approvate e sono online con le PR 40-44; restano utili le
+> motivazioni. Situazione attuale: [PROJECT-STATUS.md](PROJECT-STATUS.md).
+
 ## 1. Difetti confermati e già corretti
 
 | # | Gravità | Difetto | Correzione | Test |
