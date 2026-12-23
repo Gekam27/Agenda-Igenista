@@ -111,6 +111,8 @@ function VisitEditor({ draftName }: { draftName: string }) {
 
   const [form, setForm] = useState<Partial<Visit>>()
   const [showPerio, setShowPerio] = useState(false)
+  // Il titolo non cambia mentre si scrive, anche se il salvataggio automatico ha già creato la visita.
+  const [openedNew, setOpenedNew] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [autosaveError, setAutosaveError] = useState<string>()
   const [autosaved, setAutosaved] = useState(false)
@@ -146,9 +148,11 @@ function VisitEditor({ draftName }: { draftName: string }) {
       setClash(unsaved.clash)
       setGone(!!unsaved.gone)
       setDirty(true)
+      setOpenedNew(!unsaved.form.id)
       return put(unsaved.form)
     }
     if (!patient || (visitId && !existing)) return
+    setOpenedNew(!existing)
     base.current = existing ?? {
       patientId,
       appointmentId: appt?.id,
@@ -262,7 +266,8 @@ function VisitEditor({ draftName }: { draftName: string }) {
     const appt = saved.appointmentId ? await store.appointments.get(saved.appointmentId) : undefined
     if (appt?.patientId === patientId) await store.appointments.setStatus(appt.id, 'fatto')
     toast('Visita salvata')
-    navigate(-1)
+    // Se intanto si è già passati a un'altra pagina, non si torna indietro da lì.
+    if (alive.current) navigate(-1)
   })
 
   const remove = useAsyncAction(async () => {
@@ -308,7 +313,7 @@ function VisitEditor({ draftName }: { draftName: string }) {
       <PageHeader
         back={<button className="btn btn-ghost" onClick={back}><Icon name="back" size={18} /> Indietro</button>}
         eyebrow={patient ? nameAndBirth(patient) : ''}
-        title={form.id ? 'Visita' : 'Note della seduta'}
+        title={openedNew ? 'Note della seduta' : 'Visita'}
       />
       {last && (
         <div className="dashed stack-sm">

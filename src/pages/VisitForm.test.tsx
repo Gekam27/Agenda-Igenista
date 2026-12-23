@@ -84,6 +84,26 @@ describe('interruzioni', () => {
     expect(await S().visits.byPatient(pid)).toHaveLength(1)
   })
 
+  it('pagina cambiata mentre si salva: la visita è salvata e non si viene riportati indietro', async () => {
+    const a = await appt()
+    open(`/pazienti/${pid}/visita?appt=${a.id}`)
+    await write('x')
+    let go = () => {}
+    const real = S().appointments.setStatus
+    vi.spyOn(S().appointments, 'setStatus').mockImplementationOnce(async (id, st) => {
+      await new Promise<void>((r) => (go = r))
+      return real(id, st)
+    })
+    pressSave()
+    await settle()
+    expect(screen.getByRole('heading', { name: 'Note della seduta' })).toBeInTheDocument()
+    act(() => jump('/prima?altra'))
+    await act(async () => go())
+    await settle()
+    expect(screen.getByTestId('where').textContent).toBe('/prima?altra')
+    expect((await S().appointments.get(a.id))?.status).toBe('fatto')
+  })
+
   it('modulo aperto e non toccato: in background non si crea niente', async () => {
     open(`/pazienti/${pid}/visita`)
     await notes()
