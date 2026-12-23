@@ -2,7 +2,7 @@ import { chromium, expect, test, type BrowserContext, type Route } from '@playwr
 import { FakeTransferServer } from '../src/transfer/fakeRemote'
 import { TransferError } from '../src/transfer/types'
 import { FAKE_SUPABASE, fakeSupabase } from './fakeSupabase'
-import { go, setUpVault, watchErrors } from './helpers'
+import { go, loadDemo, setUpVault, watchErrors } from './helpers'
 
 /**
  * In poltrona, Fase 4 — trasferimento telefono → PC tra DUE PROCESSI Chromium separati (due browser indipendenti),
@@ -259,6 +259,90 @@ test('revoca dal telefono dopo l’abbinamento: il PC si azzera', async ({ brows
   await expect(pc.getByText('Il telefono ha chiuso il collegamento')).toBeVisible({ timeout: 15_000 })
   await expect(pc.getByTestId('codice')).toHaveCount(0)
   expect(poltrona.server.admin.transfers.size).toBe(0)
+  await pcBrowser.close()
+  await phoneCtx.close()
+})
+
+test('dalla seduta In poltrona: approvo la nota, Trasferisci al PC (modalità di test), il PC riceve solo la nota approvata', async ({ browser }, info) => {
+  test.setTimeout(180_000)
+  const cloud = fakeSupabase()
+  const poltrona = poltronaServer()
+  const base = info.project.use.baseURL!
+  const phoneCtx = await browser.newContext(info.project.use)
+  await cloud.attach(phoneCtx)
+  await poltrona.attach(phoneCtx)
+  const phone = await phoneCtx.newPage()
+  const phoneErrors = watchErrors(phone)
+  await setUpVault(phone)
+  await go(phone, '#/impostazioni#sincronizzazione')
+  await phone.getByRole('button', { name: 'Attiva la sincronizzazione' }).click()
+  const sheet = phone.getByRole('dialog')
+  await sheet.getByRole('button', { name: 'Non ho ancora un account' }).click()
+  await sheet.getByLabel('Email').fill(EMAIL)
+  await sheet.getByLabel(/Password del cloud/).fill(CLOUD_PW)
+  await sheet.getByRole('button', { name: 'Crea account' }).click()
+  await sheet.getByLabel('Codice').fill('123456')
+  await sheet.getByRole('button', { name: 'Conferma' }).click()
+  await expect(phone.getByText('Sincronizzazione attiva')).toBeVisible({ timeout: 30_000 })
+  await loadDemo(phone)
+  await phone.evaluate(() => localStorage.setItem('modalita-test', '1'))
+
+  // Seduta vera: un appunto clinico e uno "Solo personale", revisione, approvazione
+  await go(phone, '#/')
+  await phone.getByRole('link', { name: 'In poltrona' }).first().click()
+  await expect(phone.getByRole('button', { name: 'Esci dalla seduta' })).toBeVisible()
+  const write = async (text: string) => {
+    await phone.getByRole('button', { name: 'Scrivi', exact: true }).click()
+    const dlg = phone.getByRole('dialog', { name: 'Scrivi appunto' })
+    await dlg.getByRole('textbox', { name: 'Appunto' }).fill(text)
+    await phone.getByRole('button', { name: 'Salva appunto' }).click()
+    await expect(phone.locator('.sc-entry', { hasText: text })).toBeVisible()
+  }
+  await write('Placca 35%')
+  await write('Sensibilità al freddo settore inferiore')
+  await phone.getByRole('button', { name: 'Rivedi', exact: true }).click()
+  await phone.getByRole('button', { name: 'Confermo il dato' }).click() // placca proposta come campo strutturato
+  const verified = phone.getByRole('button', { name: 'Verificato' })
+  if (await verified.isVisible()) await verified.click()
+  await phone.getByRole('button', { name: 'Approvo la nota' }).click()
+  await expect(phone.locator('.sc-doc')).toContainText('Placca 35%')
+
+  // PC
+  const pcBrowser = await chromium.launch()
+  const pcCtx = await pcBrowser.newContext({ baseURL: base, locale: 'it-IT', serviceWorkers: 'block' })
+  await poltrona.attach(pcCtx)
+  const pc = await pcCtx.newPage()
+  const pcErrors = watchErrors(pc)
+  await pc.goto('./pc.html')
+  await pc.getByLabel(/Nome della postazione/).fill('Riunito 02')
+  await pc.getByRole('button', { name: 'Mostra il codice QR' }).click()
+  await pc.getByText('Non riesci a inquadrare?').click()
+  const invite = (await pc.getByTestId('invito').textContent())!.trim()
+
+  // TELEFONO: Documenti › Trasferisci al PC (design del laboratorio)
+  await phone.getByRole('button', { name: 'Trasferisci al PC' }).click()
+  await expect(phone.getByRole('heading', { name: 'Associa il computer' })).toBeVisible()
+  await phone.getByText('Non riesci a inquadrare?').click()
+  await phone.getByLabel(/Incolla l’invito/).fill(invite)
+  await phone.getByRole('button', { name: 'Usa l’invito' }).click()
+  await expect(phone.getByRole('heading', { name: 'Verifica il codice' })).toBeVisible()
+  const phoneCode = (await phone.getByTestId('xf-codice').textContent())!.replace(/\s/g, '')
+  await expect(pc.getByTestId('codice')).toBeVisible({ timeout: 15_000 })
+  expect((await pc.getByTestId('codice').textContent())!.replace(/\s/g, '')).toBe(phoneCode)
+  await phone.getByRole('button', { name: /Conferma postazione/ }).click()
+  await expect(phone.getByRole('heading', { name: 'Controlla la nota' })).toBeVisible()
+  await phone.getByRole('button', { name: /Invia nota/ }).click()
+  await expect(phone.getByRole('heading', { name: /Nota in attesa|Ritirata dal PC/ })).toBeVisible({ timeout: 15_000 })
+
+  await expect(pc.getByRole('button', { name: 'Mostra nota' })).toBeVisible({ timeout: 15_000 })
+  expect(await pc.content()).not.toContain('35%')
+  await pc.getByRole('button', { name: 'Mostra nota' }).click()
+  await expect(pc.getByText(/Placca 35%/)).toBeVisible()
+  await expect(phone.getByRole('heading', { name: 'Ritirata dal PC' })).toBeVisible({ timeout: 15_000 })
+  expect(poltrona.bodies.join('\n')).not.toContain('35%')
+
+  expect(phoneErrors).toEqual([])
+  expect(pcErrors).toEqual([])
   await pcBrowser.close()
   await phoneCtx.close()
 })

@@ -356,7 +356,7 @@ describe('QA4-K orologi non allineati', () => {
     const { inviteText } = await pc.start('PC indietro')
     const F = w.phone()
     await F.phone.pair(F.phone.parseQr(inviteText))
-    await w.until(() => last(states) === 'abbinato', 6_000)
+    await w.until(() => last(states) === 'abbinato') // stessa finestra degli altri test: con 6 s finti il carico della suite completa la faceva scadere
     expect(last(states)).toBe('abbinato')
     await w.timers.tick(api.T.SESSION_TTL_MS + 5_000)
     expect(['scaduta', 'revocata']).toContain(last(states))
