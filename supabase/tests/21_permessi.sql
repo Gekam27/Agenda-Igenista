@@ -8,9 +8,12 @@ begin
    where relnamespace = 'public'::regnamespace and relkind in ('r', 'p') and not relrowsecurity;
   if bad is not null then raise exception 'FALLITO: tabelle senza RLS: %', bad; end if;
 
-  select string_agg(distinct c.relname || ' (' || a.privilege_type || ')', ', ') into bad
-    from pg_class c, lateral aclexplode(c.relacl) a join pg_roles r on r.oid = a.grantee
-   where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'S') and r.rolname = 'anon';
+  -- Permesso effettivo: conta anche quello dato a PUBLIC o su una sola colonna.
+  select string_agg(c.relname || ' (' || t.p || ')', ', ') into bad
+    from pg_class c cross join (values ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE'), ('REFERENCES'), ('TRIGGER')) t (p)
+   where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm')
+     and case when t.p in ('SELECT', 'INSERT', 'UPDATE', 'REFERENCES') then has_any_column_privilege('anon', c.oid, t.p)
+              else has_table_privilege('anon', c.oid, t.p) end;
   if bad is not null then raise exception 'FALLITO: permessi concessi ad anon: %', bad; end if;
 
   select string_agg(distinct c.relname || ' (' || a.privilege_type || ')', ', ') into bad

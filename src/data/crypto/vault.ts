@@ -291,8 +291,14 @@ export class Vault {
   /** Millisecondi di attesa prima del prossimo tentativo (0 = si può provare). */
   async waitMs(): Promise<number> {
     const st = await this.storage.loadAttempts?.()
-    // Mai oltre l'attesa prevista per quegli errori: un orologio che era avanti non chiude fuori.
-    return st ? Math.min(Math.max(0, st.waitUntil - Date.now()), waitAfterFailures(st.failures)) : 0
+    if (!st) return 0
+    const left = Math.max(0, st.waitUntil - Date.now())
+    const allowed = waitAfterFailures(st.failures)
+    if (left <= allowed) return left
+    // Scritta con l'orologio avanti: si riparte dall'attesa prevista per quegli errori, e si
+    // salva, altrimenti resterebbe sempre la stessa e non scorrerebbe mai.
+    await this.storage.saveAttempts?.({ failures: st.failures, waitUntil: Date.now() + allowed })
+    return allowed
   }
 
   private async guarded<T>(attempt: () => Promise<T>): Promise<T> {

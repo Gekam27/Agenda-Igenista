@@ -53,12 +53,15 @@ Deno.serve(async (req) => {
       // Si segna PRIMA di mandare: se il database non lo permette non si manda niente,
       // altrimenti la stessa notifica ripartirebbe ogni 5 minuti per 3 ore.
       const { data: marked, error: markError } = await sb
-        .from('push_subscriptions').update({ last_sent: s.local_date }).eq('id', s.id).select('id')
-      if (markError || !marked?.length) {
+        .from('push_subscriptions').update({ last_sent: s.local_date }).eq('id', s.id)
+        // Due giri sovrapposti: la prende solo il primo.
+        .or(`last_sent.is.null,last_sent.lt.${s.local_date}`).select('id')
+      if (markError) {
         failed++
-        console.error('push non segnata', markError?.message ?? '')
+        console.error('push non segnata', markError.message)
         return
       }
+      if (!marked?.length) return
       try {
         await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, MESSAGE, {
           TTL: 3 * 60 * 60,
@@ -75,7 +78,8 @@ Deno.serve(async (req) => {
         } else {
           failed++
           // Non arrivata: si riprova al prossimo giro.
-          await sb.from('push_subscriptions').update({ last_sent: null }).eq('id', s.id)
+          const { error: undo } = await sb.from('push_subscriptions').update({ last_sent: null }).eq('id', s.id)
+          if (undo) console.error('push da rimandare non segnata', undo.message)
           console.error('push', status ?? '', (e as Error).message)
         }
       }

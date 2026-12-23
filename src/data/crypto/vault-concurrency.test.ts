@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { freshStore } from '../../test/helpers'
 import { createDexieStore } from '../dexieStore'
 import { WrongSecretError, type VaultRecord, type VaultStorage } from './vault'
@@ -54,6 +54,15 @@ describe('cassaforte: cambi contemporanei', () => {
     expect(wait).toBeGreaterThan(0)
     expect(wait).toBeLessThanOrEqual(30_000)
     await expect(store.vault.unlock(passphrase)).rejects.toThrow(/Troppi tentativi/)
+    // E l'attesa scorre davvero: passati 30 secondi si entra.
+    const later = Date.now() + 31_000
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(later)
+    try {
+      await store.vault.unlock(passphrase)
+    } finally {
+      clock.mockRestore()
+    }
+    expect(store.vault.unlocked).toBe(true)
   })
 })
 

@@ -19,8 +19,9 @@ revoke all on public.records, public.vaults, public.shared_cards, public.push_su
 grant select, insert, update, delete on public.records, public.vaults, public.shared_cards,
   public.push_subscriptions to authenticated;
 
--- Il server (funzioni edge): notifica del mattino e abbonamenti. Mai i record clinici
--- cifrati, le cassaforti o i link: non gli servono.
+-- Il server (funzioni edge): notifica del mattino e abbonamenti. Qui non riceve
+-- niente su record, cassaforti e link: non gli servono (nei progetti con i permessi vecchi li ha
+-- già da Supabase, e lì trova solo testo cifrato).
 grant select, update, delete on public.push_subscriptions to service_role;
 grant select, insert, update, delete on public.subscriptions, public.stripe_events to service_role;
 grant select, insert, update, delete on public.customer_invoices to service_role;

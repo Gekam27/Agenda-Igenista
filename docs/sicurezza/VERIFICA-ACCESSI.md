@@ -28,19 +28,29 @@ Supabase di produzione. Punto di partenza: `main` a `d02cc7e`.
 | 2 | `authenticated` poteva avere `TRUNCATE` su record, cassaforti e link: svuota la tabella senza guardare le regole per riga. Non è raggiungibile dall'API dell'app: difesa in più. | 0016 | `20`, `21_permessi.sql` |
 | 3 | Con i permessi nuovi (tutti i progetti dal 30/10/2026) l'app non può registrare la notifica del mattino, e il server non può segnarla come mandata: ripartirebbe ogni 5 minuti per 3 ore. | 0016 e funzione `giornale-mattino`: segna prima di mandare | `20_isolamento.sql` |
 | 4 | "Link revocato" anche quando non lo era: con sessione senza secondo fattore o di un altro account il database tocca zero righe senza dare errore. | la revoca controlla la riga toccata | `src/share/access.test.ts` |
-| 5 | Cancellando un paziente spariva il registro delle condivisioni: i suoi link ancora attivi non si potevano più revocare. | si revocano prima; se non si riesce, l'app lo dice e chiede | `src/share/access.test.ts` |
+| 5 | Cancellando un paziente spariva il registro delle condivisioni: i suoi link ancora attivi non si potevano più revocare. | si revocano prima; se non si riesce, l'app lo dice e chiede. Vale da «Privacy»; il pulsante «Cancella scheda» si collega dopo la PR 49, che riscrive quella pagina | `src/share/access.test.ts` |
 | 6 | "Accedi di nuovo" accettava un account diverso: sincronizzazione ferma, link e notifiche nell'account sbagliato. | account rifiutato, sessione tolta | `e2e/accessi-sync.spec.ts` |
-| 7 | "Cancella tutti i dati", e la chiusura del foglio dopo un collegamento rifiutato, lasciavano sul dispositivo la sessione del cloud. Scollegando restava attiva anche la notifica del mattino. | uscita completa (`src/sync/leave.ts`) | `e2e/accessi-sync.spec.ts` |
-| 8 | Frase segreta, chiave di recupero e passkey cambiate quasi insieme in due schede: l'ultima annullava l'altra (chiave su carta che non apre, passkey tolta che torna). Se intanto l'agenda veniva sostituita, la cassaforte nuova era sovrascritta. | si salvano solo i campi cambiati, sulla versione attuale | `vault-concurrency.test.ts` |
-| 9 | Errori fatti con l'orologio avanti: attesa anche di anni prima di poter riprovare. | mai oltre l'attesa prevista | `vault-concurrency.test.ts` |
+| 7 | "Cancella tutti i dati", e la chiusura del foglio con un accesso rifiutato o a metà, lasciavano sul dispositivo la sessione del cloud. Scollegando restava attiva anche la notifica del mattino. | uscita completa (`src/sync/leave.ts`); con la rete ferma aspetta pochi secondi, poi cancella lo stesso | `e2e/accessi-sync.spec.ts`, `src/share/access.test.ts` |
+| 8 | Frase segreta, chiave di recupero e passkey cambiate quasi insieme in due schede: l'ultima annullava l'altra (chiave su carta che non apre, passkey tolta che torna). Se intanto l'agenda veniva sostituita, la cassaforte nuova era sovrascritta. | si rilegge la cassaforte subito prima di salvare e si cambiano solo quei campi | `vault-concurrency.test.ts` |
+| 9 | Errori fatti con l'orologio avanti: attesa anche di anni prima di poter riprovare. | l'attesa riparte da quella prevista e scorre | `vault-concurrency.test.ts` |
 
 Il thread **backup e ripristino** corregge nella sua PR: chiave "apri senza frase" copiata nelle
 istantanee, blocco e attese annullati da un ripristino, scheda rimasta aperta con la chiave di un'altra
 agenda. Ha ricevuto anche due punti trovati leggendo il codice: scelta del blocco persa collegando
 un'altra agenda, blocco attivato in una scheda ma non nelle altre.
 
+## Revisione indipendente
+
+Un secondo agente ha cercato errori nelle correzioni. Nessun modo di leggere i dati di un altro account.
+Ha trovato che la prima versione dei punti 7 e 9 non bastava (con la rete ferma «Cancella tutti i dati»
+restava in attesa; l'attesa per l'orologio non scorreva), più casi minori: accessi lasciati a metà, link
+non mandato e non revocato che spariva dal registro, prove troppo permissive. Corretti con una prova dove possibile.
+
 ## Limiti noti, non corretti
 
+- **Due schede, stesso istante**: tra la rilettura della cassaforte e il salvataggio (difetto 8) passano
+  pochi millisecondi. Per chiudere anche quelli serve una transazione unica in `dexieStore.ts`, che ora
+  sta cambiando il thread backup.
 - **Due dispositivi senza rete** cambiano uno la frase e l'altro la chiave di recupero: vince la
   cassaforte più recente e l'altro cambio si perde (difetto 8, ma tra dispositivi). Tocca le regole di
   sincronizzazione. Fino ad allora: dopo aver cambiato la chiave di recupero, sincronizzare subito.

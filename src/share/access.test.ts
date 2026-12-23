@@ -20,6 +20,8 @@ let calls: string[]
 /** Righe che l'aggiornamento di shared_cards tocca davvero. */
 let touched: { id: string }[]
 let offline: boolean
+/** Rete ferma: la richiesta parte e non risponde mai. */
+let stalled: (url: string) => boolean
 
 beforeEach(() => {
   vi.resetModules()
@@ -29,9 +31,11 @@ beforeEach(() => {
   calls = []
   touched = []
   offline = false
+  stalled = () => false
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input)
     calls.push(`${init?.method ?? 'GET'} ${url}`)
+    if (stalled(url)) return new Promise<Response>(() => undefined)
     if (offline) throw new TypeError('Failed to fetch')
     if (url.includes('/logout')) return new Response(null, { status: 204 })
     if (url.includes('/shared_cards')) {
@@ -76,6 +80,42 @@ describe('uscita dal cloud', () => {
     expect(localStorage.getItem(KEY)).toBeNull()
     expect(await currentSession()).toBeNull()
   })
+  it('rete ferma: non resta ad aspettare, e la sessione sparisce', async () => {
+    login('aal2')
+    const { signOut } = await import('../sync/cloud')
+    stalled = () => true
+    const start = Date.now()
+    await signOut()
+    expect(Date.now() - start).toBeLessThan(4500)
+    expect(localStorage.getItem(KEY)).toBeNull()
+  }, 10_000)
+  it('rete ferma e accesso scaduto: sparisce lo stesso', async () => {
+    const s = session('aal2')
+    localStorage.setItem(KEY, JSON.stringify({ ...s, expires_at: 1, expires_in: 0 }))
+    stalled = () => true
+    const { signOut } = await import('../sync/cloud')
+    await signOut()
+    expect(localStorage.getItem(KEY)).toBeNull()
+  }, 10_000)
+  it('foglio di accesso chiuso su un dispositivo non collegato: la sessione non resta', async () => {
+    login('aal1')
+    const { dropUnlinkedSession } = await import('../sync/leave')
+    await dropUnlinkedSession()
+    expect(localStorage.getItem(KEY)).toBeNull()
+  })
+  it('foglio di accesso chiuso su un dispositivo collegato: resta solo il suo account', async () => {
+    const { store } = await import('../data')
+    const { dropUnlinkedSession } = await import('../sync/leave')
+    const meta = (userId: string) => store.db.table('syncMeta').put({ id: 'sync', userId, cursor: 0 })
+    login('aal1')
+    await meta(USER)
+    await dropUnlinkedSession()
+    expect(localStorage.getItem(KEY)).not.toBeNull()
+    await meta('un-altro')
+    await dropUnlinkedSession()
+    expect(localStorage.getItem(KEY)).toBeNull()
+    await store.db.table('syncMeta').clear()
+  })
 })
 
 describe('cancellazione di un paziente con link ancora attivi', () => {
@@ -114,4 +154,16 @@ describe('cancellazione di un paziente con link ancora attivi', () => {
     expect(await deletePatient(store, p.id, () => true)).toBe(true)
     expect(await store.patients.get(p.id)).toBeUndefined()
   })
+  it('rinuncia dopo una revoca riuscita a metà: il registro segna quella riuscita', async () => {
+    login('aal2')
+    touched = [{ id: 'attivo' }]
+    const { store, p } = await setup()
+    await store.shares.add(share({ patientId: p.id, linkId: 'fermo' }) as never)
+    stalled = (url) => url.includes('eq.fermo')
+    const { deletePatient } = await import('./deletePatient')
+    expect(await deletePatient(store, p.id, () => false)).toBe(false)
+    const log = await store.shares.byPatient(p.id)
+    expect(log.find((s) => s.linkId === 'attivo')?.linkRevokedAt).toBeTruthy()
+    expect(log.find((s) => s.linkId === 'fermo')?.linkRevokedAt).toBeUndefined()
+  }, 20_000)
 })

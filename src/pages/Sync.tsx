@@ -12,7 +12,7 @@ import {
   verifyTotp,
   type AuthStep,
 } from '../sync/cloud'
-import { leaveAccount } from '../sync/leave'
+import { dropUnlinkedSession, leaveAccount } from '../sync/leave'
 import { NoCloudDataError } from '../sync/engine'
 import { onSyncStatus, resolveRestore, syncEngine, syncNow, syncStatus, type SyncStatus } from '../sync'
 import { Sheet, useToast } from '../ui/Feedback'
@@ -209,7 +209,7 @@ export function SyncSection() {
       )}
       {sheet === 'link' && <LinkSheet onClose={() => setSheet(undefined)} />}
       {sheet === 'relogin' && (
-        <Sheet title="Accedi al cloud" onClose={() => setSheet(undefined)}>
+        <Sheet title="Accedi al cloud" onClose={() => { setSheet(undefined); void dropUnlinkedSession() }}>
           <CloudLogin allowSignUp={false} onDone={async (email) => {
             // Solo l'account a cui è collegato questo dispositivo: un altro lascerebbe la
             // sincronizzazione bloccata, e link e notifiche finirebbero nell'account sbagliato.
@@ -234,8 +234,8 @@ function LinkSheet({ onClose }: { onClose: () => void }) {
     await syncEngine.adoptRemoteVault(await supabaseRemote(), conflict?.email)
     // Il dispositivo ora è bloccato: si entra con la frase segreta dell'account.
   })
-  // Collegamento rifiutato: comunque si chiuda, la sessione di quell'account non resta qui.
-  const giveUp = async () => { await signOut(); onClose() }
+  // Comunque si chiuda, se il dispositivo non è collegato la sessione di quell'account non resta qui.
+  const giveUp = async () => { await dropUnlinkedSession(); onClose() }
   if (conflict)
     return (
       <Sheet title="Su questo account c'è già un'agenda" onClose={giveUp}>
@@ -258,7 +258,7 @@ function LinkSheet({ onClose }: { onClose: () => void }) {
       </Sheet>
     )
   return (
-    <Sheet title="Attiva la sincronizzazione" onClose={onClose}>
+    <Sheet title="Attiva la sincronizzazione" onClose={giveUp}>
       <CloudLogin
         onDone={async (email) => {
           const res = await syncEngine.link(await supabaseRemote(), email)
@@ -276,7 +276,8 @@ function LinkSheet({ onClose }: { onClose: () => void }) {
 }
 
 /** Dal primo avvio: "uso già l'app su un altro dispositivo". */
-export function JoinFromCloud({ onCancel, onDone }: { onCancel: () => void; onDone: () => void }) {
+export function JoinFromCloud({ onCancel: back, onDone }: { onCancel: () => void; onDone: () => void }) {
+  const onCancel = () => { void dropUnlinkedSession(); back() }
   const [empty, setEmpty] = useState(false)
   if (empty)
     return (
