@@ -23,6 +23,9 @@ apre la PR la scorre prima e segnala nella descrizione i punti che tocca.
 - [ ] Test che un utente di un'altra organizzazione **non** legga né scriva.
 - [ ] Funzioni `security definer` con `set search_path = ''` e controllo
       esplicito del chiamante.
+- [ ] Permessi scritti per esteso (tabelle anche per `service_role`; `revoke` delle funzioni da `public`,
+      `anon` **e** `authenticated`), senza contare su quelli predefiniti di Supabase. Una funzione
+      `security definer` nuova va aggiunta all'elenco in `supabase/tests/21_permessi.sql`.
 - [ ] Service role key solo nelle edge function, mai nel client né in `.env`
       committato.
 - [ ] Edge function: validano l'input (dimensioni, tipi), controllano il JWT,

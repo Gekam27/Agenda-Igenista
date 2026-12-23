@@ -4,8 +4,11 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { store } from '../data'
 import { PHOTO_KINDS, type Photo, type PhotoKind } from '../data/types'
 import { capitalize, formatDate, formatMonth, formatShort, fromISODate, today } from '../domain/dates'
-import { currentConsent } from '../domain/informativa'
-import { fullName } from '../domain/patients'
+import { latestConsent, refusedPurposes, revokedSince } from '../domain/informativa'
+import { savePatientEdit } from '../data/rebase'
+import { fullName, nameAndBirth } from '../domain/patients'
+import { linksToClose, sentShares } from '../share/consentLinks'
+import { deletePatient } from '../share/deletePatient'
 import { lastSession, recallDue, recallMonthsFor, telLink } from '../domain/recalls'
 import { Avatar } from '../ui/Avatar'
 import { PageHeader, Sheet, useToast } from '../ui/Feedback'
@@ -382,7 +385,7 @@ function RecordView({ id }: { id: string }) {
         <PhotoSection patientId={id} photos={photos} profilePhotoId={patient.profilePhotoId} />
       </div>
       <div tabIndex={-1} id="np-privacy">
-        <PrivacySection patientId={id} name={fullName(patient)} />
+        <PrivacySection patientId={id} name={nameAndBirth(patient)} />
       </div>
       {dialog && (
         <Sheet
@@ -472,14 +475,15 @@ function PrivacySection({ patientId, name }: { patientId: string; name: string }
   const navigate = useNavigate()
   const toast = useToast()
   const { data } = useQuery(async () => {
-    const [consents, shares] = await Promise.all([
+    const [consents, shares, refused] = await Promise.all([
       store.consents.byPatient(patientId),
       store.shares.byPatient(patientId),
+      linksToClose(store, patientId),
     ])
-    return { consent: currentConsent(consents), shares }
+    return { consent: latestConsent(consents), revokedAt: revokedSince(consents, 'tutto'), no: refusedPurposes(consents), shares: sentShares(shares), refused: refused.length }
   }, [patientId])
   if (!data) return null
-  const { consent, shares } = data
+  const { consent, revokedAt, no, shares, refused } = data
   return (
     <section className="box">
       <p className="eyebrow">Condivisione e privacy</p>
@@ -492,13 +496,21 @@ function PrivacySection({ patientId, name }: { patientId: string; name: string }
         style={{ color: 'var(--color-text)', minHeight: 44 }}
       >
         <span className="small">
-          {consent
-            ? `Consenso firmato il ${formatShort(consent.date)} ${consent.date.slice(0, 4)}${consent.choices.condivisione ? '' : ' · niente condivisione'}`
-            : 'Consenso privacy da far firmare'}
+          {!consent
+            ? 'Consenso privacy da far firmare'
+            : revokedAt
+              ? `Consenso revocato il ${formatDate(revokedAt.slice(0, 10))}`
+              : `Consenso firmato il ${formatShort(consent.date)} ${consent.date.slice(0, 4)}${no ? ` · ${no}` : ''}`}
         </span>
         {!consent && <span className="chip chip-critical">Manca</span>}
         <Icon name="next" size={18} />
       </Link>
+      {refused > 0 && (
+        <p className="callout callout-danger small">
+          {refused === 1 ? 'Un link già mandato è ancora aperto' : `${refused} link già mandati sono ancora aperti`}, ma il paziente
+          non lo permette più. Si chiude da solo appena c’è il collegamento al cloud.
+        </p>
+      )}
       {shares.length > 0 && (
         <p className="muted small">
           Condivisa {shares.length === 1 ? '1 volta' : `${shares.length} volte`}, l’ultima il{' '}
@@ -515,9 +527,13 @@ function PrivacySection({ patientId, name }: { patientId: string; name: string }
             )
           )
             return
-          await store.patients.remove(patientId)
-          toast('Scheda cancellata')
-          navigate('/pazienti', { replace: true })
+          try {
+            if (!(await deletePatient(store, patientId, (m) => confirm(m)))) return
+            toast('Scheda cancellata')
+            navigate('/pazienti', { replace: true })
+          } catch (e) {
+            toast(e instanceof Error ? e.message : 'Scheda non cancellata: riprova')
+          }
         }}
       >
         <Icon name="trash" size={16} /> Cancella scheda
@@ -554,10 +570,19 @@ function ProfilePhoto({ patientId }: { patientId: string }) {
   const toast = useToast()
   const onFile = async (f?: File) => {
     if (!f || !patient) return
-    const { image, thumb } = await prepareImage(f)
-    const ph = await store.photos.add({ patientId, kind: 'profilo', date: today(), image, thumb })
-    await store.patients.save({ ...patient, profilePhotoId: ph.id })
-    toast('Foto profilo aggiornata')
+    try {
+      const { image, thumb } = await prepareImage(f)
+      const ph = await store.photos.add({ patientId, kind: 'profilo', date: today(), image, thumb })
+      try {
+        await savePatientEdit(store, { ...patient, profilePhotoId: ph.id }, patient)
+      } catch (e) {
+        await store.photos.remove(ph.id)
+        throw e
+      }
+      toast('Foto profilo aggiornata')
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Errore con la foto')
+    }
   }
   return (
     <>
@@ -589,7 +614,11 @@ function ProfilePhoto({ patientId }: { patientId: string }) {
         accept="image/*"
         capture="user"
         hidden
-        onChange={(e) => onFile(e.target.files?.[0])}
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          e.target.value = ''
+          onFile(f)
+        }}
       />
     </>
   )
@@ -615,18 +644,23 @@ function PhotoSection({
   const save = async () => {
     if (!pending?.length) return
     setBusy(true)
-    try {
-      for (const f of pending) {
+    // Una foto che non si legge non blocca le altre; da riprovare restano solo quelle non salvate (niente doppioni).
+    const failed: File[] = []
+    let reason = ''
+    for (const f of pending) {
+      try {
         const { image, thumb } = await prepareImage(f)
         await store.photos.add({ patientId, kind, date: today(), image, thumb })
+      } catch (e) {
+        failed.push(f)
+        reason = e instanceof Error ? e.message : 'Errore con la foto'
       }
-      toast(pending.length === 1 ? 'Foto aggiunta' : `${pending.length} foto aggiunte`)
-      setPending(undefined)
-    } catch (e) {
-      toast(e instanceof Error ? e.message : 'Errore con la foto')
-    } finally {
-      setBusy(false)
     }
+    const added = pending.length - failed.length
+    const done = added === 1 ? 'Foto aggiunta' : `${added} foto aggiunte`
+    toast(!failed.length ? done : `${added ? `${done}, ${failed.length} no. ` : ''}${reason}`)
+    setPending(failed.length ? failed : undefined)
+    setBusy(false)
   }
   const pick = () => input.current?.click()
   const list = photos.filter((p) => p.id !== profilePhotoId)
@@ -739,6 +773,7 @@ function PhotoTile({ photo, onOpen }: { photo: Photo; onOpen: () => void }) {
 
 function PhotoViewer({ photo, onClose }: { photo: Photo; onClose: () => void }) {
   const url = useObjectUrl(() => store.photos.image(photo.id), [photo.id])
+  const { data: available, error: unreadable } = useQuery(async () => !!(await store.photos.image(photo.id)), [photo.id])
   const [edit, setEdit] = useState(false)
   const [caption, setCaption] = useState(photo.caption ?? '')
   const [kind, setKind] = useState(photo.kind)
@@ -757,6 +792,7 @@ function PhotoViewer({ photo, onClose }: { photo: Photo; onClose: () => void }) 
         </button>
       </div>
       {url && <img src={url} alt={photo.caption || KIND_LABEL[photo.kind]} />}
+      {(available === false || !!unreadable) && <p role="alert">Questa foto non è disponibile su questo dispositivo.</p>}
       {edit && (
         <Sheet title="Modifica foto" onClose={() => setEdit(false)}>
           <label className="field">
@@ -793,8 +829,12 @@ function PhotoViewer({ photo, onClose }: { photo: Photo; onClose: () => void }) 
             <button
               className="btn btn-primary"
               onClick={async () => {
-                await store.photos.update({ ...photo, caption: caption.trim() || undefined, kind })
-                toast('Foto aggiornata')
+                try {
+                  await store.photos.update({ ...photo, caption: caption.trim() || undefined, kind })
+                  toast('Foto aggiornata')
+                } catch (e) {
+                  toast(e instanceof Error ? e.message : 'Foto non aggiornata')
+                }
                 setEdit(false)
                 onClose()
               }}

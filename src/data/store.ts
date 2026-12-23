@@ -25,6 +25,11 @@ import type { ChairLocalStore } from './chairLocal'
 /** Dati per creare o aggiornare un record: id/createdAt/updatedAt li gestisce lo store. */
 export type Draft<T extends { id: string }> = Omit<T, 'id' | 'createdAt' | 'updatedAt'> & {
   id?: string
+  /**
+   * updatedAt del record da cui è partito il modulo (basta `{ ...record }`). Se intanto il record è
+   * cambiato altrove, la versione sovrascritta si conserva come conflitto invece di sparire.
+   */
+  updatedAt?: string
 }
 
 /**
@@ -70,8 +75,10 @@ export interface DataStore {
     /**
      * Cancella per sempre il paziente e tutto ciò che lo riguarda
      * (appuntamenti, visite, foto, consensi, registro delle condivisioni).
+     * Con `known` (versioni della scheda viste e scartate, vedi conflicts.resolve) toglie ciò che resta di un
+     * paziente la cui scheda è già stata cancellata: se intanto la scheda è tornata non fa niente e dà errore.
      */
-    remove(id: string): Promise<void>
+    remove(id: string, known?: string[]): Promise<void>
   }
   appointments: {
     get(id: string): Promise<Appointment | undefined>
@@ -90,6 +97,7 @@ export interface DataStore {
     byPatient(patientId: string): Promise<Visit[]>
     /** Ultima visita di un paziente prima di una data (esclusa). */
     lastBefore(patientId: string, date: ISODate): Promise<Visit | undefined>
+    /** La visita dell'appuntamento, solo se è del paziente attuale dell'appuntamento. */
     byAppointment(appointmentId: string): Promise<Visit | undefined>
     /** Date e collegamenti delle visite fino a `to`, senza contenuto clinico: veloce anche su tutto lo storico. */
     dates(to: ISODate): Promise<VisitDates[]>

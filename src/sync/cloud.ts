@@ -8,22 +8,29 @@
  * sono le regole RLS e la cifratura lato client).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { within } from './within'
 import { SYNC_PROTOCOL, type RemoteRecord, type SyncRemote } from './engine'
 
 export const SUPABASE_URL: string = import.meta.env.VITE_SUPABASE_URL ?? ''
 export const SUPABASE_ANON_KEY: string = import.meta.env.VITE_SUPABASE_ANON_KEY ?? ''
 export const cloudConfigured = () => !!(SUPABASE_URL && SUPABASE_ANON_KEY)
 
+const SESSION_KEY = 'agenda-sync-auth'
+
 let clientP: Promise<SupabaseClient> | null = null
 export function client(): Promise<SupabaseClient> {
   if (!cloudConfigured()) return Promise.reject(new Error('Sincronizzazione non configurata in questa versione.'))
   clientP ??= import('@supabase/supabase-js').then(({ createClient }) =>
     createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-      auth: { storageKey: 'agenda-sync-auth', persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
+      auth: { storageKey: SESSION_KEY, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
     }),
   )
   return clientP
 }
+
+/** Rete assente: ogni browser lo dice a modo suo (Safari su iPhone: "Load failed"). */
+export const isNetworkMessage = (m: string) =>
+  /fetch|network|load failed|connection (was|appears)|could not connect|timed out/i.test(m)
 
 function fail(error: { message: string } | null, fallback?: string): void {
   if (!error) return
@@ -34,7 +41,7 @@ function fail(error: { message: string } | null, fallback?: string): void {
     throw new Error("Le iscrizioni sono chiuse: l'account si crea dal pannello di Supabase. Se ce l'hai già, accedi.")
   if (/already registered/i.test(m)) throw new Error('Esiste già un account con questa email: accedi.')
   if (/invalid totp|code.*(invalid|expired)/i.test(m)) throw new Error('Codice non valido o scaduto.')
-  if (/fetch|network/i.test(m)) throw new Error('Nessuna connessione con il cloud.')
+  if (isNetworkMessage(m)) throw new Error('Nessuna connessione con il cloud.')
   if (/aggiorna_app|Aggiorna l'app/i.test(m)) throw new Error("Aggiorna l'app per continuare a sincronizzare: questa versione è troppo vecchia. Le modifiche restano su questo telefono.")
   throw new Error(m)
 }
@@ -100,17 +107,31 @@ export async function verifyTotp(code: string, factorId?: string): Promise<void>
 export async function currentSession(): Promise<CloudSession | null> {
   if (!cloudConfigured()) return null
   const sb = await client()
-  const { data } = await sb.auth.getSession()
+  const { data, error } = await sb.auth.getSession()
+  // Accesso scaduto e rinnovo non riuscito per la rete: non è "accedi di nuovo", si riprova.
+  if (error && (error.name === 'AuthRetryableFetchError' || isNetworkMessage(error.message))) throw new Error('Nessuna connessione con il cloud.')
   const s = data.session
   if (!s) return null
   if ((await nextStep(sb)) !== 'ok') return null
   return { userId: s.user.id, email: s.user.email }
 }
 
+/** Id dell'account presente su questo dispositivo, anche se manca ancora il secondo fattore. */
+export async function signedInUser(): Promise<string | undefined> {
+  if (!cloudConfigured()) return undefined
+  const { data } = await (await client()).auth.getSession()
+  return data.session?.user.id
+}
+
+/**
+ * Toglie la sessione da questo dispositivo. Con la rete ferma non si resta ad aspettare la
+ * risposta del server: dopo 3 secondi la sessione si toglie a mano.
+ */
 export async function signOut(): Promise<void> {
   if (!cloudConfigured()) return
-  const sb = await client()
-  await sb.auth.signOut({ scope: 'local' })
+  const out = client().then((sb) => sb.auth.signOut({ scope: 'local' }))
+  const done = await within(3000, out.then(() => true, () => false))
+  if (!done) (globalThis as { localStorage?: { removeItem(k: string): void } }).localStorage?.removeItem(SESSION_KEY)
 }
 
 /** Adattatore verso le tabelle `vaults`, `records` e il bucket `photos`. */
