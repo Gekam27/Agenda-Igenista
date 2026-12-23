@@ -315,7 +315,7 @@ function PaymentSheet({ initial, studios, onClose }: { initial: Partial<Payment>
           <span>Note</span>
           <input className="input" value={f.notes ?? ''} onChange={(e) => upd({ notes: e.target.value })} />
         </label>
-        {(save.error || remove.error) && <p className="error-text">{save.error || remove.error}</p>}
+        {(save.error || remove.error) && <p role="alert" className="error-text">{save.error || remove.error}</p>}
         <div className="form-actions">
           {f.id && <button type="button" className="btn btn-danger" onClick={() => remove.run()} disabled={remove.busy}>Elimina</button>}
           <button className="btn btn-primary" disabled={save.busy}>Salva</button>
@@ -478,7 +478,7 @@ function EcmSheet({ edit, setEdit }: { edit: Partial<EcmCourse> & { creditsText?
           <span>Note</span>
           <input className="input" value={edit.notes ?? ''} onChange={(e) => upd({ notes: e.target.value })} />
         </label>
-        {(save.error || remove.error) && <p className="error-text">{save.error || remove.error}</p>}
+        {(save.error || remove.error) && <p role="alert" className="error-text">{save.error || remove.error}</p>}
         <div className="form-actions">
           {edit.id && <button type="button" className="btn btn-danger" onClick={() => remove.run()}>Elimina</button>}
           <button className="btn btn-primary" disabled={save.busy}>Salva</button>
@@ -517,7 +517,7 @@ function EcmConfigSheet({ start, target, onClose }: { start: number; target: num
           Triennio in corso: {DEFAULT_ECM_START}–{DEFAULT_ECM_START + 2}, {DEFAULT_ECM_TARGET} crediti. Se hai esoneri o riduzioni, metti qui il tuo numero
           (lo trovi nel tuo profilo su Co.Ge.A.P.S.).
         </p>
-        {save.error && <p className="error-text">{save.error}</p>}
+        {save.error && <p role="alert" className="error-text">{save.error}</p>}
         <div className="form-actions"><button className="btn btn-primary" disabled={save.busy}>Salva</button></div>
       </form>
     </Sheet>
@@ -673,7 +673,7 @@ function DeadlineSheet({ edit, setEdit }: { edit: Partial<Deadline> & { amountTe
             Riapri (non è ancora fatta)
           </label>
         )}
-        {(save.error || remove.error) && <p className="error-text">{save.error || remove.error}</p>}
+        {(save.error || remove.error) && <p role="alert" className="error-text">{save.error || remove.error}</p>}
         <div className="form-actions">
           {edit.id && <button type="button" className="btn btn-danger" onClick={() => remove.run()}>Elimina</button>}
           <button className="btn btn-primary" disabled={save.busy}>Salva</button>
@@ -704,7 +704,7 @@ function DocOpenButton({ id, label = 'Apri' }: { id: string; label?: string }) {
       <button type="button" className="btn" onClick={() => open.run()} disabled={open.busy}>
         <Icon name="pdf" size={18} /> {label}
       </button>
-      {open.error && <p className="error-text">{open.error}</p>}
+      {open.error && <p role="alert" className="error-text">{open.error}</p>}
     </>
   )
 }
@@ -836,7 +836,7 @@ function DocSheet({ edit, setEdit }: { edit: Partial<WorkDoc> & { file?: File };
           <span>Note</span>
           <input className="input" value={edit.notes ?? ''} onChange={(e) => upd({ notes: e.target.value })} />
         </label>
-        {(save.error || remove.error) && <p className="error-text">{save.error || remove.error}</p>}
+        {(save.error || remove.error) && <p role="alert" className="error-text">{save.error || remove.error}</p>}
         <div className="form-actions">
           {edit.id && <button type="button" className="btn btn-danger" onClick={() => remove.run()}>Elimina</button>}
           <button className="btn btn-primary" disabled={save.busy}>Salva</button>

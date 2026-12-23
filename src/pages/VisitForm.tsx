@@ -169,7 +169,7 @@ export function VisitForm() {
             {[3, 4, 6, 12].map((m) => {
               const v = recallIn(form.date ?? today(), m)
               return (
-                <button key={m} type="button" className={`btn ${form.nextRecall === v ? 'btn-dark' : ''}`} onClick={() => upd({ nextRecall: form.nextRecall === v ? undefined : v })}>
+                <button key={m} type="button" aria-pressed={form.nextRecall === v} className={`btn ${form.nextRecall === v ? 'btn-dark' : ''}`} onClick={() => upd({ nextRecall: form.nextRecall === v ? undefined : v })}>
                   {m} mesi
                 </button>
               )
@@ -177,7 +177,7 @@ export function VisitForm() {
           </div>
           <input className="input" type="month" value={form.nextRecall ?? ''} onChange={(e) => upd({ nextRecall: e.target.value || undefined })} aria-label="Mese del prossimo richiamo" />
         </div>
-        {save.error && <p className="error-text">{save.error}</p>}
+        {save.error && <p role="alert" className="error-text">{save.error}</p>}
         <div className="form-actions">
           {form.id && <button type="button" className="btn btn-danger" onClick={() => remove.run()}>Elimina</button>}
           <button className="btn btn-primary" disabled={save.busy}>

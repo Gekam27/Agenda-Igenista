@@ -27,12 +27,20 @@ import { VisitForm } from './pages/VisitForm'
 import { DeadlinesPage, DocsPage, EcmPage, Work } from './pages/Work'
 import { ToastProvider } from './ui/Feedback'
 import { useUnlocked } from './ui/hooks'
+import { APP_TITLE, pageTitle } from './ui/pageTitle'
 import { TabBar } from './ui/TabBar'
+
+/** Titolo scritto nella pagina: nella build di prova comincia con "PROVA". */
+const baseTitle = document.title || APP_TITLE
 
 function ScrollTop() {
   const { pathname } = useLocation()
   useEffect(() => {
     window.scrollTo(0, 0)
+    document.title = pageTitle(pathname, baseTitle)
+    return () => {
+      document.title = baseTitle
+    }
   }, [pathname])
   return null
 }

@@ -68,7 +68,7 @@ export function CloudLogin({ onDone, allowSignUp = true }: { onDone: (email: str
           <span>Codice</span>
           <input className="input" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,7}" value={code} onChange={(e) => setCode(e.target.value)} autoFocus required />
         </label>
-        {verify.error && <p className="error-text">{verify.error}</p>}
+        {verify.error && <p role="alert" className="error-text">{verify.error}</p>}
         <button className="btn btn-primary" disabled={verify.busy}>{verify.busy ? 'Controllo…' : 'Conferma'}</button>
       </form>
     )
@@ -85,7 +85,7 @@ export function CloudLogin({ onDone, allowSignUp = true }: { onDone: (email: str
         <span>Password del cloud{mode === 'up' ? ' (almeno 12 caratteri, diversa dalla frase segreta)' : ''}</span>
         <PasswordInput className="input" autoComplete={mode === 'up' ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} required />
       </label>
-      {login.error && <p className="error-text">{login.error}</p>}
+      {login.error && <p role="alert" className="error-text">{login.error}</p>}
       <button className="btn btn-primary" disabled={login.busy}>{login.busy ? 'Un momento…' : mode === 'up' ? 'Crea account' : 'Accedi'}</button>
       {allowSignUp && (
         <button type="button" className="btn btn-ghost" onClick={() => setMode(mode === 'in' ? 'up' : 'in')}>
@@ -133,7 +133,7 @@ export function RestoreChoice({ onDone }: { onDone?: () => void }) {
         Hai ripristinato un backup mentre la sincronizzazione era attiva. Scegli quale versione tenere: altrimenti i dati di
         questo dispositivo e quelli del cloud si mescolerebbero.
       </p>
-      {act.error && <p className="error-text">{act.error}</p>}
+      {act.error && <p role="alert" className="error-text">{act.error}</p>}
       <button className="btn btn-primary" disabled={act.busy} onClick={() => act.run('backup')}>
         Tieni il backup (sostituisce il cloud)
       </button>
@@ -183,7 +183,7 @@ export function SyncSection() {
             Ultima sincronizzazione: {last ? last.toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'mai'}
             {st.pending ? ` · ${st.pending} modifiche da inviare` : ''}
           </p>
-          {st.error && <p className="error-text">{st.error}</p>}
+          {st.error && <p role="alert" className="error-text">{st.error}</p>}
           {st.state === 'restore-pending' ? (
             <RestoreChoice />
           ) : st.state === 'needs-login' ? (
@@ -191,7 +191,7 @@ export function SyncSection() {
           ) : (
             <button className="btn" disabled={st.state === 'syncing'} onClick={() => void syncNow()}>Sincronizza adesso</button>
           )}
-          {unlink.error && <p className="error-text">{unlink.error}</p>}
+          {unlink.error && <p role="alert" className="error-text">{unlink.error}</p>}
           <button className="btn btn-ghost" disabled={unlink.busy} onClick={() => unlink.run()}>Scollega questo dispositivo</button>
         </>
       ) : (
@@ -223,7 +223,7 @@ function LinkSheet({ onClose }: { onClose: () => void }) {
               L'account contiene già i dati di un altro dispositivo. Puoi usarli anche qui: questo dispositivo si blocca e si
               apre con la frase segreta dell'altro dispositivo.
             </p>
-            {adopt.error && <p className="error-text">{adopt.error}</p>}
+            {adopt.error && <p role="alert" className="error-text">{adopt.error}</p>}
             <button className="btn btn-primary" disabled={adopt.busy} onClick={() => adopt.run()}>Usa i dati del cloud</button>
           </>
         ) : (

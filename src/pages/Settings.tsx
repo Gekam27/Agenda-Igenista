@@ -246,7 +246,7 @@ function MorningPush({ s, save }: { s: AppSettings; save: (p: Partial<AppSetting
       </p>
       {avail === 'install-first' && <p className="soft small">Su iPhone aggiungi prima l’app alla schermata Home (Condividi › Aggiungi a Home) e aprila da lì.</p>}
       {avail === 'unsupported' && <p className="soft small">Questo browser non supporta le notifiche push.</p>}
-      {err && <p className="error-text small">{err}</p>}
+      {err && <p role="alert" className="error-text small">{err}</p>}
     </div>
   )
 }
@@ -270,7 +270,7 @@ function Security({ s, save }: { s: AppSettings; save: (p: Partial<AppSettings>)
         <input type="checkbox" checked={!!locked} disabled={locked === undefined || toggle.busy} onChange={(e) => toggle.run(e.target.checked)} />
         Chiedi frase segreta o Face ID all'apertura
       </label>
-      {toggle.error && <p className="error-text">{toggle.error}</p>}
+      {toggle.error && <p role="alert" className="error-text">{toggle.error}</p>}
       {locked === false && (
         <p className="soft small">
           I dati restano cifrati sul telefono e nei backup, ma l'app si apre senza chiedere nulla: chi ha in mano il
@@ -335,7 +335,7 @@ function SecuritySheet({ kind, onClose }: { kind: 'pass' | 'recovery'; onClose: 
               </label>
             </>
           )}
-          {action.error && <p className="error-text">{action.error}</p>}
+          {action.error && <p role="alert" className="error-text">{action.error}</p>}
           <button className="btn btn-primary" disabled={action.busy}>{action.busy ? 'Un momento…' : 'Conferma'}</button>
         </form>
       )}
@@ -426,7 +426,7 @@ function FaceIdSheet({ onClose }: { onClose: () => void }) {
         <label className="field"><span>Frase segreta</span>
           <PasswordInput className="input" value={pass} onChange={(e) => setPass(e.target.value)} autoComplete="current-password" required />
         </label>
-        {action.error && <p className="error-text">{action.error}</p>}
+        {action.error && <p role="alert" className="error-text">{action.error}</p>}
         <button className="btn btn-primary" disabled={action.busy || !pass}>{action.busy ? 'Un momento…' : 'Attiva'}</button>
       </form>
     </Sheet>
@@ -464,7 +464,7 @@ function Backup({ s }: { s: AppSettings }) {
       <p className="small">
         Ultimo backup: <span className="strong">{last ? last.toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' }) : 'mai'}</span>
       </p>
-      {exp.error && <p className="error-text">{exp.error}</p>}
+      {exp.error && <p role="alert" className="error-text">{exp.error}</p>}
       <button className="btn btn-primary" disabled={exp.busy} onClick={() => exp.run()}>{exp.busy ? 'Preparo il file…' : 'Fai il backup adesso'}</button>
       <button className="btn" onClick={() => setRestore(true)}>Ripristina da un backup</button>
       {restore && <RestoreSheet onClose={() => setRestore(false)} />}
@@ -495,7 +495,7 @@ function RestoreSheet({ onClose }: { onClose: () => void }) {
         <label className="field"><span>Frase segreta del backup</span>
           <PasswordInput className="input" value={pass} onChange={(e) => setPass(e.target.value)} required />
         </label>
-        {action.error && <p className="error-text">{action.error}</p>}
+        {action.error && <p role="alert" className="error-text">{action.error}</p>}
         <button className="btn btn-danger" disabled={action.busy}>{action.busy ? 'Ripristino…' : 'Sostituisci i dati'}</button>
       </form>
     </Sheet>

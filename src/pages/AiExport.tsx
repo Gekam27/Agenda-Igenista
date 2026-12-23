@@ -128,7 +128,7 @@ export function AiExport() {
         <p className="eyebrow">Cosa chiedere</p>
         <div className="stack-sm">
           {AI_PROMPTS[scope].map((p) => (
-            <button key={p} type="button" className={`btn small ${request === p ? 'btn-dark' : ''}`} style={{ justifyContent: 'flex-start', textAlign: 'left', height: 'auto', padding: '8px 12px' }} onClick={() => setRequest(p)}>
+            <button key={p} type="button" aria-pressed={request === p} className={`btn small ${request === p ? 'btn-dark' : ''}`} style={{ justifyContent: 'flex-start', textAlign: 'left', height: 'auto', padding: '8px 12px' }} onClick={() => setRequest(p)}>
               {p}
             </button>
           ))}
@@ -153,7 +153,7 @@ export function AiExport() {
           <p className="eyebrow">Anteprima</p>
           {out && <p className="small muted">{out.patients} {out.patients === 1 ? 'paziente' : 'pazienti'}</p>}
         </div>
-        <pre className="ai-preview">{out?.text ?? (base === undefined ? '…' : 'Paziente non trovato.')}</pre>
+        <pre className="ai-preview" role="region" aria-label="Anteprima del testo" tabIndex={0}>{out?.text ?? (base === undefined ? '…' : 'Paziente non trovato.')}</pre>
       </section>
     </main>
   )

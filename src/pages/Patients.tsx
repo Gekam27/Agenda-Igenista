@@ -200,8 +200,8 @@ function PatientEditor({
                 <button
                   key={s.id}
                   type="button"
-                  className={`btn ${on ? 'btn-dark' : ''}`}
                   aria-pressed={on}
+                  className={`btn ${on ? 'btn-dark' : ''}`}
                   onClick={() =>
                     upd({
                       studioIds: on ? form.studioIds.filter((x) => x !== s.id) : [...form.studioIds, s.id],
@@ -272,7 +272,7 @@ function PatientEditor({
             Archiviato (non compare negli elenchi, lo storico resta)
           </label>
         )}
-        {save.error && <p className="error-text">{save.error}</p>}
+        {save.error && <p role="alert" className="error-text">{save.error}</p>}
         <div className="form-actions">
           <button className="btn btn-primary" disabled={save.busy}>
             {save.busy ? 'Salvo…' : confirmDup ? 'Salva comunque' : 'Salva'}
