@@ -64,4 +64,31 @@ describe('aggiornamento del database', () => {
     const day = await lockedSource(next.db).day('2026-12-14')
     expect(day?.count).toBe(1)
   })
+
+  it('dalla v7 (PR 44) alla v8 (In poltrona, Fase 2): dati intatti, tabelle delle sedute nuove e vuote', async () => {
+    const { store, passphrase } = await freshStore()
+    const p = await store.patients.save({ firstName: 'Giulia', lastName: 'Bianchi', studioIds: [] })
+    await store.visits.save({ patientId: p.id, date: '2026-06-12', notes: 'tasche 4 mm' })
+    const V7 = Object.fromEntries(
+      store.db.tables.filter((t) => t.name !== 'chairSessions' && t.name !== 'chairDrafts').map((t) => [
+        t.name,
+        [t.schema.primKey.src, ...t.schema.indexes.map((i) => i.src)].join(', '),
+      ]),
+    )
+    const raw: Record<string, unknown[]> = {}
+    for (const name of Object.keys(V7)) raw[name] = await store.db.table(name).toArray()
+    const name = `migr7-${Date.now()}`
+    const old = new Dexie(name)
+    old.version(7).stores(V7)
+    await old.open()
+    for (const [tb, rows] of Object.entries(raw)) await old.table(tb).bulkPut(rows)
+    old.close()
+    const next = createDexieStore({ dbName: name, fastKdfForTests: true })
+    await next.vault.unlock(passphrase)
+    expect(next.db.verno).toBe(8)
+    expect((await next.visits.byPatient(p.id))[0].notes).toBe('tasche 4 mm')
+    expect(await next.chairLocal.count()).toEqual({ sessions: 0, drafts: 0 })
+    await next.chairLocal.putSession({ visitId: 'v', patientId: p.id, status: 'attiva', createdAt: 1, updatedAt: 1, data: { x: 1 } })
+    expect((await next.chairLocal.getSession('v'))?.data).toEqual({ x: 1 })
+  })
 })

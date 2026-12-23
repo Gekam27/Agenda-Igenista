@@ -1,6 +1,7 @@
 import type { DataStore } from '../data/store'
 import type { Appointment, ISODate } from '../data/types'
 import { addDays, startOfWeek } from './dates'
+import { buildRecallList } from './recalls'
 
 export interface RecapPeriod {
   from: ISODate
@@ -25,7 +26,7 @@ export interface WeeklyRecap {
   previous: RecapPeriod
   /** Appuntamenti previsti nella settimana successiva. */
   nextWeekPlanned: number
-  /** Richiami consigliati che scadono nel mese corrente o prima e senza appuntamento futuro. */
+  /** Richiami che scadono nel mese corrente o prima, non ancora prenotati. */
   recallsDue: number
 }
 
@@ -108,25 +109,18 @@ export async function buildWeeklyRecap(store: DataStore, date: ISODate): Promise
   }
 }
 
-/** Pazienti con richiamo consigliato entro il mese di `date` e nessun appuntamento futuro. */
+/** Pazienti con il richiamo in scadenza entro il mese di `date` e non ancora prenotati. */
 export async function countRecallsDue(store: DataStore, date: ISODate): Promise<number> {
   return (await listRecallsDue(store, date)).length
 }
 
+/** Stessa regola della Lista richiami (buildRecallList), così i due elenchi coincidono. */
 export async function listRecallsDue(
   store: DataStore,
   date: ISODate,
 ): Promise<{ patientId: string; recall: string }[]> {
   const month = date.slice(0, 7)
-  const patients = await store.patients.list()
-  const res: { patientId: string; recall: string }[] = []
-  for (const p of patients) {
-    const last = (await store.visits.byPatient(p.id))[0]
-    if (!last?.nextRecall || last.nextRecall > month) continue
-    const future = (await store.appointments.byPatient(p.id)).some(
-      (a) => a.date >= date && a.status === 'previsto',
-    )
-    if (!future) res.push({ patientId: p.id, recall: last.nextRecall })
-  }
-  return res
+  return (await buildRecallList(store, date))
+    .filter((x) => x.due <= month && x.state !== 'prenotato')
+    .map((x) => ({ patientId: x.patient.id, recall: x.due }))
 }
