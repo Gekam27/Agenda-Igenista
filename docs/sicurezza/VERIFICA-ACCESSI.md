@@ -1,7 +1,7 @@
 # Verifica di accessi e isolamento dei dati (23 dicembre 2026)
 
 Solo dati inventati, su PostgreSQL locale e browser di prova. Nessuna prova contro il
-Supabase di produzione. Punto di partenza: `main` a `d02cc7e`.
+Supabase di produzione. Analisi su `main` a `d02cc7e`, poi allineata alle PR 47, 48 e 49.
 
 ## Cosa c'è davvero
 
@@ -28,7 +28,7 @@ Supabase di produzione. Punto di partenza: `main` a `d02cc7e`.
 | 2 | `authenticated` poteva avere `TRUNCATE` su record, cassaforti e link: svuota la tabella senza guardare le regole per riga. Non è raggiungibile dall'API dell'app: difesa in più. | 0016 | `20`, `21_permessi.sql` |
 | 3 | Con i permessi nuovi (tutti i progetti dal 30/10/2026) l'app non può registrare la notifica del mattino, e il server non può segnarla come mandata: ripartirebbe ogni 5 minuti per 3 ore. | 0016 e funzione `giornale-mattino`: segna prima di mandare | `20_isolamento.sql` |
 | 4 | "Link revocato" anche quando non lo era: con sessione senza secondo fattore o di un altro account il database tocca zero righe senza dare errore. | la revoca controlla la riga toccata | `src/share/access.test.ts` |
-| 5 | Cancellando un paziente spariva il registro delle condivisioni: i suoi link ancora attivi non si potevano più revocare. | si revocano prima; se non si riesce, l'app lo dice e chiede. Vale da «Privacy»; il pulsante «Cancella scheda» si collega dopo la PR 49, che riscrive quella pagina | `src/share/access.test.ts` |
+| 5 | Cancellando un paziente spariva il registro delle condivisioni: i suoi link ancora attivi non si potevano più revocare. | si revocano prima; se non si riesce, l'app lo dice e chiede. Vale sia da «Privacy» sia da «Cancella scheda» | `src/share/access.test.ts` |
 | 6 | "Accedi di nuovo" accettava un account diverso: sincronizzazione ferma, link e notifiche nell'account sbagliato. | account rifiutato, sessione tolta | `e2e/accessi-sync.spec.ts` |
 | 7 | "Cancella tutti i dati", e la chiusura del foglio con un accesso rifiutato o a metà, lasciavano sul dispositivo la sessione del cloud. Scollegando restava attiva anche la notifica del mattino. | uscita completa (`src/sync/leave.ts`); con la rete ferma aspetta pochi secondi, poi cancella lo stesso | `e2e/accessi-sync.spec.ts`, `src/share/access.test.ts` |
 | 8 | Frase segreta, chiave di recupero e passkey cambiate quasi insieme in due schede: l'ultima annullava l'altra (chiave su carta che non apre, passkey tolta che torna). Se intanto l'agenda veniva sostituita, la cassaforte nuova era sovrascritta. | si rilegge la cassaforte subito prima di salvare e si cambiano solo quei campi | `vault-concurrency.test.ts` |
