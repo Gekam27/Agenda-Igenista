@@ -16,6 +16,9 @@ export function fakeSupabase() {
   const users = new Map<string, User>()
   const vaults = new Map<string, Record<string, unknown>>()
   const records: Row[] = []
+  /** Link delle schede condivise (tabella shared_cards). `cardsDown` = la rete cade solo per loro. */
+  const cards = new Map<string, Record<string, unknown>>()
+  const state = { cardsDown: false }
   let rev = 0
   const requests: string[] = []
 
@@ -126,11 +129,32 @@ export function fakeSupabase() {
       const rows = Array.isArray(body) ? body : [body]
       for (const r of rows) {
         const i = records.findIndex((x) => x.owner_id === u.id && x.tbl === r.tbl && x.id === r.id)
+        // Come il trigger records_before_write: una versione più vecchia di quella salvata si ignora.
+        if (i >= 0 && Date.parse(r.updated_at) < Date.parse(records[i].updated_at)) continue
         const row = { ...r, owner_id: u.id, rev: ++rev }
         if (i >= 0) records[i] = row
         else records.push(row)
       }
       return json(route, 201, undefined)
+    }
+    // --- link delle schede (come le regole della 0003 e 0004: zero righe toccate non è un errore) ---
+    if (state.cardsDown && /shared_card/.test(path)) return route.abort('internetdisconnected')
+    if (path === '/rest/v1/shared_cards') {
+      const mine = [...cards.values()].filter((c) => aal === 'aal2' && c.owner_id === u?.id)
+      if (method === 'POST') {
+        if (!u || aal !== 'aal2') return json(route, 401, { message: 'permission denied' })
+        cards.set(body.id, { opened_count: 0, last_opened_at: null, revoked: false, ...body })
+        return json(route, 201, undefined)
+      }
+      const ids = (url.searchParams.get('id') ?? '').replace(/^(eq\.|in\.\()|\)$/g, '').split(',')
+      const hit = mine.filter((c) => ids.includes(String(c.id)))
+      if (method === 'PATCH') hit.forEach((c) => Object.assign(c, body))
+      return json(route, 200, hit)
+    }
+    if (path === '/rest/v1/rpc/open_shared_card') {
+      const c = cards.get(body.p_id)
+      if (!c || c.revoked) return json(route, 200, { status: 'gone' })
+      return json(route, 200, { status: 'ok', ciphertext: c.ciphertext, left: 4 })
     }
     if (path.startsWith('/storage/v1/object/list/')) return json(route, 200, [])
     if (path.startsWith('/storage/v1/')) return json(route, 200, {})
@@ -138,7 +162,7 @@ export function fakeSupabase() {
   }
 
   return {
-    users, vaults, records, requests,
+    users, vaults, records, requests, cards, state,
     async attach(ctx: BrowserContext) {
       await ctx.route(`${FAKE_SUPABASE}/**`, handle)
     },

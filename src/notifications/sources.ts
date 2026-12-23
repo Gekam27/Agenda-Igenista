@@ -1,8 +1,8 @@
 import type { AgendaDB } from '../data/dexieStore'
 import type { DataStore } from '../data/store'
 import { DEFAULT_SETTINGS, type Settings } from '../data/types'
-import { addDays, addMinutes } from '../domain/dates'
-import { buildGiornale } from '../domain/giornale'
+import { addDays } from '../domain/dates'
+import { buildGiornale, lastEnd } from '../domain/giornale'
 import { buildWeeklyRecap } from '../domain/recap'
 import type { NotificationSource, WeekSummary } from './schedule'
 
@@ -50,8 +50,7 @@ export function lockedSource(db: AgendaDB): NotificationSource {
       const rows = (await range(date, date)).filter((r) => r.status !== 'annullato')
       if (!rows.length) return null
       const starts = rows.map((r) => r.time).sort()
-      const ends = rows.map((r) => addMinutes(r.time, r.durationMin)).sort()
-      return { count: rows.length, firstTime: starts[0], endTime: ends.at(-1)!, studios: new Set(rows.map((r) => r.studioId)).size }
+      return { count: rows.length, firstTime: starts[0], endTime: lastEnd(rows), studios: new Set(rows.map((r) => r.studioId)).size }
     },
     async week(weekStart): Promise<WeekSummary> {
       const rows = await range(addDays(weekStart, -7), addDays(weekStart, 13))

@@ -1,7 +1,10 @@
+import { leaveAccount } from '../sync/leave'
 import { PasswordInput } from '../ui/PasswordInput'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { store, vault, MIN_PASSPHRASE_LENGTH, type BackupFile, type Settings as AppSettings } from '../data'
+import { store, vault, MIN_PASSPHRASE_LENGTH, type Settings as AppSettings } from '../data'
+import type { SnapshotInfo } from '../data/store'
+import { today } from '../domain/dates'
 import { loadDemoData } from '../domain/seed'
 import { notificationPermission, requestPermission, supportsBackgroundNotifications, testNotification } from '../notifications/client'
 import { disablePush, enablePush, pushAvailability, pushWeekdays, refreshMorningPush } from '../notifications/push'
@@ -13,7 +16,9 @@ import { storageStatus } from '../platform/storage'
 import { DEFAULT_RECALL_MESSAGE, DEFAULT_RECALL_MONTHS } from '../domain/recalls'
 import { hasGoodVoice, pickVoice, speak, speechAvailable, useItalianVoices, voiceGender, voiceQuality } from '../ui/speech'
 import { createPasskey, isCancel, passkeySupport, PasskeyUnsupportedError } from '../platform/passkey'
+import { InsufficientSpaceError } from '../data/dexieStore'
 import { SyncSection } from './Sync'
+import { ConflictNotice } from './Conflicts'
 import { syncNow } from '../sync'
 import { NativeDateTime } from '../ui/NativeDateTime'
 
@@ -53,6 +58,7 @@ export function Settings() {
       <Notifications s={s} save={save} />
       <Voice s={s} save={save} />
       <Security s={s} save={save} />
+      <ConflictNotice />
       <SyncSection />
       <Backup s={s} />
       <Storage />
@@ -246,7 +252,7 @@ function MorningPush({ s, save }: { s: AppSettings; save: (p: Partial<AppSetting
       </p>
       {avail === 'install-first' && <p className="soft small">Su iPhone aggiungi prima l’app alla schermata Home (Condividi › Aggiungi a Home) e aprila da lì.</p>}
       {avail === 'unsupported' && <p className="soft small">Questo browser non supporta le notifiche push.</p>}
-      {err && <p className="error-text small">{err}</p>}
+      {err && <p role="alert" className="error-text small">{err}</p>}
     </div>
   )
 }
@@ -270,7 +276,7 @@ function Security({ s, save }: { s: AppSettings; save: (p: Partial<AppSettings>)
         <input type="checkbox" checked={!!locked} disabled={locked === undefined || toggle.busy} onChange={(e) => toggle.run(e.target.checked)} />
         Chiedi frase segreta o Face ID all'apertura
       </label>
-      {toggle.error && <p className="error-text">{toggle.error}</p>}
+      {toggle.error && <p role="alert" className="error-text">{toggle.error}</p>}
       {locked === false && (
         <p className="soft small">
           I dati restano cifrati sul telefono e nei backup, ma l'app si apre senza chiedere nulla: chi ha in mano il
@@ -335,7 +341,7 @@ function SecuritySheet({ kind, onClose }: { kind: 'pass' | 'recovery'; onClose: 
               </label>
             </>
           )}
-          {action.error && <p className="error-text">{action.error}</p>}
+          {action.error && <p role="alert" className="error-text">{action.error}</p>}
           <button className="btn btn-primary" disabled={action.busy}>{action.busy ? 'Un momento…' : 'Conferma'}</button>
         </form>
       )}
@@ -426,7 +432,7 @@ function FaceIdSheet({ onClose }: { onClose: () => void }) {
         <label className="field"><span>Frase segreta</span>
           <PasswordInput className="input" value={pass} onChange={(e) => setPass(e.target.value)} autoComplete="current-password" required />
         </label>
-        {action.error && <p className="error-text">{action.error}</p>}
+        {action.error && <p role="alert" className="error-text">{action.error}</p>}
         <button className="btn btn-primary" disabled={action.busy || !pass}>{action.busy ? 'Un momento…' : 'Attiva'}</button>
       </form>
     </Sheet>
@@ -437,20 +443,22 @@ function Backup({ s }: { s: AppSettings }) {
   const toast = useToast()
   const [restore, setRestore] = useState(false)
   const exp = useAsyncAction(async () => {
-    const file = await store.backup.exportAll()
-    const blob = new Blob([JSON.stringify(file)], { type: 'application/octet-stream' })
-    const name = `agenda-${file.exportedAt.slice(0, 10)}.agenda`
+    const { blob, exportedAt } = await store.backup.exportFile()
+    const name = `agenda-${today()}.agenda`
     const f = new File([blob], name, { type: 'application/octet-stream' })
     if (navigator.canShare?.({ files: [f] })) {
       try {
         await navigator.share({ files: [f], title: 'Backup Agenda Igienista' })
+        await store.backup.markExported(exportedAt)
         toast('Backup pronto')
         return
       } catch (e) {
+        // Annullato: il file non è stato salvato da nessuna parte, quindi non conta come backup.
         if ((e as Error).name === 'AbortError') return
       }
     }
     downloadBlob(blob, name)
+    await store.backup.markExported(exportedAt)
     toast('Backup scaricato')
   })
   const last = s.lastBackupAt ? new Date(s.lastBackupAt) : undefined
@@ -464,22 +472,71 @@ function Backup({ s }: { s: AppSettings }) {
       <p className="small">
         Ultimo backup: <span className="strong">{last ? last.toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' }) : 'mai'}</span>
       </p>
-      {exp.error && <p className="error-text">{exp.error}</p>}
+      {exp.error && <p role="alert" className="error-text">{exp.error}</p>}
       <button className="btn btn-primary" disabled={exp.busy} onClick={() => exp.run()}>{exp.busy ? 'Preparo il file…' : 'Fai il backup adesso'}</button>
       <button className="btn" onClick={() => setRestore(true)}>Ripristina da un backup</button>
+      <UndoRestore />
       {restore && <RestoreSheet onClose={() => setRestore(false)} />}
     </section>
   )
 }
 
-function RestoreSheet({ onClose }: { onClose: () => void }) {
-  const [file, setFile] = useState<BackupFile>()
-  const [pass, setPass] = useState('')
+const SNAPSHOT_REASON: Record<SnapshotInfo['reason'], string> = {
+  import: 'Prima di ripristinare un backup',
+  cloud: 'Prima di riscaricare dal cloud',
+  adopt: "Prima di collegare un'altra agenda",
+  undo: "Prima dell'ultimo annullamento",
+}
+
+/** Copie locali fatte in automatico prima di sostituire i dati (vedi docs/RIPRISTINO-SICURO.md). */
+function UndoRestore() {
   const toast = useToast()
-  const action = useAsyncAction(async () => {
+  const { data: snaps } = useQuery(() => store.backup.snapshots(), [])
+  const undo = useAsyncAction(async (id: string) => {
+    if (!confirm(
+      'Rimettere i dati com’erano in quel momento? Quelli di adesso restano in una copia, così puoi tornare indietro. ' +
+      'Potrebbe servire la frase segreta di quel momento. Se la sincronizzazione aveva già inviato i dati agli altri dispositivi, dovrai scegliere di nuovo quali tenere.',
+    )) return
+    await store.backup.undoRestore(id)
+    toast('Dati di prima rimessi')
+  })
+  if (!snaps?.length) return null
+  return (
+    <div className="stack-sm">
+      <p className="strong">Annulla un ripristino</p>
+      <p className="muted small">Copie cifrate rimaste su questo telefono. Si cancellano da sole.</p>
+      {snaps.map((x) => (
+        <div key={x.id} className="row-between">
+          <span className="small">
+            {SNAPSHOT_REASON[x.reason]}: {new Date(x.at).toLocaleString('it-IT', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}{' '}
+            <span className="muted">fino al {new Date(x.expiresAt).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })}</span>
+          </span>
+          <button className="btn" disabled={undo.busy} aria-label={`Rimetti i dati: ${SNAPSHOT_REASON[x.reason].toLowerCase()}, ${new Date(x.at).toLocaleString('it-IT')}`} onClick={() => undo.run(x.id)}>Rimetti</button>
+        </div>
+      ))}
+      {undo.error && <p className="error-text" role="alert">{undo.error}</p>}
+    </div>
+  )
+}
+
+function RestoreSheet({ onClose }: { onClose: () => void }) {
+  const [file, setFile] = useState<File>()
+  const [useRecovery, setUseRecovery] = useState(false)
+  const [secret, setSecret] = useState('')
+  const [newPass, setNewPass] = useState('')
+  const [noSpace, setNoSpace] = useState(false)
+  const toast = useToast()
+  const action = useAsyncAction(async (withoutSnapshot: boolean) => {
     if (!file) throw new Error('Scegli il file .agenda')
-    if (!confirm('Il ripristino SOSTITUISCE tutti i dati di questo telefono con quelli del backup. Continuare?')) return
-    await store.backup.importAll(file, { passphrase: pass })
+    if (!confirm(withoutSnapshot
+      ? 'Senza copia di sicurezza i dati attuali di questo telefono andranno persi per sempre. Continuare?'
+      : 'Il ripristino SOSTITUISCE tutti i dati di questo telefono con quelli del backup. Continuare?')) return
+    try {
+      await store.backup.importAll(file, useRecovery ? { recoveryKey: secret, newPassphrase: newPass } : { passphrase: secret }, { withoutSnapshot })
+    } catch (e) {
+      setNoSpace(e instanceof InsufficientSpaceError)
+      throw e
+    }
     toast('Backup ripristinato')
     onClose()
     // Se la sincronizzazione era attiva, la sezione "Più telefoni" chiede cosa tenere.
@@ -487,16 +544,36 @@ function RestoreSheet({ onClose }: { onClose: () => void }) {
   })
   return (
     <Sheet title="Ripristina da un backup" onClose={onClose}>
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); action.run() }}>
-        <input className="input" type="file" accept=".agenda,application/json" onChange={async (e) => {
-          const f = e.target.files?.[0]
-          if (f) try { setFile(JSON.parse(await f.text())) } catch { action.setError('File non leggibile') }
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); action.run(false) }}>
+        <input className="input" type="file" accept=".agenda,application/json" aria-label="File di backup" onChange={(e) => {
+          // Sempre il file mostrato nel campo: mai uno scelto prima.
+          setFile(e.target.files?.[0])
+          setNoSpace(false)
+          action.setError(undefined)
         }} />
-        <label className="field"><span>Frase segreta del backup</span>
-          <PasswordInput className="input" value={pass} onChange={(e) => setPass(e.target.value)} required />
+        <label className="checkbox">
+          <input type="checkbox" checked={useRecovery} onChange={(e) => { setUseRecovery(e.target.checked); setSecret('') }} />
+          Uso la chiave di recupero
         </label>
-        {action.error && <p className="error-text">{action.error}</p>}
+        {useRecovery ? (
+          <>
+            <label className="field"><span>Chiave di recupero</span>
+              <input className="input" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" required />
+            </label>
+            <label className="field"><span>Nuova frase segreta (almeno {MIN_PASSPHRASE_LENGTH} caratteri)</span>
+              <PasswordInput className="input" value={newPass} onChange={(e) => setNewPass(e.target.value)} autoComplete="new-password" required />
+            </label>
+          </>
+        ) : (
+          <label className="field"><span>Frase segreta del backup</span>
+            <PasswordInput className="input" value={secret} onChange={(e) => setSecret(e.target.value)} required />
+          </label>
+        )}
+        {action.error && <p className="error-text" role="alert">{action.error}</p>}
         <button className="btn btn-danger" disabled={action.busy}>{action.busy ? 'Ripristino…' : 'Sostituisci i dati'}</button>
+        {noSpace && (
+          <button type="button" className="btn btn-ghost" disabled={action.busy} onClick={() => action.run(true)}>Ripristina senza copia di sicurezza</button>
+        )}
       </form>
     </Sheet>
   )
@@ -526,6 +603,8 @@ function Demo() {
   const wipe = useAsyncAction(async () => {
     if (!confirm('Cancellare TUTTI i dati di questo telefono? Senza un backup non si possono recuperare.')) return
     if (!confirm('Sicura? Questa operazione non si può annullare.')) return
+    // Anche l'accesso al cloud e la notifica: chi usa il telefono dopo non eredita niente.
+    await leaveAccount().catch(() => undefined)
     await store.backup.wipe()
     location.hash = '#/'
   })

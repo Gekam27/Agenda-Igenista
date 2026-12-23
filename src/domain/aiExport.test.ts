@@ -67,6 +67,28 @@ describe('esporta per la tua AI', () => {
     expect(r.title).toBe('Scheda paziente A.G.')
   })
 
+  it('le note che citano altri pazienti (familiari, archiviati, nomi composti) non ne riportano il nome', async () => {
+    const { store, anna } = await setup()
+    await store.patients.save({ firstName: 'Maria Teresa', lastName: "D'Ambrosio", studioIds: [] })
+    await store.patients.save({ firstName: 'Niccolò', lastName: 'Verdi', studioIds: [], archived: true })
+    await store.patients.save({ firstName: 'Rosa', lastName: 'Li', studioIds: [] })
+    await store.visits.save({ patientId: anna.id, date: '2026-12-01', notes: "Sorella di Teresa D'Ambrosio, accompagna Niccolò. rosa li in sala. Gengiva rosa e compatta." })
+    await store.patients.save({ firstName: 'LUCIA', lastName: 'VERDINI', studioIds: [] })
+    await store.patients.save({ firstName: 'Marta', lastName: 'Bellini', studioIds: [] })
+    await store.patients.save({ firstName: 'Nicolo\u0300', lastName: 'Della Valle', studioIds: [] })
+    await store.visits.save({ patientId: anna.id, date: '2026-12-02', notes: 'Madre Verdini, cugina Lucia, sorella BELLINI, zio Nicolò. Della mucosa: arrossata.' })
+    const texts = [
+      (await exportPatient(store, anna.id, { today: '2026-12-14' }))!.text,
+      (await exportDay(store, '2026-12-14', {})).text,
+      (await exportWeek(store, '2026-12-01', { today: '2026-12-14' })).text,
+    ]
+    for (const t of texts) {
+      expect(t).toContain('Gengiva rosa e compatta')
+      expect(t).toContain('Della mucosa')
+      for (const s of ['Verdini', 'Lucia', 'BELLINI', 'Nicol', 'Teresa', 'Ambrosio', 'Niccolò', 'rosa li']) expect(t).not.toContain(s)
+    }
+  })
+
   it('settimana: numeri, giorni, settimana prossima', async () => {
     const { store } = await setup()
     const r = await exportWeek(store, '2026-12-16', { today: '2026-12-16' })

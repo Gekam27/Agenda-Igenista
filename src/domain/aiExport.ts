@@ -13,7 +13,7 @@ import { addDays, ageAt, capitalize, displayTime, formatDate, formatLong, format
 import { buildPrepare } from './giornale'
 import { initials } from './patients'
 import { perioSummary } from './perio'
-import { recallDue } from './recalls'
+import { buildRecallList, lastSession, recallDue } from './recalls'
 import { summarize } from './recap'
 import { notesAsText } from './tidyNotes'
 
@@ -64,6 +64,14 @@ function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+/** Parti di cognome che sono anche parole comuni: da sole non dicono chi è ("Della mucosa…"). */
+const PARTICLES = new Set(['del', 'dal', 'dei', 'dai', 'della', 'dalla', 'delle', 'dalle', 'dello', 'dallo', 'degli', 'dagli'])
+
+/** Parole del nome (almeno 3 lettere, per non rovinare il testo). */
+function nameWords(p: Pick<Patient, 'firstName' | 'lastName'>): string[] {
+  return `${p.firstName ?? ''} ${p.lastName ?? ''}`.normalize('NFC').split(/[\s'’-]+/).filter((w) => w.length >= 3 && !PARTICLES.has(w.toLowerCase()))
+}
+
 /**
  * Dà a ogni paziente un'etichetta stabile per tutto il testo: iniziali
  * ("M.R."), con un numero se due pazienti hanno le stesse ("M.R. (2)").
@@ -73,6 +81,27 @@ export class Anonymizer {
   private labels = new Map<string, string>()
   private used = new Map<string, number>()
   private known: Patient[] = []
+  private others: { words: RegExp | null; full: RegExp | null } = { words: null, full: null }
+
+  /**
+   * Tutti i pazienti dell'agenda, anche se non compaiono nel testo: una nota può citarne un altro (un
+   * familiare in cura) e anche quel nome va tolto.
+   */
+  hide(all: Patient[]) {
+    const words = new Set<string>()
+    const full = new Set<string>()
+    for (const p of all) {
+      for (const f of [`${p.firstName} ${p.lastName}`, `${p.lastName} ${p.firstName}`]) if (f.trim().length >= 3) full.add(f.trim().normalize('NFC'))
+      for (const w of nameWords(p)) {
+        const cap = w[0].toLocaleUpperCase('it') + w.slice(1)
+        for (const x of [cap, cap[0] + cap.slice(1).toLocaleLowerCase('it'), w.toLocaleUpperCase('it')]) words.add(x)
+      }
+    }
+    const alt = (set: Set<string>) => [...set].sort((a, b) => b.length - a.length).map(escapeRe).join('|')
+    const re = (set: Set<string>, flags: string) => (set.size ? new RegExp(`(?<![\\p{L}])(?:${alt(set)})(?![\\p{L}])`, flags) : null)
+    // Le singole parole solo con l'iniziale maiuscola: "gengiva rosa" resta anche se una paziente si chiama Rosa.
+    this.others = { full: re(full, 'giu'), words: re(words, 'gu') }
+  }
 
   label(p: Patient | undefined): string {
     if (!p) return 'Paziente'
@@ -93,18 +122,20 @@ export class Anonymizer {
 
   /** Testo libero (note) ripulito. */
   scrub(text: string | undefined): string {
-    let t = (text ?? '').trim()
+    let t = (text ?? '').normalize('NFC').trim()
     if (!t) return ''
     t = t.replace(TAX_CODE, '[codice fiscale]').replace(EMAIL, '[email]').replace(PHONE, '[telefono]')
     for (const p of this.known) {
       const label = this.labels.get(p.id)!
       const full = [`${p.firstName} ${p.lastName}`, `${p.lastName} ${p.firstName}`]
-      for (const f of full) t = t.replace(new RegExp(`\\b${escapeRe(f.trim())}\\b`, 'gi'), label)
+      for (const f of full) t = t.replace(new RegExp(`(?<![\\p{L}])${escapeRe(f.trim())}(?![\\p{L}])`, 'giu'), label)
       for (const part of [p.firstName, p.lastName]) {
         const w = part.trim()
         if (w.length >= 3) t = t.replace(new RegExp(`(?<![\\p{L}])${escapeRe(w)}(?![\\p{L}])`, 'giu'), label)
       }
     }
+    if (this.others.full) t = t.replace(this.others.full, '[nome]')
+    if (this.others.words) t = t.replace(this.others.words, '[nome]')
     return t
   }
 }
@@ -197,6 +228,7 @@ async function lookup(store: DataStore): Promise<Lookup> {
 export async function exportDay(store: DataStore, date: ISODate, opts: AiExportOptions): Promise<AiExport> {
   const lk = await lookup(store)
   const an = new Anonymizer()
+  an.hide(await store.patients.list({ includeArchived: true }))
   const now = opts.today ?? date
   const appts = (await store.appointments.range(date, date)).filter((a) => a.status !== 'annullato')
   const patients = new Map((await store.patients.getMany([...new Set(appts.map((a) => a.patientId))])).map((p) => [p.id, p]))
@@ -244,6 +276,7 @@ export async function exportDay(store: DataStore, date: ISODate, opts: AiExportO
 export async function exportWeek(store: DataStore, date: ISODate, opts: AiExportOptions): Promise<AiExport> {
   const lk = await lookup(store)
   const an = new Anonymizer()
+  an.hide(await store.patients.list({ includeArchived: true }))
   const now = opts.today ?? date
   const from = startOfWeek(date)
   const to = addDays(from, 6)
@@ -252,20 +285,12 @@ export async function exportWeek(store: DataStore, date: ISODate, opts: AiExport
   const visits = await store.visits.range(from, to)
   const visitByAppt = new Map(visits.filter((v) => v.appointmentId).map((v) => [v.appointmentId!, v]))
 
-  // Richiami scaduti o in scadenza (entro il mese della data) senza appuntamento futuro.
-  const settings = await store.settings.get()
-  const all = await store.patients.list()
-  const recalls: { p: Patient; due: string }[] = []
+  // Richiami scaduti o in scadenza (entro il mese della data) non ancora prenotati: stessa regola della Lista richiami.
   const month = now.slice(0, 7)
-  for (const p of all) {
-    const last = (await store.visits.byPatient(p.id))[0]
-    if (!last) continue
-    const due = recallDue(p, last, settings)
-    if (due > month) continue
-    const future = (await store.appointments.byPatient(p.id)).some((a) => a.date >= now && a.status === 'previsto')
-    if (!future) recalls.push({ p, due })
-  }
-  recalls.sort((a, b) => a.due.localeCompare(b.due))
+  const recalls = (await buildRecallList(store, now))
+    .filter((x) => x.due <= month && x.state !== 'prenotato')
+    .map((x) => ({ p: x.patient, due: x.due, last: x.lastVisit.date }))
+    .sort((a, b) => a.due.localeCompare(b.due))
 
   const ids = [...new Set(appts.map((a) => a.patientId))]
   const patients = new Map((await store.patients.getMany(ids)).map((p) => [p.id, p]))
@@ -321,8 +346,7 @@ export async function exportWeek(store: DataStore, date: ISODate, opts: AiExport
   out.push('## Richiami da fissare', '')
   if (!recalls.length) out.push('Nessun richiamo scaduto senza appuntamento.')
   for (const r of recalls) {
-    const last = (await store.visits.byPatient(r.p.id))[0]
-    out.push(`- ${an.label(r.p)}: richiamo ${formatMonth(r.due)}, ultima visita ${last ? formatDate(last.date) : '—'}`)
+    out.push(`- ${an.label(r.p)}: richiamo ${formatMonth(r.due)}, ultima visita ${formatDate(r.last)}`)
   }
   out.push(...footer(opts))
   return { title, text: out.join('\n'), patients: an.count }
@@ -336,6 +360,7 @@ export async function exportPatient(store: DataStore, patientId: string, opts: A
   if (!p) return undefined
   const lk = await lookup(store)
   const an = new Anonymizer()
+  an.hide(await store.patients.list({ includeArchived: true }))
   const label = an.label(p)
   const [visits, appts, settings] = await Promise.all([
     store.visits.byPatient(p.id),
@@ -351,7 +376,8 @@ export async function exportPatient(store: DataStore, patientId: string, opts: A
   if (p.allergies?.trim()) out.push(`- Allergie: ${oneLine(an.scrub(p.allergies))}`)
   if (p.medicalNotes?.trim()) out.push(`- Anamnesi e avvertenze: ${oneLine(an.scrub(p.medicalNotes))}`)
   out.push(`- Visite registrate: ${visits.length}`)
-  if (visits[0]) out.push(`- Prossimo richiamo: ${formatMonth(recallDue(p, visits[0], settings))}`)
+  const last = lastSession(visits, appts, opts.today)
+  if (last) out.push(`- Prossimo richiamo: ${formatMonth(recallDue(p, last, settings))}`)
   out.push('')
 
   const upcoming = appts.filter((a) => a.date >= opts.today && a.status === 'previsto')

@@ -41,17 +41,16 @@ export function useUnlocked(): boolean {
 export function useObjectUrl(load: (() => Promise<Blob | undefined>) | null, deps: DependencyList): string | undefined {
   const [url, setUrl] = useState<string>()
   useEffect(() => {
-    if (!load) {
-      setUrl(undefined)
-      return
-    }
+    // Mai l'immagine di prima (di un altro paziente) mentre la nuova si carica o se non c'è.
+    setUrl(undefined)
+    if (!load) return
     let alive = true
     let made: string | undefined
     load().then((b) => {
       if (!alive || !b) return
       made = URL.createObjectURL(b)
       setUrl(made)
-    })
+    }, () => {})
     return () => {
       alive = false
       if (made) URL.revokeObjectURL(made)
