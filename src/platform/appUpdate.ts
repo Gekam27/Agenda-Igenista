@@ -13,16 +13,28 @@ export function trackEdits(): () => void {
   const onInput = (e: Event) => {
     if (e.target instanceof Element) edited.add(e.target)
   }
+  // Pulsanti dentro un modulo (denti, studi) e firma sul canvas non mandano `input`.
+  const onPress = (e: Event) => {
+    const el = e.target instanceof Element ? e.target.closest('form, canvas') : null
+    if (el) edited.add(el)
+  }
   document.addEventListener('input', onInput, true)
+  document.addEventListener('pointerdown', onPress, true)
+  document.addEventListener('click', onPress, true)
   return () => {
     document.removeEventListener('input', onInput, true)
+    document.removeEventListener('pointerdown', onPress, true)
+    document.removeEventListener('click', onPress, true)
     edited.clear()
   }
 }
 
+/** Da non interrompere anche senza modifiche: seduta, fogli aperti, chiave di recupero mostrata una volta sola. */
+const HOLD = 'body.chair-on, [role="dialog"], dialog[open], [data-hold-update]'
+
 function busy(): boolean {
   for (const el of edited) if (!el.isConnected) edited.delete(el)
-  return edited.size > 0 || document.body.classList.contains('chair-on')
+  return edited.size > 0 || document.querySelector(HOLD) !== null
 }
 
 /**

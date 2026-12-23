@@ -62,3 +62,33 @@ it('durante la seduta in poltrona non ricarica mai', () => {
   vi.advanceTimersByTime(10_000)
   expect(reload).toHaveBeenCalledTimes(1)
 })
+
+for (const [caso, html] of [
+  ['la chiave di recupero al primo avvio', '<p data-hold-update>CHIAVE</p>'],
+  ['un foglio aperto, come la nuova chiave nelle impostazioni', '<div role="dialog">CHIAVE</div>'],
+]) {
+  it(`non ricarica mentre è a schermo ${caso}`, () => {
+    document.body.innerHTML = html
+    const reload = vi.fn()
+    cancel = reloadWhenIdle(reload)
+    vi.advanceTimersByTime(60_000)
+    expect(reload).not.toHaveBeenCalled()
+    document.body.innerHTML = ''
+    vi.advanceTimersByTime(10_000)
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+}
+
+for (const [caso, html, evento] of [
+  ['una firma disegnata', '<canvas></canvas>', 'pointerdown'],
+  ['i pulsanti di un modulo', '<form><button type="button">36</button></form>', 'click'],
+]) {
+  it(`non cancella ${caso}`, () => {
+    document.body.innerHTML = html
+    document.querySelector('canvas, button')!.dispatchEvent(new Event(evento, { bubbles: true }))
+    const reload = vi.fn()
+    cancel = reloadWhenIdle(reload)
+    vi.advanceTimersByTime(60_000)
+    expect(reload).not.toHaveBeenCalled()
+  })
+}
