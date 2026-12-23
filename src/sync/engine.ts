@@ -617,23 +617,23 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     // Un gruppo per tabella: se il cloud rifiuta una tabella nuova, le altre passano lo stesso.
     const groups = new Map<string, OutboxEntry[]>()
     for (const e of all) groups.set(e.tbl, [...(groups.get(e.tbl) ?? []), e])
-    // I pazienti per ultimi: chi riceve la cancellazione di un paziente ha già ricevuto
-    // quelle dei suoi dati (e dei loro conflitti), vedi resurrectIfNewData.
-    const patients = groups.get('patients')
-    if (patients) {
-      groups.delete('patients')
-      groups.set('patients', patients)
-    }
+    // Pazienti nuovi o modificati per primi: se la rete cade a metà, gli altri non ricevono
+    // sedute di un paziente che non hanno mai visto. Le cancellazioni di pazienti per ultime:
+    // chi le riceve ha già ricevuto quelle dei loro dati e conflitti (vedi resurrectIfNewData).
+    const order: [string, OutboxEntry[]][] = [...groups].filter(([tbl]) => tbl !== 'patients')
+    const patients = groups.get('patients') ?? []
+    order.unshift(['patients', patients.filter((e) => !e.ver)])
+    order.push(['patients', patients.filter((e) => e.ver)])
     const waiting: string[] = []
     const rejected: NonNullable<SyncMeta['rejected']> = []
     const known = new Map(((await getMeta())?.rejected ?? []).map((x) => [`${x.tbl}:${x.id}`, x]))
     let n = 0
-    for (const [tbl, entries] of groups) {
+    for (const [tbl, entries] of order) {
       try {
         n += await pushEntries(remote, uid, entries, run, known, rejected)
       } catch (err) {
         if (!isUnknownTable(err)) throw err
-        waiting.push(tbl)
+        if (!waiting.includes(tbl)) waiting.push(tbl)
       }
     }
     const before = (await getMeta())?.waitingTables ?? []
@@ -657,14 +657,21 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       for (const e of batch) {
         // Riga letta solo se il giro è ancora valido: dopo un ripristino una riga "mancante"
         // diventerebbe una lapide e cancellerebbe il record nel cloud.
-        const row = (await db.transaction('rw', db.table(e.tbl), db.syncMeta, db.outbox, async () => {
+        const row = await db.transaction('rw', db.table(e.tbl), db.syncMeta, db.outbox, async () => {
           await checkRun(run)
           const r = (await db.table(e.tbl).get(e.id)) as LocalRow | undefined
           // Da qui questa versione può arrivare al cloud: le versioni successive la terranno tra le antenate.
           const cur = await db.outbox.get([e.tbl, e.id])
           if (r?.ver && cur && cur.sent !== r.ver) await db.outbox.put({ ...cur, sent: r.ver })
-          return r
-        })) as Record<string, unknown> | undefined
+          // Cancellato dopo aver letto la coda: `e` non ha la discendenza (né l'elenco dei dati del
+          // paziente) della lapide. Quella giusta è in coda e parte al prossimo giro.
+          if (!r && cur?.at !== e.at) return 'later' as const
+          return r as Record<string, unknown> | undefined
+        })
+        if (row === 'later') {
+          skipped.add(e)
+          continue
+        }
         if (!row) {
           // I file nel cloud NON si tolgono qui: se il server rifiuta la lapide perché
           // un altro telefono ha modificato la foto dopo, la foto resta viva e i suoi

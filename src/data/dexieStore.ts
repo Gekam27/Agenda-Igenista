@@ -518,7 +518,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   }
 
   /**
-   * Un dato nuovo di un paziente appena cancellato (qui o su un altro dispositivo, con il modulo
+   * Un dato (nuovo o modificato) di un paziente appena cancellato (qui o su un altro dispositivo, con il modulo
    * ancora aperto) resterebbe salvato ma invisibile: meglio un errore, con il testo ancora sullo schermo.
    * Dentro una transazione con patients, graves e outbox.
    */
@@ -570,7 +570,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       return db.transaction('rw', [...new Set<Table>([db[table], db.outbox, db.conflicts, db.graves, db.patients])], async () => {
         const cur = (await db[table].get(id)) as Row | undefined
         if (!sameRow(cur, existing) || (await lastKnownAt(table, id, cur)) !== floor) return 'retry' as const
-        if (!cur) await checkPatientAlive(table, (clean as { patientId?: unknown }).patientId)
+        await checkPatientAlive(table, (clean as { patientId?: unknown }).patientId)
         const line = await rowLine(table, id, now, cur, extraAnc)
         await db[table].put({ ...enc, ...line })
         await track(table, id, now)

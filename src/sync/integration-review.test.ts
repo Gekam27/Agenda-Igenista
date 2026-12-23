@@ -213,4 +213,84 @@ describe('invio', () => {
     expect((await b.store.visits.get(v.id))!.notes).toBe('dopo')
     expect(await b.store.conflicts.count()).toBe(0)
   })
+
+  it('I3: la rete cade dopo la prima tabella: mai una seduta di un paziente sconosciuto sugli altri telefoni', async () => {
+    const { cloud, a, b } = await setup()
+    const p = await a.store.patients.save({ firstName: 'Nuovo', lastName: 'Paziente', studioIds: [] })
+    await a.store.visits.save({ ...VISIT, patientId: p.id, notes: 'prima seduta' } as never)
+    const r = cloud.remote()
+    const push = r.push
+    let calls = 0
+    r.push = async (recs) => {
+      if (calls++) throw new Error('rete')
+      return push(recs)
+    }
+    await expect(a.engine.sync(r)).rejects.toThrow('rete')
+    await sync(b, cloud)
+    const orphans = []
+    for (const v of await b.store.visits.range('2000-01-01', '2100-01-01')) if (!(await b.store.patients.get(v.patientId))) orphans.push(v.notes)
+    expect(orphans).toEqual([])
+  })
+
+  it('I4: paziente cancellato mentre parte la sua modifica: la lapide porta comunque l elenco dei dati', async () => {
+    const { cloud, a, b, p } = await setup()
+    await a.store.patients.save({ ...(await a.store.patients.get(p.id))!, phone: '1' })
+    await b.store.visits.save({ ...VISIT, patientId: p.id, notes: 'nuova su B' } as never)
+    const r = cloud.remote()
+    // La cancellazione arriva dopo che il giro ha letto la coda e prima che legga la riga.
+    const toArray = a.store.db.outbox.toArray.bind(a.store.db.outbox)
+    let reads = 0
+    vi.spyOn(a.store.db.outbox, 'toArray').mockImplementation((async () => {
+      const all = await toArray()
+      if (++reads === 3) await a.store.patients.remove(p.id)
+      return all
+    }) as never)
+    await a.engine.sync(r)
+    expect(reads).toBeGreaterThanOrEqual(3)
+    vi.restoreAllMocks()
+    await syncAll(cloud, [b, a, b], 2)
+    for (const d of [a, b]) {
+      expect(await d.store.patients.get(p.id)).toBeTruthy()
+      expect((await d.store.visits.byPatient(p.id)).map((v) => v.notes)).toEqual(['nuova su B'])
+    }
+  })
+
+  it('I5: ciò che il cloud rifiuta non fa ripartire subito un altro giro, e una sostituzione più piccola parte', async () => {
+    const { cloud, a } = await setup()
+    const base = { title: 'Grande', category: 'altro', date: '2026-12-01', fileName: 'g.pdf' }
+    const doc = await a.store.docs.save({ ...base, file: new Blob([new Uint8Array(2000)]) } as never)
+    const r = cloud.remote()
+    const put = r.putBlob
+    let tries = 0
+    r.putBlob = async (path, bytes) => {
+      if (bytes.length > 1000) {
+        tries++
+        throw new Error('The object exceeded the maximum allowed size')
+      }
+      return put(path, bytes)
+    }
+    await a.engine.sync(r)
+    await a.engine.sync(r)
+    expect(tries).toBe(1)
+    expect(await a.engine.pendingCount()).toBe(1)
+    expect(await a.engine.sendableCount()).toBe(0)
+    await a.store.docs.save({ ...base, id: doc.id, file: new Blob([new Uint8Array(10)]) } as never)
+    expect((await a.engine.sync(r)).rejected).toBeUndefined()
+    expect(await a.engine.pendingCount()).toBe(0)
+  })
+
+  it('I6: una riga troppo grande in mezzo a un blocco: le altre partono', async () => {
+    const { cloud, a, p } = await setup()
+    await a.store.visits.save({ ...VISIT, patientId: p.id, notes: 'x'.repeat(5000) } as never)
+    await a.store.visits.save({ ...VISIT, patientId: p.id, notes: 'piccola' } as never)
+    const r = cloud.remote()
+    const push = r.push
+    r.push = async (recs) => {
+      if (recs.some((x) => x.payload.length > 4000)) throw new Error('new row for relation "records" violates check constraint "records_payload_check"')
+      return push(recs)
+    }
+    expect((await a.engine.sync(r)).rejected).toBe(1)
+    expect([...cloud.records.values()].filter((x) => x.tbl === 'visits')).toHaveLength(2)
+    expect(await a.engine.pendingCount()).toBe(1)
+  })
 })
