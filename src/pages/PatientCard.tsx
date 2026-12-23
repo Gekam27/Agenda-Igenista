@@ -5,6 +5,7 @@ import { store } from '../data'
 import { PHOTO_KINDS, type Photo, type PhotoKind } from '../data/types'
 import { capitalize, formatDate, formatMonth, formatShort, fromISODate, today } from '../domain/dates'
 import { currentConsent } from '../domain/informativa'
+import { deletePatient } from '../share/deletePatient'
 import { fullName } from '../domain/patients'
 import { recallDue, recallMonthsFor } from '../domain/recalls'
 import { Avatar } from '../ui/Avatar'
@@ -514,7 +515,7 @@ function PrivacySection({ patientId, name }: { patientId: string; name: string }
             )
           )
             return
-          await store.patients.remove(patientId)
+          if (!(await deletePatient(store, patientId, (m) => confirm(m)))) return
           toast('Scheda cancellata')
           navigate('/pazienti', { replace: true })
         }}
