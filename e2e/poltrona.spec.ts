@@ -33,7 +33,9 @@ const sheet = (page: Page, name: string) => page.getByRole('dialog', { name })
 
 async function write(page: Page, text: string) {
   await page.getByRole('button', { name: 'Scrivi', exact: true }).click()
-  await sheet(page, 'Scrivi appunto').getByRole('textbox', { name: 'Appunto' }).fill(text)
+  const field = sheet(page, 'Scrivi appunto').getByRole('textbox', { name: 'Appunto' })
+  await expect(field).toBeFocused() // senza fuoco nel campo l'iPhone non apre la tastiera
+  await field.fill(text)
   await page.getByRole('button', { name: 'Salva appunto' }).click()
   await expect(page.locator('.sc-entry', { hasText: text })).toBeVisible()
 }
