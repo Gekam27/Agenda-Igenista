@@ -31,3 +31,4 @@ dist-poltrona-qa
 /e2e/zz-*
 /dist-sync
 /dist-prova
+supabase/.temp/
