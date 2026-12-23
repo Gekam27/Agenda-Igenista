@@ -7,6 +7,7 @@ import { store } from '../data'
 import type { ConflictView, Patient } from '../data/types'
 import { conflictDiff, conflictText, formatStamp, hiddenDiff, identityLine, recordFields, tableLabel, type FieldDiff, type Names } from '../domain/conflictFields'
 import { fullName } from '../domain/patients'
+import { deletePatient } from '../share/deletePatient'
 import { Empty, PageHeader, useToast } from '../ui/Feedback'
 import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
@@ -70,7 +71,11 @@ function ConflictCard({ item }: { item: Item }) {
   const act = useAsyncAction(async (choice: 'keep-current' | 'apply-lost') => {
     const question = choice === 'apply-lost' ? text.confirm : text.confirmKeep
     if (question && !confirm(question)) return
-    await store.conflicts.resolve(c.id, choice, seen(c))
+    const resolve = () => store.conflicts.resolve(c.id, choice, seen(c))
+    // Cancellare un paziente chiude prima i link della sua scheda, come dalla scheda stessa.
+    if (choice === 'apply-lost' && c.tbl === 'patients' && c.kind !== 'edit') {
+      if (!(await deletePatient(store, c.recordId, (m) => confirm(m), resolve))) return
+    } else await resolve()
     toast('Scelta salvata')
   })
   return (
