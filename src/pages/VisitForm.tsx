@@ -120,6 +120,9 @@ function VisitEditor({ draftName }: { draftName: string }) {
   const [gone, setGone] = useState(false)
   /** La versione da cui parte il modulo (senza id se la visita è nuova). */
   const base = useRef<Partial<Visit>>({})
+  // Avviso in attesa di decisione. Un ref e non solo lo stato: all'uscita dall'app arrivano due eventi di seguito
+  // (visibilitychange e pagehide), e il secondo salvataggio parte prima che l'avviso sia a schermo.
+  const pendingNotice = useRef<Error>(undefined)
   const formRef = useRef(form)
   const edits = useRef(0)
   const alive = useRef(true)
@@ -139,6 +142,7 @@ function VisitEditor({ draftName }: { draftName: string }) {
     const { existing, appt, patient, unsaved } = data
     if (patient && unsaved) {
       base.current = unsaved.base
+      if (unsaved.clash || unsaved.gone) pendingNotice.current = new Error('Controlla e salva di nuovo.')
       setClash(unsaved.clash)
       setGone(!!unsaved.gone)
       setDirty(true)
@@ -158,8 +162,11 @@ function VisitEditor({ draftName }: { draftName: string }) {
 
   // I salvataggi vanno in fila: quello automatico crea la visita, il pulsante aggiorna la stessa.
   const queue = useRef<Promise<unknown>>(Promise.resolve())
-  const persist = useCallback((): Promise<Visit> => {
+  const persist = useCallback((byUser = false): Promise<Visit> => {
+    // Vale solo la scelta di chi l'avviso lo aveva già davanti quando ha premuto Salva.
+    const answered = byUser ? pendingNotice.current : undefined
     const run = queue.current.catch(() => {}).then(async () => {
+      if (pendingNotice.current && pendingNotice.current !== answered) throw pendingNotice.current
       const at = edits.current
       const sent = formRef.current!
       try {
@@ -177,9 +184,11 @@ function VisitEditor({ draftName }: { draftName: string }) {
         const taken = after.fields.filter((k) => !same(tidy[k as keyof Visit], saved[k as keyof Visit]))
         if (taken.length) {
           setClash({ fields: taken, other: saved })
-          throw new ChangedElsewhereError(taken, saved, next as unknown as Visit)
+          pendingNotice.current = new ChangedElsewhereError(taken, saved, next as unknown as Visit)
+          throw pendingNotice.current
         }
         if (edits.current === at) setDirty(false)
+        pendingNotice.current = undefined
         setClash(undefined)
         setGone(false)
         dropForm(draftName)
@@ -188,6 +197,7 @@ function VisitEditor({ draftName }: { draftName: string }) {
         if (e instanceof ChangedElsewhereError && (e.current as unknown as Visit) !== base.current) {
           const { fields, current, merged } = e as unknown as ChangedElsewhereError<Visit>
           const { merged: next } = rebase(sent as Visit, formRef.current as Visit, merged, VISIT_GROUPS)
+          pendingNotice.current = e
           base.current = current
           put(next)
           setClash({ fields, other: current })
@@ -196,6 +206,7 @@ function VisitEditor({ draftName }: { draftName: string }) {
           const asNew = (v: Partial<Visit>) => ({ ...v, id: undefined, createdAt: undefined, updatedAt: undefined })
           base.current = asNew(base.current)
           put(asNew(formRef.current!))
+          pendingNotice.current = e
           setGone(true)
         }
         throw e
@@ -246,7 +257,7 @@ function VisitEditor({ draftName }: { draftName: string }) {
   const save = useAsyncAction(async () => {
     if (!form) return
     setAutosaveError(undefined)
-    const saved = await persist()
+    const saved = await persist(true)
     // Solo se l'appuntamento è ancora di questo paziente.
     const appt = saved.appointmentId ? await store.appointments.get(saved.appointmentId) : undefined
     if (appt?.patientId === patientId) await store.appointments.setStatus(appt.id, 'fatto')

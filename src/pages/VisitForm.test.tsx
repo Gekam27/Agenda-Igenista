@@ -145,6 +145,39 @@ describe('modifiche da un altro dispositivo', () => {
   })
 })
 
+describe('uscita dall’app: due eventi di seguito', () => {
+  const leave = () =>
+    act(async () => {
+      window.dispatchEvent(new Event('pagehide'))
+      window.dispatchEvent(new Event('pagehide'))
+    })
+
+  it('note cambiate altrove: il secondo salvataggio non le copre', async () => {
+    const v = await S().visits.save({ patientId: pid, date: '2026-12-01', notes: 'base' })
+    open(`/pazienti/${pid}/visita/${v.id}`)
+    await write('mie')
+    await S().visits.save({ ...v, notes: 'dal tablet' })
+    await leave()
+    await screen.findByText('dal tablet')
+    await settle()
+    expect((await S().visits.get(v.id))?.notes).toBe('dal tablet')
+    pressSave()
+    await screen.findByText('prima')
+    expect((await S().visits.get(v.id))?.notes).toBe('mie')
+  })
+
+  it('visita eliminata altrove: il secondo salvataggio non la ricrea', async () => {
+    const v = await S().visits.save({ patientId: pid, date: '2026-12-01', notes: 'base' })
+    open(`/pazienti/${pid}/visita/${v.id}`)
+    await write('mie')
+    await S().visits.remove(v.id)
+    await leave()
+    await screen.findByText(/eliminata mentre la modificavi/)
+    await settle()
+    expect(await S().visits.byPatient(pid)).toEqual([])
+  })
+})
+
 describe('difetti trovati dalla revisione indipendente', () => {
   it("appuntamento passato all'omonimo mentre si scrive: le note non finiscono nella sua visita", async () => {
     const a = await appt()
