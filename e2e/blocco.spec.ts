@@ -25,6 +25,8 @@ test('blocco automatico: 5 minuti di solito, 20 in poltrona', async ({ page }) =
   await go(page, `#/pazienti/${pid}/poltrona`)
   await page.getByRole('textbox', { name: 'Note della seduta' }).fill('Nota prima della pausa')
   await page.clock.fastForward('10:00')
+  // L'orologio finto fa passare i 10 minuti in un istante: si lascia finire il salvataggio automatico, come nella realtà.
+  await expect(page).toHaveURL(/visita=/)
   await expect(page.getByRole('heading', { name: 'Bentornata' })).toBeHidden()
   await page.clock.fastForward('11:00')
   await expect(page.getByRole('heading', { name: 'Bentornata' })).toBeVisible()

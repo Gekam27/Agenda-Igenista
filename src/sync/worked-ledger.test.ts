@@ -358,6 +358,70 @@ describe('più dispositivi che non si sono ancora visti (revisione indipendente)
     await both(async (d) => expect(await kept(d)).toHaveLength(1))
   })
 
+  it('una seduta annullata e poi tolta non torna pagata se un altro telefono, rimasto a "fatto", elimina il paziente', async () => {
+    const { a, b, p, v, edit, wait, all, confirmGone, both, kept } = await pair()
+    await edit(a, { status: 'annullato' })
+    await a.store.appointments.remove(v.id)
+    await wait()
+    await b.store.patients.remove(p.id)
+    await all()
+    await confirmGone()
+    await both(async (d) => expect(await kept(d)).toEqual([]))
+  })
+
+  it('un conflitto qualunque sulla scheda del paziente non fa restare pagata una seduta tolta', async () => {
+    const { a, b, p, v, edit, wait, all, both, kept } = await pair()
+    const phone = async (d: Dev, value: string) => d.store.patients.save({ ...(await d.store.patients.get(p.id))!, phone: value })
+    await phone(a, '1')
+    await a.store.appointments.remove(v.id)
+    await wait()
+    await phone(b, '2')
+    await edit(b, { notes: 'nota' })
+    await all()
+    const open = await a.store.conflicts.list()
+    expect(open.map((c) => `${c.tbl}:${c.kind}`).sort()).toEqual(['appointments:deleted-here', 'patients:edit'])
+    // La versione persa della seduta è la cancellazione: sceglierla toglie la seduta.
+    await a.store.conflicts.resolve(open.find((c) => c.tbl === 'appointments')!.id, 'apply-lost')
+    await all()
+    await both(async (d) => {
+      expect(await d.store.patients.get(p.id)).toBeDefined()
+      expect(await kept(d)).toEqual([])
+    })
+  })
+
+  it("annullare un ripristino con una copia fatta da un'app non aggiornata non cancella i compensi degli eliminati", async () => {
+    const { cloud, passphrase, a, b, p, all, both, kept } = await pair()
+    await b.store.backup.importAll(await b.store.backup.exportAll(), { passphrase })
+    await b.engine.resolveRestore(cloud.remote(), 'cloud')
+    await a.store.patients.remove(p.id)
+    await all()
+    // Le copie di B come le avrebbe lasciate un'app senza righe contabili.
+    const db = b.store.db
+    await db.recoveryRows.filter((r) => r.tbl === 'worked' || (r.tbl === 'outbox' && (r.row as { tbl: string }).tbl === 'worked')).delete()
+    await db.recovery.toCollection().modify((h) => void delete h.worked)
+    const [last] = await b.store.backup.snapshots()
+    await b.store.backup.undoRestore(last.id)
+    if (!b.store.vault.unlocked) await b.store.vault.unlock(passphrase)
+    expect(await kept(b)).toHaveLength(1)
+    await b.engine.resolveRestore(cloud.remote(), 'backup')
+    await all()
+    await both(async (d) => expect(await kept(d)).toHaveLength(1))
+  })
+
+  it('dopo il ripristino di un backup vecchio senza cloud, eliminare di nuovo il paziente non cambia il compenso', async () => {
+    const { passphrase, a, p, edit, kept } = await pair()
+    const old = await a.store.backup.exportAll()
+    const key = a.store.vault.key()
+    const tables = await decryptJson<Record<string, unknown[]>>(key, old.data, aad('backup', old.exportedAt))
+    delete tables.worked
+    await edit(a, { durationMin: 90 })
+    await a.store.patients.remove(p.id)
+    await a.store.backup.importAll({ ...old, data: await encryptJson(key, tables, aad('backup', old.exportedAt)) }, { passphrase })
+    expect(await kept(a)).toMatchObject([{ durationMin: 45 }])
+    await a.store.patients.remove(p.id)
+    expect(await kept(a)).toMatchObject([{ durationMin: 45 }])
+  })
+
   it('le righe di uno stesso paziente non si riconoscono dagli orari, e delle righe tolte non resta niente di leggibile', async () => {
     const { store, gone } = await agenda()
     await store.patients.remove(gone.id)

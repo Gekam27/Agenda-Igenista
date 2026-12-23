@@ -280,6 +280,8 @@ export interface SnapshotHeader {
   rows: number
   /** Generazione del collegamento scritta dall'operazione distruttiva (vedi undoRestore). */
   linkAfter?: string
+  /** L'istantanea conosce le righe contabili (`worked`): senza, è di un'app più vecchia e su quelle non dice niente. */
+  worked?: boolean
 }
 export type SnapshotReason = 'import' | 'cloud' | 'adopt' | 'undo'
 /** Istantanee tenute al massimo (la più recente e quella prima). */
@@ -793,6 +795,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   async function removeAny(tbl: string, id: string) {
     if (tbl === 'patients') return store.patients.remove(id)
     vault.key()
+    const leavingPatients = tbl === 'appointments' ? await leavingConflicts((await db.appointments.get(id))?.patientId) : []
     await db.transaction('rw', db.table(tbl), db.outbox, db.worked, db.graves, db.conflicts, async () => {
       const prev = (await db.table(tbl).get(id)) as Row | undefined
       if (!prev) return
@@ -800,8 +803,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       const at = nextStamp(prev.updatedAt)
       if (tbl === 'appointments') {
         // Con l'eliminazione del paziente ancora da confermare, la seduta se ne va perché se ne va lui: il compenso resta.
-        const leaving = await db.conflicts.where('[tbl+recordId]').equals(['patients', prev.patientId as string]).filter((c) => c.status === 'open').count()
-        if (leaving) await keepWorkedIn([prev])
+        const stillOpen = (await db.conflicts.bulkGet(leavingPatients)).some((c) => c?.status === 'open')
+        if (stillOpen) await keepWorkedIn([prev])
         else await unworkIn(prev, id, at)
       }
       await track(tbl, id, at, await lineIn(tbl, id, prev))
@@ -911,8 +914,28 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
    */
   async function unworkIn(prev: Row | undefined, id: string, removedAt: string) {
     const kept = await db.worked.get(id)
-    if (!kept && prev?.status !== 'fatto' && prev?.status !== 'non_presentato') return
-    await dropWorkedIn(id, nextStamp(await lastKnownAt('worked', id, kept), workedAt(removedAt)))
+    const known = await lastKnownAt('worked', id, kept)
+    // Anche se qui risulta annullata: prima può essere stata "fatto", e un altro dispositivo può essere fermo lì.
+    if (!prev ? !kept : neverWorked(prev, known)) return
+    await dropWorkedIn(id, nextStamp(known, workedAt(removedAt)))
+  }
+
+  /** Conflitti aperti del paziente che dicono "eliminato altrove": aspettano la conferma dell'eliminazione. */
+  async function leavingConflicts(patientId: unknown): Promise<string[]> {
+    if (typeof patientId !== 'string') return []
+    const open = await db.conflicts.where('[tbl+recordId]').equals(['patients', patientId]).filter((c) => c.status === 'open').toArray()
+    const kinds = await Promise.all(open.map((c) => decode<StoredConflict>('conflicts', c)))
+    return kinds.filter((c) => c.kind === 'deleted-elsewhere').map((c) => c.id)
+  }
+
+  /**
+   * Righe contabili da tenere quando i dati di questa agenda vengono sostituiti da altri che non le conoscono (backup
+   * o istantanea di un'app più vecchia). Non quelle delle sedute che tornano: vale la seduta.
+   */
+  async function workedToKeep(vaultCreatedAt: unknown, comingBack: Iterable<string>): Promise<Row[]> {
+    if ((await db.vault.get('vault'))?.createdAt !== vaultCreatedAt) return []
+    const back = new Set(comingBack)
+    return db.worked.filter((w) => !back.has(w.id)).toArray()
   }
 
   /** Versioni perse di sedute del paziente, ancora da scegliere: possono dire che la seduta è stata fatta. */
@@ -938,7 +961,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       }
     }
     const last = await db.recovery.orderBy('seq').last()
-    await db.recovery.put({ id, seq: (last?.seq ?? 0) + 1, at: nowIso(), reason, rows, ...(linkAfter ? { linkAfter } : {}) })
+    await db.recovery.put({ id, seq: (last?.seq ?? 0) + 1, at: nowIso(), reason, rows, worked: true, ...(linkAfter ? { linkAfter } : {}) })
     return id
   }
 
@@ -1456,8 +1479,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           // Un backup di un'app che non aveva ancora le righe contabili non dice che non ce ne sono: quelle di
           // questa agenda restano, e se il backup sostituisce il cloud restano anche lì (vedi resolveRestore).
           const keepWorked = !tables.worked
-          const sameAgenda = (await db.vault.get('vault'))?.createdAt === rec.createdAt
-          const worked = keepWorked && sameAgenda ? await db.worked.toArray() : []
+          const worked = keepWorked ? await workedToKeep(rec.createdAt, (tables.appointments ?? []).map((a) => a.id as string)) : []
           await Promise.all(snapshotTables().filter((t) => t.name !== 'syncMeta').map((t) => t.clear()))
           // Nuova generazione del collegamento: un giro di sync in corso non scrive sul ripristino.
           if (syncMeta) await db.syncMeta.put({ ...syncMeta, restorePending: true, keepWorked, linkId: linkAfter })
@@ -1531,7 +1553,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           .transaction('rw', db.tables, async () => {
             const header = await db.recovery.get(id)
             if (!header) throw new Error('Copia di sicurezza non trovata (forse scaduta).')
-            type Meta = SyncMetaRow & { restorePending?: boolean; linkId?: string; userId?: string }
+            type Meta = SyncMetaRow & { restorePending?: boolean; keepWorked?: boolean; linkId?: string; userId?: string }
             const before = (await db.syncMeta.get('sync')) as Meta | undefined
             // Anche l'annullamento si può annullare: prima l'istantanea di adesso.
             const undoId = await writeSnapshot('undo')
@@ -1539,10 +1561,17 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
             // (sempre quella che si annulla e quella appena fatta).
             const others = (await db.recovery.orderBy('seq').reverse().toArray()).filter((h) => h.id !== id && h.id !== undoId)
             for (const [i, h] of others.entries()) if (i >= MAX_SNAPSHOTS - 1 || expired(h)) await dropSnapshot(h.id)
+            // Istantanea di un'app senza righe contabili: come per un backup vecchio (vedi importAll).
+            const inSnap = async (tbl: string) => (await db.recoveryRows.where('[snap+tbl]').equals([id, tbl]).toArray()).map((r) => r.row as Row)
+            const worked = header.worked ? [] : await workedToKeep((await inSnap('vault')).find((v) => v.id === 'vault')?.createdAt, (await inSnap('appointments')).map((a) => a.id))
             await Promise.all(snapshotTables().map((t) => t.clear()))
             for (const t of snapshotTables()) {
               const rows = await db.recoveryRows.where('[snap+tbl]').equals([id, t.name]).toArray()
               for (let i = 0; i < rows.length; i += CHUNK) await t.bulkPut(rows.slice(i, i + CHUNK).map((r) => r.row))
+            }
+            for (const w of worked) {
+              await db.worked.put(w)
+              await track('worked', w.id, w.updatedAt)
             }
             // Sedute In poltrona: non sono nell'istantanea e restano come sono, tranne quelle di un'altra agenda
             // o di pazienti che dopo l'annullamento non esistono più.
@@ -1557,12 +1586,12 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
                 // corso si ferma). La sync riparte da sola solo se il ripristino annullato è proprio
                 // quello ancora in attesa (niente è uscito da qui); altrimenti aspetta una scelta.
                 const unresolved = !!before.restorePending && !!header.linkAfter && before.linkId === header.linkAfter
-                await db.syncMeta.put({ ...meta, id: 'sync', linkId: newId(), ...(unresolved ? {} : { restorePending: true }) } as SyncMetaRow)
+                await db.syncMeta.put({ ...meta, id: 'sync', linkId: newId(), ...(unresolved ? {} : { restorePending: true }), keepWorked: !header.worked || !!(meta.restorePending && meta.keepWorked) } as SyncMetaRow)
               }
             } else if (before) {
               // Collegato dopo l'istantanea: il collegamento resta, ma i dati rimessi non sono
               // quelli del cloud: la sync aspetta che l'utente scelga chi vince.
-              await db.syncMeta.put({ ...before, id: 'sync', linkId: newId(), restorePending: true } as SyncMetaRow)
+              await db.syncMeta.put({ ...before, id: 'sync', linkId: newId(), restorePending: true, keepWorked: !header.worked } as SyncMetaRow)
             }
           })
           .catch((e) => {
