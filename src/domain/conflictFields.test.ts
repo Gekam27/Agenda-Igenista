@@ -62,6 +62,7 @@ describe('versioni da rivedere', () => {
 
   it('unica copia rimasta: anche lasciare cancellato chiede conferma; già cancellato: nessuna falsa scelta', () => {
     expect(conflictText({ kind: 'edit', tbl: 'visits' }, false).confirmKeep).toMatch(/unica rimasta/)
+    expect(conflictText({ kind: 'edit', tbl: 'patients' }, false).confirmKeep).toMatch(/appuntamenti e visite/)
     expect(conflictText({ kind: 'deleted-elsewhere', tbl: 'visits' }, false).apply).toBeUndefined()
   })
 })

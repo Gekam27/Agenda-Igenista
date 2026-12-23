@@ -1251,6 +1251,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         if (choice === 'apply-lost') {
           if (c.kind === 'edit') {
             if (!c.lostRow) throw new Error('Versione non disponibile.')
+            if (c.tbl !== 'patients' && c.patientId && (await patientGone(c.patientId))) throw new Error('Il paziente è stato cancellato: ripristina prima la sua scheda, poi questa voce.')
             const f = row as Row & { image?: Uint8Array<ArrayBuffer>; thumb?: Uint8Array<ArrayBuffer> }
             const file = c.file && f.image && f.thumb ? { image: f.image, thumb: f.thumb } : undefined
             if (c.file && !file) throw new Error('Il file di questa versione non è ancora arrivato su questo dispositivo: riprova dopo la sincronizzazione.')
