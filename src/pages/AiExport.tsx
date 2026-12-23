@@ -153,7 +153,7 @@ export function AiExport() {
           <p className="eyebrow">Anteprima</p>
           {out && <p className="small muted">{out.patients} {out.patients === 1 ? 'paziente' : 'pazienti'}</p>}
         </div>
-        <pre className="ai-preview" role="region" aria-label="Anteprima del testo" tabIndex={0}>{out?.text ?? (base === undefined ? '…' : 'Paziente non trovato.')}</pre>
+        <pre className="ai-preview" tabIndex={0}>{out?.text ?? (base === undefined ? '…' : 'Paziente non trovato.')}</pre>
       </section>
     </main>
   )

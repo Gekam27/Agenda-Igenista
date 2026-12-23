@@ -272,7 +272,8 @@ function PatientEditor({
             Archiviato (non compare negli elenchi, lo storico resta)
           </label>
         )}
-        {save.error && <p role="alert" className="error-text">{save.error}</p>}
+        {/* L'avviso sugli omonimi qui sopra è già annunciato: non due annunci insieme. */}
+        {save.error && <p role={dups.length ? undefined : 'alert'} className="error-text">{save.error}</p>}
         <div className="form-actions">
           <button className="btn btn-primary" disabled={save.busy}>
             {save.busy ? 'Salvo…' : confirmDup ? 'Salva comunque' : 'Salva'}
