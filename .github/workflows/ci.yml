@@ -162,3 +162,12 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 7
+  # TEMPORANEO: fa leggere database.yml a GitHub (i suoi lavori si saltano fuori da main).
+  zz-valida-database:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/database.yml
+    with:
+      operazione: stato
