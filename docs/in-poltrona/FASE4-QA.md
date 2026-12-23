@@ -183,3 +183,9 @@ Vincolo tecnico: WebCrypto funziona solo in un contesto sicuro (HTTPS o `localho
    installata sull'iPhone) e con lo stack in ascolto sulla rete locale (oggi ascolta solo su 127.0.0.1). Più
    laborioso; il MacBook da solo (due browser, Safari + Chrome, su `localhost`) si può provare subito con
    `npm run e2e:poltrona-stack` o a mano seguendo `e2e/poltrona-stack/README.md`.
+
+### Modalità di test (Mario, 2026-12-23)
+La prova `#/prova/invia-pc` si apre solo in modalità di test: Impostazioni → Prove tecniche → "Modalità di test"
+(spenta di default, flag `modalita-test` in localStorage, sempre accesa nella build "prova"). Accesa, compare il
+collegamento "Prova invio della nota al PC". Spenta, la pagina rimanda alle Impostazioni. Risolve D6 (prova raggiungibile
+da chiunque nella build di produzione). Sull'iPhone installato: Impostazioni → Modalità di test → Prova invio della nota al PC.

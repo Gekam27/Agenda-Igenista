@@ -145,8 +145,14 @@ test('due browser indipendenti: QR (invito incollato), codice, conferma, antepri
   const invite = (await pc.getByTestId('invito').textContent())!.trim()
   expect(invite).toMatch(/^AIP1\.[A-Za-z0-9_-]+$/)
 
-  // TELEFONO: nota sintetica, invito incollato (la fotocamera non c'è nel test)
+  // TELEFONO: modalità di test dalle Impostazioni, poi nota sintetica, invito incollato (niente fotocamera nel test)
   await go(phone, '#/prova/invia-pc')
+  await expect(phone.getByTestId('modalita-test-spenta')).toBeVisible()
+  await go(phone, '#/impostazioni')
+  await expect(phone.getByRole('link', { name: 'Prova invio della nota al PC' })).toHaveCount(0)
+  await phone.getByLabel('Modalità di test').check()
+  await phone.getByRole('link', { name: 'Prova invio della nota al PC' }).click()
+  await expect(phone).toHaveURL(/#\/prova\/invia-pc$/)
   await phone.getByRole('button', { name: /nota sintetica di prova/ }).click()
   await phone.getByLabel(/incolla l’invito/).fill(invite)
   await phone.getByRole('button', { name: 'Usa l’invito' }).click()
@@ -239,6 +245,7 @@ test('revoca dal telefono dopo l’abbinamento: il PC si azzera', async ({ brows
   await pc.getByText('Non riesci a inquadrare?').click()
   const invite = (await pc.getByTestId('invito').textContent())!.trim()
 
+  await phone.evaluate(() => localStorage.setItem('modalita-test', '1'))
   await go(phone, '#/prova/invia-pc')
   await phone.getByRole('button', { name: /nota sintetica di prova/ }).click()
   await phone.getByLabel(/incolla l’invito/).fill(invite)

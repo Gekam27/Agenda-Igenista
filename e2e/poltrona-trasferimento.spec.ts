@@ -101,6 +101,7 @@ async function pcInvite(pc: Page, label: string): Promise<string> {
 }
 
 async function phonePair(phone: Page, invite: string): Promise<string> {
+  await phone.evaluate(() => localStorage.setItem('modalita-test', '1'))
   await go(phone, '#/prova/invia-pc')
   await phone.getByRole('button', { name: /nota sintetica di prova/ }).click()
   await phone.getByLabel(/incolla l’invito/).fill(invite)

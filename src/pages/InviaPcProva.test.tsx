@@ -4,10 +4,11 @@
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createFakeRemote } from '../transfer/fakeRemote'
 import { PcReceiver } from '../transfer/pc'
 import { SYNTHETIC_PERSONAL_MARKER } from '../transfer/synthetic'
+import { TEST_MODE_KEY } from '../ui/testMode'
 
 vi.mock('../data', () => ({
   store: {
@@ -19,7 +20,11 @@ vi.mock('../data', () => ({
 
 import { InviaPcProva } from './InviaPcProva'
 
-afterEach(cleanup)
+beforeEach(() => localStorage.setItem(TEST_MODE_KEY, '1'))
+afterEach(() => {
+  cleanup()
+  localStorage.clear()
+})
 
 function setup() {
   const fake = createFakeRemote()
@@ -44,6 +49,19 @@ async function pairUi(pc: PcReceiver) {
 }
 
 describe('prova: invia la nota al PC (telefono)', () => {
+  it('modalità di test spenta: la prova non parte e rimanda alle Impostazioni', () => {
+    localStorage.removeItem(TEST_MODE_KEY)
+    const fake = createFakeRemote()
+    render(
+      <MemoryRouter>
+        <InviaPcProva remote={fake.remote} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByTestId('modalita-test-spenta')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /nota sintetica di prova/ })).toBeNull()
+    expect(screen.getByRole('link', { name: /Attivala nelle Impostazioni/ }).getAttribute('href')).toBe('/impostazioni#test')
+  })
+
   it('abbina, conferma, esclude una sezione, invia; il PC riceve solo il resto e mai il personale', async () => {
     const { pc } = setup()
     await pairUi(pc)

@@ -20,6 +20,7 @@ import { phoneTransferRemote } from '../transfer/supabaseRemote'
 import { SYNTHETIC_PERSONAL_MARKER, SYNTHETIC_VISIT_ID, syntheticApprovedVisit } from '../transfer/synthetic'
 import { TransferError, asTransferError, type PcInvite, type PhoneState, type TransferPayload } from '../transfer/types'
 import { PageHeader } from '../ui/Feedback'
+import { testModeOn } from '../ui/testMode'
 import { useQuery } from '../ui/hooks'
 
 const fmtCode = (c: string) => `${c.slice(0, 3)} ${c.slice(3)}`
@@ -91,7 +92,22 @@ interface Candidate {
   synthetic?: boolean
 }
 
-export function InviaPcProva({ remote: injected }: { remote?: TransferRemote } = {}) {
+/** Prova tecnica disponibile solo in modalità di test (Impostazioni → Prove tecniche). */
+export function InviaPcProva(props: { remote?: TransferRemote } = {}) {
+  if (!testModeOn()) {
+    return (
+      <main className="page">
+        <PageHeader eyebrow="Prova tecnica" title="Invia la nota al PC" back={<Link to="/impostazioni">Indietro</Link>} />
+        <p className="soft" data-testid="modalita-test-spenta">
+          Questa prova è disponibile solo in modalità di test. <Link to="/impostazioni#test">Attivala nelle Impostazioni</Link>.
+        </p>
+      </main>
+    )
+  }
+  return <InviaPcProvaPagina {...props} />
+}
+
+function InviaPcProvaPagina({ remote: injected }: { remote?: TransferRemote } = {}) {
   const [remote, setRemote] = useState<TransferRemote | null>(injected ?? null)
   const [setupError, setSetupError] = useState<TransferError | null>(null)
   const [synthetic, setSynthetic] = useState<Candidate | null>(null)
