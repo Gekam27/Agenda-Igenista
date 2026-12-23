@@ -1,6 +1,8 @@
 // Icone del design system (griglia 24, tratto 1.75, estremi arrotondati).
-// Generato da /mnt/project-files/design/generatore/common.py (dizionario ICONS).
+
 const ICONS: Record<string, string> = {
+  lavoro: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V4h6v3M3 12q9 3 18 0M12 12v3"/>',
+  riepilogo: '<path d="M4 20h16M6 16v-6m6 6V4m6 12V8"/>',
   "oggi": "<path d=\"M4 4.5h12v14.5a1.5 1.5 0 0 0 1.5 1.5H5.5A1.5 1.5 0 0 1 4 19z\"/><path d=\"M16 8.5h3.5V19a1.5 1.5 0 0 1-3 0\"/><path d=\"M7 8h6M7 11.5h6M7 15h4\"/>",
   "agenda": "<rect x=\"3.5\" y=\"5\" width=\"17\" height=\"15.5\" rx=\"2.5\"/><path d=\"M3.5 10h17M8 3v4M16 3v4\"/>",
   "pazienti": "<circle cx=\"12\" cy=\"8\" r=\"3.75\"/><path d=\"M4.5 20.5c.8-3.7 3.7-5.75 7.5-5.75s6.7 2.05 7.5 5.75\"/>",
