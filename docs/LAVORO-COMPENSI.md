@@ -25,6 +25,8 @@ Tutto sta nel payload cifrato: nessuna tabella nuova, nessuna migrazione.
 - **Turno e giornata**: un giorno si paga una volta, anche se ha sedute fatte e altre ancora previste.
 - **Fisso mensile**: un mese futuro è previsto, non maturato.
 - **Moduli aperti a lungo**: `mergeEdits` applica solo i campi cambiati lì, quindi non cancella ciò che è arrivato da un altro telefono. Nel compenso, modello, importo e listino vanno insieme (`mergeStudio`).
+  Se lo stesso campo è cambiato da tutte e due le parti vince quello scritto qui, e con la PR 55 l'altra versione resta come conflitto.
+- **File**: al massimo 10 MB, come accetta il cloud; vale anche per gli attestati ECM. Le foto si riducono prima del controllo.
 - **Scadenze annuali**: una già segnata oggi non avanza di un altro anno con un secondo tocco.
 - **ECM**: il triennio in corso non si salva nelle impostazioni, così il successivo parte da solo.
 

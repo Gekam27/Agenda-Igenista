@@ -515,9 +515,18 @@ export const DOC_CATEGORY_LABEL: Record<WorkDoc['category'], string> = {
 export function mergeEdits<T extends object>(start: Partial<T> | undefined, mine: T, now: T | undefined): T {
   if (!now || !start) return mine
   const out = { ...now }
-  for (const k of Object.keys(mine) as (keyof T)[])
-    if (!sameJson(start[k], mine[k])) out[k] = mine[k]
-  return out
+  for (const k of Object.keys(mine) as (keyof T)[]) if (!sameJson(start[k], mine[k])) out[k] = mine[k]
+  return clash(start, mine, now) && 'updatedAt' in start ? { ...out, updatedAt: start.updatedAt } : out
+}
+
+/**
+ * Un campo è stato cambiato, in modo diverso, sia qui sia altrove. Vince quello di qui, ma si salva con l'updatedAt
+ * di partenza: così l'archivio si accorge della versione mai vista e la conserva come conflitto.
+ */
+function clash<T extends object>(start: Partial<T>, mine: T, now: T): boolean {
+  return (Object.keys(mine) as (keyof T)[]).some(
+    (k) => k !== 'updatedAt' && !sameJson(start[k], mine[k]) && !sameJson(start[k], now[k]) && !sameJson(mine[k], now[k]),
+  )
 }
 
 /**
@@ -525,9 +534,11 @@ export function mergeEdits<T extends object>(start: Partial<T> | undefined, mine
  * listino però vanno sempre insieme. Lo storico resta quello più recente.
  */
 export function mergeStudio(start: Studio | undefined, mine: Studio, now: Studio | undefined): Studio {
-  const out = mergeEdits(start, mine, now)
-  if (!start?.pay || !mine.pay || !now?.pay) return out
-  const price = ({ model, amount, byTreatment }: StudioPay) => ({ model, amount, byTreatment })
-  const mineWins = !sameJson(price(start.pay), price(mine.pay))
-  return { ...out, pay: { ...mergeEdits(start.pay, mine.pay, now.pay), ...price(mineWins ? mine.pay : now.pay), previous: now.pay.previous } }
+  if (!start?.pay || !mine.pay || !now?.pay) return mergeEdits(start, mine, now)
+  // Il compenso diviso in: condizioni (un blocco solo) e il resto. Lo storico lo gestisce withPayHistory.
+  const split = ({ model, amount, byTreatment, previous: _p, ...rest }: StudioPay) => ({ ...rest, price: { model, amount, byTreatment } })
+  const [a, b, c] = [split(start.pay), split(mine.pay), split(now.pay)]
+  const { price, ...rest } = mergeEdits(a, b, c)
+  const out = mergeEdits(start, { ...mine, pay: start.pay }, now)
+  return { ...out, ...(clash(a, b, c) ? { updatedAt: start.updatedAt } : {}), pay: { ...rest, ...price, previous: now.pay.previous } }
 }

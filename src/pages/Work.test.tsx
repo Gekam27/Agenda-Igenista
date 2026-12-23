@@ -295,6 +295,18 @@ describe('ECM, scadenze e documenti', () => {
     expect((await store.docs.list())[0]).toMatchObject({ mime: 'image/jpeg', fileName: 'foto.jpg', size: 'ridotta'.length })
   })
 
+  it('un file più grande di quanto accetta il cloud (10 MB) si rifiuta subito, anche come attestato', async () => {
+    const big = new File([new Uint8Array(10 * 1024 * 1024)], 'grande.pdf', { type: 'application/pdf' })
+    open('/lavoro/ecm')
+    fireEvent.click(await screen.findByRole('button', { name: 'Corso' }))
+    type(screen.getByLabelText('Titolo'), 'Corso')
+    type(screen.getByLabelText('Crediti'), '5')
+    pickFile(screen.getByLabelText(/Attestato/), big)
+    press('Salva')
+    expect(await screen.findByText(/troppo grande \(massimo 10 MB\)/)).toBeTruthy()
+    expect(await store.docs.list()).toHaveLength(0)
+  })
+
   it("cambiare solo l'obiettivo non blocca il triennio per sempre", async () => {
     open('/lavoro/ecm')
     fireEvent.click(await screen.findByRole('button', { name: 'Modifica' }))

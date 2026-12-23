@@ -747,16 +747,23 @@ function DocThumb({ doc }: { doc: WorkDoc }) {
   )
 }
 
-const MAX_DOC = 15 * 1024 * 1024
+/** Il cloud accetta file fino a 10 MB (migrazione 0001), compresi i pochi byte in più della cifratura. */
+const MAX_DOC = 10 * 1024 * 1024 - 1024
+const checkSize = (b: Blob) => {
+  if (b.size > MAX_DOC) throw new Error('Il file è troppo grande (massimo 10 MB).')
+}
 
 /** Il file pronto da salvare: le foto si ridimensionano e perdono i dati EXIF (come la posizione). */
 async function prepareDoc(file: File): Promise<{ file: Blob; fileName: string; thumb?: Blob }> {
   if (!file.size) throw new Error('Il file è vuoto.')
-  if (file.size > MAX_DOC) throw new Error('Il file è troppo grande (massimo 15 MB).')
-  if (!file.type.startsWith('image/')) return { file, fileName: file.name }
+  if (!file.type.startsWith('image/')) {
+    checkSize(file)
+    return { file, fileName: file.name }
+  }
   const { image, thumb } = await prepareImage(file).catch(() => {
     throw new Error('Questa foto non si riesce a leggere: prova con un JPEG, un PNG o un PDF.')
   })
+  checkSize(image)
   return { file: image, fileName: file.name.replace(/\.[^.]+$/, '') + '.jpg', thumb }
 }
 

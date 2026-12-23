@@ -172,6 +172,17 @@ describe('scadenze ed ECM', () => {
 })
 
 describe('modifiche da due dispositivi', () => {
+  it("lo stesso campo cambiato da tutti e due: l'archivio deve sapere da quale versione si è partiti", () => {
+    // Con updatedAt di partenza l'archivio conserva la versione dell'altro telefono come conflitto (docs/INTEGRAZIONE-SYNC.md).
+    const start = { amount: 100, notes: '', updatedAt: 't1' }
+    const now = { amount: 200, notes: '', updatedAt: 't2' }
+    expect(mergeEdits(start, { amount: 150, notes: '', updatedAt: 't1' }, now)).toEqual({ amount: 150, notes: '', updatedAt: 't1' })
+    expect(mergeEdits(start, { amount: 100, notes: 'x', updatedAt: 't1' }, now)).toEqual({ amount: 200, notes: 'x', updatedAt: 't2' })
+    const s = (amount: number, updatedAt: string, more = {}) => ({ ...studio('s', { model: 'seduta', amount, ...more }), updatedAt })
+    expect(mergeStudio(s(30, 't1'), s(40, 't1'), s(50, 't2')).updatedAt).toBe('t1')
+    expect(mergeStudio(s(30, 't1'), s(30, 't1', { paymentDays: 60 }), s(50, 't2')).updatedAt).toBe('t2')
+    expect(mergeStudio(s(30, 't1'), s(30, 't1', { paymentDays: 60 }), s(30, 't2', { paymentDays: 90 })).updatedAt).toBe('t1')
+  })
   it('compenso: un aumento arrivato da un altro telefono resta, se qui cambiano solo i giorni di pagamento', () => {
     const start = studio('s', { model: 'seduta', amount: 30 })
     const mine = { ...start, pay: { ...start.pay!, paymentDays: 60 } }
