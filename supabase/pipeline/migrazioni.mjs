@@ -481,7 +481,7 @@ async function riconcilia(opz) {
     const attive = elenco().filter((f) => !rinviata(f) || presenti.includes(f))
     const estensioni = await estensioniEsterne(reale, attive)
     const classi = await catena(attive, estensioni)
-    const { V, nonProvate } = candidate(classi, provabile)
+    const { V, nonProvate } = candidate(classi, provabile, (f) => H0.some((h) => h.version === numero(f)))
     const e = { modello: m, V, classi, nonProvate, vergine: v, presenti: classi.filter((c) => c.stato === 'presente').length }
     try {
       const atteso = await costruisci(m, [V], { estensioni })
@@ -516,14 +516,13 @@ async function riconcilia(opz) {
   }
   if (!buoni.length) blocca(e.V.length ? 'il database non coincide con nessuna ricostruzione: niente è stato registrato' : 'nessuna migrazione risulta applicata: niente da registrare', e.diff)
   mostraAvvisi(e, reale)
-  const fallite = await verificheFallite(conn, e.V)
-  if (fallite.length) blocca('verifiche dei dati non superate: niente è stato registrato', fallite.map((chiave) => ({ chiave, tipo: 'fallita' })))
+  const segno = await leggiSegno(conn)
+  bloccaVerifiche(await verificheFallite(conn, e.V), e.V.map(numero).filter((n) => !segno.verificate.includes(n)), 'verifiche dei dati non superate: niente è stato registrato')
   const registrati = H0.map((h) => h.version)
   if (!registrati.every((x) => e.V.map(numero).includes(x))) blocca('lo storico contiene versioni che il database non conferma: serve una verifica a mano')
   const daRegistrare = e.V.map(numero).filter((x) => !registrati.includes(x))
   di(`Verificate confrontando ${Object.keys(reale).length} proprietà del database (permessi "${e.modello}").`)
   di(`Da applicare in seguito: ${e.nonProvate.map((c) => c.file).join(', ') || 'nessuna'}`)
-  const segno = await leggiSegno(conn)
   if (segno.anomalia) di(`Anomalia segnalata dall'ultima esecuzione: ${segno.anomalia}`)
   if (!daRegistrare.length) {
     if (opz.registra) await scriviSegno(conn, e.V)
@@ -580,7 +579,7 @@ async function applica(opz) {
 
   const prima = await conteggi(conn)
   // Ciò che sta per essere applicato non è verificato finché non lo si controlla dopo.
-  if (H0.length) await scriviSegno(conn, gia)
+  if ((await leggi(conn, "select to_regclass('supabase_migrations.schema_migrations') is not null")) === 't') await scriviSegno(conn, gia)
   const r = await spingi(conn, tutte, { includeAll: p.includeAll })
   // Si guarda sempre il database, non la risposta: se la CLI muore a metà il server può finire
   // da solo e registrare la migrazione qualche secondo dopo.

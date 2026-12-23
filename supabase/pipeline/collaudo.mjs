@@ -279,6 +279,10 @@ const prove = {
     passa('una migrazione nuova la corregge', pipe('applica'), 'Applicate: 0017')
     sql('delete from public.collaudo_nuova')
     passa('dati cambiati dopo una verifica superata: solo avviso', pipe('applica'), 'ATTENZIONE', 'riempimento mancante', 'già aggiornato')
+    sql('create table public.collaudo_mano (id int primary key); alter table public.collaudo_mano enable row level security')
+    repo({ ...riempi, '0018_mano.sql': NUOVA.replaceAll('collaudo_nuova', 'collaudo_mano') }, {}, { '0016': vuota })
+    passa('e non impedisce di registrare una eseguita a mano', pipe('riconcilia', '--registra'), 'ATTENZIONE', 'Registrate nello storico: 0018')
+    sql("drop table public.collaudo_mano; delete from supabase_migrations.schema_migrations where version = '0018'")
     // Tolta dallo storico e riapplicata: il vecchio "verificata" non vale più.
     sql("drop table public.collaudo_nuova; delete from supabase_migrations.schema_migrations where version in ('0016', '0017')")
     repo({ '0016_n.sql': NUOVA }, {}, { '0016': vuota })

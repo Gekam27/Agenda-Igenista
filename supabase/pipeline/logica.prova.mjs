@@ -89,6 +89,12 @@ test('piano: storico, rinviate, fuori ordine', () => {
   assert.match(p(h('0001', '0004')).blocco, /fuori ordine.*0003/)
 })
 
+test('una "vuota" già nello storico ci resta, una nuova no', () => {
+  const classi = [{ file: '0001_a.sql', stato: 'presente' }, { file: '0002_dati.sql', stato: 'vuota' }]
+  assert.deepEqual(candidate(classi, () => true).V, ['0001_a.sql'])
+  assert.deepEqual(candidate(classi, () => false, (f) => f === '0002_dati.sql').V, ['0001_a.sql', '0002_dati.sql'])
+})
+
 test('comandi nascosti nei blocchi DO', () => {
   const corpi = ['begin delete from public.records where deleted = case when true then true else false end; end',
     'begin for r in delete from public.records returning * loop perform 1; end loop; end',

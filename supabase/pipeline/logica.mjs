@@ -262,9 +262,10 @@ export function classifica(passi, reale, facoltative = {}) {
 
 // Insieme candidato. Una "vuota" (nessun effetto visibile) non è provata: si accetta solo se è
 // dichiarata in config.json › senzaEffettoProprio o ha una verifica scritta, e se viene prima dell'ultima migrazione davvero presente.
-export function candidate(classi, provabile) {
+// Quella già nello storico ci resta: qui non si afferma niente di nuovo.
+export function candidate(classi, provabile, registrata = () => false) {
   const ultima = classi.map((c) => c.stato).lastIndexOf('presente')
-  const V = classi.filter((c, i) => ['presente', 'superata'].includes(c.stato) || (c.stato === 'vuota' && i < ultima && provabile(c.file))).map((c) => c.file)
+  const V = classi.filter((c, i) => ['presente', 'superata'].includes(c.stato) || (c.stato === 'vuota' && (registrata(c.file) || (i < ultima && provabile(c.file))))).map((c) => c.file)
   return { V, nonProvate: classi.filter((c) => !V.includes(c.file)) }
 }
 
