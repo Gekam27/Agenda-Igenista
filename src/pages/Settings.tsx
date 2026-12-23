@@ -1,3 +1,4 @@
+import { leaveAccount } from '../sync/leave'
 import { PasswordInput } from '../ui/PasswordInput'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Link, useLocation } from 'react-router-dom'
@@ -600,6 +601,8 @@ function Demo() {
   const wipe = useAsyncAction(async () => {
     if (!confirm('Cancellare TUTTI i dati di questo telefono? Senza un backup non si possono recuperare.')) return
     if (!confirm('Sicura? Questa operazione non si può annullare.')) return
+    // Anche l'accesso al cloud e la notifica: chi usa il telefono dopo non eredita niente.
+    await leaveAccount().catch(() => undefined)
     await store.backup.wipe()
     location.hash = '#/'
   })

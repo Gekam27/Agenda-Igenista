@@ -1,6 +1,7 @@
 import type { DataStore } from '../data/store'
 import type { Appointment, ISODate } from '../data/types'
 import { addDays, startOfWeek } from './dates'
+import { buildRecallList } from './recalls'
 
 export interface RecapPeriod {
   from: ISODate
@@ -25,8 +26,6 @@ export interface WeeklyRecap {
   previous: RecapPeriod
   /** Appuntamenti previsti nella settimana successiva. */
   nextWeekPlanned: number
-  /** Richiami consigliati che scadono nel mese corrente o prima e senza appuntamento futuro. */
-  recallsDue: number
 }
 
 function countBy<T>(items: T[], key: (t: T) => string): Map<string, T[]> {
@@ -104,29 +103,16 @@ export async function buildWeeklyRecap(store: DataStore, date: ISODate): Promise
     current: summarize(from, to, appts, firstEverDate),
     previous: summarize(prevFrom, prevTo, appts, firstEverDate),
     nextWeekPlanned,
-    recallsDue: await countRecallsDue(store, date),
   }
 }
 
-/** Pazienti con richiamo consigliato entro il mese di `date` e nessun appuntamento futuro. */
-export async function countRecallsDue(store: DataStore, date: ISODate): Promise<number> {
-  return (await listRecallsDue(store, date)).length
-}
-
+/** Richiami in scadenza entro il mese di `date`, non ancora prenotati. Stessa regola della Lista richiami (buildRecallList), così i due elenchi coincidono. */
 export async function listRecallsDue(
   store: DataStore,
   date: ISODate,
 ): Promise<{ patientId: string; recall: string }[]> {
   const month = date.slice(0, 7)
-  const patients = await store.patients.list()
-  const res: { patientId: string; recall: string }[] = []
-  for (const p of patients) {
-    const last = (await store.visits.byPatient(p.id))[0]
-    if (!last?.nextRecall || last.nextRecall > month) continue
-    const future = (await store.appointments.byPatient(p.id)).some(
-      (a) => a.date >= date && a.status === 'previsto',
-    )
-    if (!future) res.push({ patientId: p.id, recall: last.nextRecall })
-  }
-  return res
+  return (await buildRecallList(store, date))
+    .filter((x) => x.due <= month && x.state !== 'prenotato')
+    .map((x) => ({ patientId: x.patient.id, recall: x.due }))
 }

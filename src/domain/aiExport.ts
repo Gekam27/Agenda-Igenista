@@ -13,7 +13,7 @@ import { addDays, ageAt, capitalize, displayTime, formatDate, formatLong, format
 import { buildPrepare } from './giornale'
 import { initials } from './patients'
 import { perioSummary } from './perio'
-import { recallDue } from './recalls'
+import { buildRecallList, lastSession, recallDue } from './recalls'
 import { summarize } from './recap'
 import { notesAsText } from './tidyNotes'
 
@@ -285,20 +285,12 @@ export async function exportWeek(store: DataStore, date: ISODate, opts: AiExport
   const visits = await store.visits.range(from, to)
   const visitByAppt = new Map(visits.filter((v) => v.appointmentId).map((v) => [v.appointmentId!, v]))
 
-  // Richiami scaduti o in scadenza (entro il mese della data) senza appuntamento futuro.
-  const settings = await store.settings.get()
-  const all = await store.patients.list()
-  const recalls: { p: Patient; due: string }[] = []
+  // Richiami scaduti o in scadenza (entro il mese della data) non ancora prenotati: stessa regola della Lista richiami.
   const month = now.slice(0, 7)
-  for (const p of all) {
-    const last = (await store.visits.byPatient(p.id))[0]
-    if (!last) continue
-    const due = recallDue(p, last, settings)
-    if (due > month) continue
-    const future = (await store.appointments.byPatient(p.id)).some((a) => a.date >= now && a.status === 'previsto')
-    if (!future) recalls.push({ p, due })
-  }
-  recalls.sort((a, b) => a.due.localeCompare(b.due))
+  const recalls = (await buildRecallList(store, now))
+    .filter((x) => x.due <= month && x.state !== 'prenotato')
+    .map((x) => ({ p: x.patient, due: x.due, last: x.lastVisit.date }))
+    .sort((a, b) => a.due.localeCompare(b.due))
 
   const ids = [...new Set(appts.map((a) => a.patientId))]
   const patients = new Map((await store.patients.getMany(ids)).map((p) => [p.id, p]))
@@ -354,8 +346,7 @@ export async function exportWeek(store: DataStore, date: ISODate, opts: AiExport
   out.push('## Richiami da fissare', '')
   if (!recalls.length) out.push('Nessun richiamo scaduto senza appuntamento.')
   for (const r of recalls) {
-    const last = (await store.visits.byPatient(r.p.id))[0]
-    out.push(`- ${an.label(r.p)}: richiamo ${formatMonth(r.due)}, ultima visita ${last ? formatDate(last.date) : '—'}`)
+    out.push(`- ${an.label(r.p)}: richiamo ${formatMonth(r.due)}, ultima visita ${formatDate(r.last)}`)
   }
   out.push(...footer(opts))
   return { title, text: out.join('\n'), patients: an.count }
@@ -385,7 +376,8 @@ export async function exportPatient(store: DataStore, patientId: string, opts: A
   if (p.allergies?.trim()) out.push(`- Allergie: ${oneLine(an.scrub(p.allergies))}`)
   if (p.medicalNotes?.trim()) out.push(`- Anamnesi e avvertenze: ${oneLine(an.scrub(p.medicalNotes))}`)
   out.push(`- Visite registrate: ${visits.length}`)
-  if (visits[0]) out.push(`- Prossimo richiamo: ${formatMonth(recallDue(p, visits[0], settings))}`)
+  const last = lastSession(visits, appts, opts.today)
+  if (last) out.push(`- Prossimo richiamo: ${formatMonth(recallDue(p, last, settings))}`)
   out.push('')
 
   const upcoming = appts.filter((a) => a.date >= opts.today && a.status === 'previsto')

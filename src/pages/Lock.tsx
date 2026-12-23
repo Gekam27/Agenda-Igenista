@@ -93,6 +93,7 @@ export function RecoveryKeyScreen({ recoveryKey, onDone }: { recoveryKey: string
         <p
           style={{ fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 20, fontWeight: 600, letterSpacing: '0.04em', textAlign: 'center', wordBreak: 'break-word' }}
           aria-label="Chiave di recupero"
+          data-hold-update
         >
           {recoveryKey}
         </p>

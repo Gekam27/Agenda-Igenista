@@ -25,6 +25,11 @@ import type { ChairLocalStore } from './chairLocal'
 /** Dati per creare o aggiornare un record: id/createdAt/updatedAt li gestisce lo store. */
 export type Draft<T extends { id: string }> = Omit<T, 'id' | 'createdAt' | 'updatedAt'> & {
   id?: string
+  /**
+   * updatedAt del record da cui è partito il modulo (basta `{ ...record }`). Se intanto il record è
+   * cambiato altrove, la versione sovrascritta si conserva come conflitto invece di sparire.
+   */
+  updatedAt?: string
 }
 
 /**
@@ -44,6 +49,11 @@ export interface SnapshotInfo {
   /** Quando si cancellerà da sola. */
   expiresAt: string
 }
+
+/** Un appuntamento senza le note. */
+export type AppointmentSlot = Omit<Appointment, 'notes'>
+/** Una visita senza contenuto clinico. */
+export type VisitDates = Pick<Visit, 'id' | 'createdAt' | 'updatedAt' | 'patientId' | 'appointmentId' | 'date' | 'studioId' | 'treatmentTypeId'>
 
 export interface DataStore {
   studios: {
@@ -65,14 +75,18 @@ export interface DataStore {
     /**
      * Cancella per sempre il paziente e tutto ciò che lo riguarda
      * (appuntamenti, visite, foto, consensi, registro delle condivisioni).
+     * Con `known` (versioni della scheda viste e scartate, vedi conflicts.resolve) toglie ciò che resta di un
+     * paziente la cui scheda è già stata cancellata: se intanto la scheda è tornata non fa niente e dà errore.
      */
-    remove(id: string): Promise<void>
+    remove(id: string, known?: string[]): Promise<void>
   }
   appointments: {
     get(id: string): Promise<Appointment | undefined>
     /** Appuntamenti tra due date incluse, ordinati per data e ora. */
     range(from: ISODate, to: ISODate, opts?: { studioId?: string }): Promise<Appointment[]>
     byPatient(patientId: string): Promise<Appointment[]>
+    /** Come range, senza le note: solo i dati in chiaro, quindi veloce anche su tutto lo storico. */
+    slots(from: ISODate, to: ISODate): Promise<AppointmentSlot[]>
     save(draft: Draft<Appointment>): Promise<Appointment>
     setStatus(id: string, status: AppointmentStatus): Promise<void>
     remove(id: string): Promise<void>
@@ -83,7 +97,11 @@ export interface DataStore {
     byPatient(patientId: string): Promise<Visit[]>
     /** Ultima visita di un paziente prima di una data (esclusa). */
     lastBefore(patientId: string, date: ISODate): Promise<Visit | undefined>
+    /** La visita dell'appuntamento, solo se è del paziente attuale dell'appuntamento. */
     byAppointment(appointmentId: string): Promise<Visit | undefined>
+    /** Date e collegamenti delle visite fino a `to`, senza contenuto clinico: veloce anche su tutto lo storico. */
+    dates(to: ISODate): Promise<VisitDates[]>
+    getMany(ids: string[]): Promise<Visit[]>
     range(from: ISODate, to: ISODate): Promise<Visit[]>
     save(draft: Draft<Visit>): Promise<Visit>
     remove(id: string): Promise<void>
