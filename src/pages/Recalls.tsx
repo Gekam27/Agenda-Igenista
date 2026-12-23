@@ -70,9 +70,9 @@ export function Recalls() {
 
       {studios.length > 1 && (
         <div className="segmented studio-filter" role="group" aria-label="Filtra per studio">
-          <button type="button" className={`btn ${!studioId ? 'btn-dark' : ''}`} onClick={() => setParams({}, { replace: true })}>Tutti</button>
+          <button type="button" aria-pressed={!studioId} className={`btn ${!studioId ? 'btn-dark' : ''}`} onClick={() => setParams({}, { replace: true })}>Tutti</button>
           {studios.map((s) => (
-            <button key={s.id} type="button" className={`btn ${studioId === s.id ? 'btn-dark' : ''}`} onClick={() => setParams({ studio: s.id }, { replace: true })}>
+            <button key={s.id} type="button" aria-pressed={studioId === s.id} className={`btn ${studioId === s.id ? 'btn-dark' : ''}`} onClick={() => setParams({ studio: s.id }, { replace: true })}>
               <StudioBadge studio={s} /> {s.name}
             </button>
           ))}
@@ -112,7 +112,7 @@ export function Recalls() {
 
       <p className="muted small">
         L’intervallo si cambia nella scheda di ogni paziente (predefinito: {settings.recallMonthsDefault || 6} mesi, in{' '}
-        <Link to="/impostazioni#richiami">Impostazioni</Link>). Se nell’ultima seduta hai indicato il prossimo richiamo, vale quello.
+        <Link to="/impostazioni#richiami" style={{ textDecoration: 'underline' }}>Impostazioni</Link>). Se nell’ultima seduta hai indicato il prossimo richiamo, vale quello.
       </p>
 
       {open && (

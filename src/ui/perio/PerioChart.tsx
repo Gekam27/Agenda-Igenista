@@ -119,7 +119,7 @@ export function PerioChart({ chart, previous, mode = 'depth', current, onSelect 
   }
 
   return (
-    <div className="perio-chart" ref={scroller}>
+    <div className="perio-chart" ref={scroller} role="group" aria-label="Cartella parodontale" tabIndex={0}>
       <svg viewBox={`0 -4 ${width} ${height + 8}`} role="img" aria-label="Sondaggio parodontale, arcata superiore e inferiore">
         <text className="pc-arch" x={LEFT} y={TOP - 6}>Arcata superiore</text>
         {renderArch(UPPER, true, TOP)}

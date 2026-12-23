@@ -386,7 +386,7 @@ function VisitEditor({ draftName }: { draftName: string }) {
             {[3, 4, 6, 12].map((m) => {
               const v = recallIn(form.date ?? today(), m)
               return (
-                <button key={m} type="button" className={`btn ${form.nextRecall === v ? 'btn-dark' : ''}`} onClick={() => upd({ nextRecall: form.nextRecall === v ? undefined : v })}>
+                <button key={m} type="button" aria-pressed={form.nextRecall === v} className={`btn ${form.nextRecall === v ? 'btn-dark' : ''}`} onClick={() => upd({ nextRecall: form.nextRecall === v ? undefined : v })}>
                   {m} mesi
                 </button>
               )

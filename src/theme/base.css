@@ -1874,3 +1874,27 @@ select.input {
 .chair-notes-view {
   font-size: 19px;
 }
+
+/* Accessibilità e prestazioni, senza cambiare l'aspetto. */
+/* La finestra riceve il fuoco all'apertura: l'anello va sui comandi, non sul contenitore. */
+.sheet:focus,
+.viewer:focus {
+  outline: none;
+}
+/* Comandi di solo testo: l'area da toccare è più alta della scritta. */
+.link-button,
+a.info-value {
+  position: relative;
+}
+.link-button::after,
+a.info-value::after {
+  content: '';
+  position: absolute;
+  inset: -12px -6px;
+}
+/* Elenchi lunghi: il browser disegna solo le righe vicine allo schermo. */
+.np-results > .np-result {
+  content-visibility: auto;
+  /* Altezza del solo contenuto: margini interni e bordo si aggiungono. */
+  contain-intrinsic-size: auto 45px;
+}

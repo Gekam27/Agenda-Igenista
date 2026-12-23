@@ -62,7 +62,7 @@ export function SetupScreen({ onDone }: { onDone: (recoveryKey: string | null) =
       >
         <PassField label="Frase segreta" value={p1} onChange={setP1} autoFocus autoComplete="new-password" />
         <PassField label="Ripeti la frase segreta" value={p2} onChange={setP2} autoComplete="new-password" />
-        {action.error && <p className="error-text">{action.error}</p>}
+        {action.error && <p role="alert" className="error-text">{action.error}</p>}
         <button className="btn btn-primary btn-block" disabled={action.busy}>
           {action.busy ? 'Preparo la cassaforte…' : 'Continua'}
         </button>
@@ -141,7 +141,7 @@ export function UnlockScreen() {
           <button type="button" className="btn btn-primary btn-block" disabled={face.busy} onClick={() => face.run()}>
             {face.busy ? 'Apro…' : 'Apri con Face ID o impronta'}
           </button>
-          {face.error && <p className="error-text">{face.error}</p>}
+          {face.error && <p role="alert" className="error-text">{face.error}</p>}
           <p className="muted" style={{ textAlign: 'center' }}>oppure con la frase segreta</p>
         </div>
       )}
@@ -153,7 +153,7 @@ export function UnlockScreen() {
         }}
       >
         <PassField label="Frase segreta" value={p} onChange={setP} autoFocus={!hasFace} autoComplete="current-password" />
-        {action.error && <p className="error-text">{action.error}</p>}
+        {action.error && <p role="alert" className="error-text">{action.error}</p>}
         <button className={hasFace ? 'btn btn-block' : 'btn btn-primary btn-block'} disabled={action.busy || !p}>
           {action.busy ? 'Apro…' : 'Apri'}
         </button>
@@ -190,7 +190,7 @@ function ForgotScreen({ onCancel }: { onCancel: () => void }) {
         </label>
         <PassField label="Nuova frase segreta" value={p1} onChange={setP1} autoComplete="new-password" />
         <PassField label="Ripeti la nuova frase" value={p2} onChange={setP2} autoComplete="new-password" />
-        {action.error && <p className="error-text">{action.error}</p>}
+        {action.error && <p role="alert" className="error-text">{action.error}</p>}
         <div className="form-actions">
           <button type="button" className="btn" onClick={onCancel}>Indietro</button>
           <button className="btn btn-primary" disabled={action.busy}>{action.busy ? 'Verifico…' : 'Recupera'}</button>
@@ -244,7 +244,7 @@ export function RestoreScreen({ onCancel, onDone }: { onCancel: () => void; onDo
         ) : (
           <PassField label="Frase segreta del backup" value={secret} onChange={setSecret} autoComplete="current-password" />
         )}
-        {action.error && <p className="error-text">{action.error}</p>}
+        {action.error && <p role="alert" className="error-text">{action.error}</p>}
         <div className="form-actions">
           <button type="button" className="btn" onClick={onCancel}>Indietro</button>
           <button className="btn btn-primary" disabled={action.busy}>{action.busy ? 'Ripristino…' : 'Ripristina'}</button>
