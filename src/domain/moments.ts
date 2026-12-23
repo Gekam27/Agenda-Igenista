@@ -1,6 +1,6 @@
 import type { DataStore } from '../data/store'
 import type { Appointment, ISODate } from '../data/types'
-import { addDays, formatLong, startOfWeek } from './dates'
+import { addDays, ageAt, formatLong, startOfWeek } from './dates'
 import { indexTrend } from './progress'
 
 /** Un "momento" della settimana, come le schede delle app del sonno. */
@@ -139,7 +139,8 @@ export async function buildMoments(store: DataStore, date: ISODate, max = 4): Pr
     .filter((x) => x.since < from)
     .sort((a, b) => a.since.localeCompare(b.since))[0]
   if (loyal) {
-    const years = Number(from.slice(0, 4)) - Number(loyal.since.slice(0, 4))
+    const seen = week.filter((a) => a.patientId === loyal.id).at(-1)!.date
+    const years = ageAt(loyal.since, seen)
     if (years >= 2) {
       const p = await store.patients.get(loyal.id)
       out.push({

@@ -1,6 +1,6 @@
 import { PasswordInput } from '../ui/PasswordInput'
 import { useState, type FormEvent } from 'react'
-import { MIN_PASSPHRASE_LENGTH, store, vault, type BackupFile } from '../data'
+import { MIN_PASSPHRASE_LENGTH, store, vault } from '../data'
 import { getPrf, isCancel } from '../platform/passkey'
 import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
@@ -93,6 +93,7 @@ export function RecoveryKeyScreen({ recoveryKey, onDone }: { recoveryKey: string
         <p
           style={{ fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 20, fontWeight: 600, letterSpacing: '0.04em', textAlign: 'center', wordBreak: 'break-word' }}
           aria-label="Chiave di recupero"
+          data-hold-update
         >
           {recoveryKey}
         </p>
@@ -201,7 +202,7 @@ function ForgotScreen({ onCancel }: { onCancel: () => void }) {
 
 /** Ripristino da un file .agenda (telefono nuovo). */
 export function RestoreScreen({ onCancel, onDone }: { onCancel: () => void; onDone: () => void }) {
-  const [file, setFile] = useState<BackupFile>()
+  const [file, setFile] = useState<File>()
   const [useRecovery, setUseRecovery] = useState(false)
   const [secret, setSecret] = useState('')
   const [newPass, setNewPass] = useState('')
@@ -221,15 +222,10 @@ export function RestoreScreen({ onCancel, onDone }: { onCancel: () => void; onDo
             className="input"
             type="file"
             accept=".agenda,application/json"
-            onChange={async (e) => {
-              const f = e.target.files?.[0]
-              if (!f) return
-              try {
-                setFile(JSON.parse(await f.text()))
-                action.setError(undefined)
-              } catch {
-                action.setError('Il file non è leggibile.')
-              }
+            onChange={(e) => {
+              // Sempre il file mostrato nel campo: mai uno scelto prima.
+              setFile(e.target.files?.[0])
+              action.setError(undefined)
             }}
           />
         </label>

@@ -59,7 +59,9 @@ function PatientProgress({ id }: { id: string }) {
   const hasData = plaque.points.length > 0 || bleeding.points.length > 0
   const sinceYear = [...visits.map((v) => v.date)].sort()[0]?.slice(0, 4)
   const next = appts.find((a) => a.date >= today() && a.status === 'previsto')
-  const recall = visits.find((v) => v.nextRecall)?.nextRecall
+  // Solo quello dell'ultima visita, e non già passato: un richiamo vecchio non è più un appuntamento da fissare.
+  const planned = visits[0]?.nextRecall
+  const recall = planned && planned >= today().slice(0, 7) ? planned : undefined
 
   return (
     <main className="page patient-view">
