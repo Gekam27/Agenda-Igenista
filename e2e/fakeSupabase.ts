@@ -129,6 +129,8 @@ export function fakeSupabase() {
       const rows = Array.isArray(body) ? body : [body]
       for (const r of rows) {
         const i = records.findIndex((x) => x.owner_id === u.id && x.tbl === r.tbl && x.id === r.id)
+        // Come il trigger records_before_write: una versione più vecchia di quella salvata si ignora.
+        if (i >= 0 && Date.parse(r.updated_at) < Date.parse(records[i].updated_at)) continue
         const row = { ...r, owner_id: u.id, rev: ++rev }
         if (i >= 0) records[i] = row
         else records.push(row)

@@ -565,6 +565,8 @@ export interface ConflictView {
   lostAt: string
   /** La versione superata, decifrata (solo per `edit`; per foto/documenti solo i dati: il file c'è se `hasFile`). */
   lost?: Record<string, unknown>
+  /** La versione attuale dello stesso record, se esiste (solo conflitti aperti). */
+  current?: Record<string, unknown>
   /** Foto/documenti: anche il file della versione persa è conservato e torna con "applica". */
   hasFile?: boolean
   /** Come è stato risolto. */
