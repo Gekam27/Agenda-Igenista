@@ -28,6 +28,10 @@ export function client(): Promise<SupabaseClient> {
   return clientP
 }
 
+/** Rete assente: ogni browser lo dice a modo suo (Safari su iPhone: "Load failed"). */
+export const isNetworkMessage = (m: string) =>
+  /fetch|network|load failed|connection (was|appears)|could not connect|timed out/i.test(m)
+
 function fail(error: { message: string } | null, fallback?: string): void {
   if (!error) return
   const m = error.message || fallback || 'Errore del servizio cloud.'
@@ -37,7 +41,7 @@ function fail(error: { message: string } | null, fallback?: string): void {
     throw new Error("Le iscrizioni sono chiuse: l'account si crea dal pannello di Supabase. Se ce l'hai già, accedi.")
   if (/already registered/i.test(m)) throw new Error('Esiste già un account con questa email: accedi.')
   if (/invalid totp|code.*(invalid|expired)/i.test(m)) throw new Error('Codice non valido o scaduto.')
-  if (/fetch|network/i.test(m)) throw new Error('Nessuna connessione con il cloud.')
+  if (isNetworkMessage(m)) throw new Error('Nessuna connessione con il cloud.')
   if (/aggiorna_app|Aggiorna l'app/i.test(m)) throw new Error("Aggiorna l'app per continuare a sincronizzare: questa versione è troppo vecchia. Le modifiche restano su questo telefono.")
   throw new Error(m)
 }
@@ -103,7 +107,9 @@ export async function verifyTotp(code: string, factorId?: string): Promise<void>
 export async function currentSession(): Promise<CloudSession | null> {
   if (!cloudConfigured()) return null
   const sb = await client()
-  const { data } = await sb.auth.getSession()
+  const { data, error } = await sb.auth.getSession()
+  // Accesso scaduto e rinnovo non riuscito per la rete: non è "accedi di nuovo", si riprova.
+  if (error && (error.name === 'AuthRetryableFetchError' || isNetworkMessage(error.message))) throw new Error('Nessuna connessione con il cloud.')
   const s = data.session
   if (!s) return null
   if ((await nextStep(sb)) !== 'ok') return null

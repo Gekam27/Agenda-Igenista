@@ -189,6 +189,8 @@ async function toDek(raw: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
 
 export class Vault {
   private dek: CryptoKey | null = null
+  /** createdAt della cassaforte a cui appartiene la DEK sbloccata: non cambia con la frase o la chiave di recupero. */
+  private born: string | undefined
   private listeners = new Set<() => void>()
   /** Un salvataggio alla volta (vedi patch). */
   private patching: Promise<void> = Promise.resolve()
@@ -213,8 +215,10 @@ export class Vault {
     this.requireUnlock = !this.storage.loadDevice || !!d?.requireUnlock
     if (this.dek) return true
     if (!d || d.requireUnlock || !d.key) return false
-    if (!(await this.storage.load())) return false
+    const rec = await this.storage.load()
+    if (!rec) return false
     this.dek = d.key
+    this.born = rec.createdAt
     this.emit()
     return true
   }
@@ -256,6 +260,12 @@ export class Vault {
     return this.dek
   }
 
+  /** Quale cassaforte è aperta: chi scrive controlla che sul telefono ci sia ancora la stessa. */
+  bornAt(): string | undefined {
+    this.key()
+    return this.born
+  }
+
   /** Primo avvio: crea la DEK e ritorna la chiave di recupero da mostrare UNA volta. */
   async setUp(passphrase: string): Promise<{ recoveryKey: string }> {
     if (await this.storage.load()) throw new Error('La cassaforte esiste già.')
@@ -275,6 +285,7 @@ export class Vault {
     }
     await this.storage.save(rec)
     this.dek = await toDek(raw)
+    this.born = rec.createdAt
     await this.rememberOnDevice()
     this.emit()
     return { recoveryKey }
@@ -284,6 +295,7 @@ export class Vault {
     const rec = await this.mustLoad()
     const raw = await this.rawWithPassphrase(rec, passphrase)
     this.dek = await toDek(raw)
+    this.born = rec.createdAt
     await this.rememberOnDevice()
     this.emit()
   }
@@ -336,6 +348,7 @@ export class Vault {
       throw e
     }
     this.dek = await toDek(raw)
+    this.born = rec.createdAt
     await this.rememberOnDevice()
     this.emit()
   }
@@ -425,6 +438,7 @@ export class Vault {
       }
     })
     this.dek = await toDek(raw)
+    this.born = rec.createdAt
     await this.rememberOnDevice()
     this.emit()
   }
