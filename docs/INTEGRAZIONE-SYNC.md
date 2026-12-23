@@ -25,6 +25,10 @@ un'altra scrittura della stessa scheda, righe riscritte da app vecchie, S14 dopo
 non si spegneva senza rete, file sostituito durante un giro, nota approvata persa se l'approvazione arrivava durante un
 salvataggio (difetto già presente su `main`). L'ottavo è il caso teorico elencato nei limiti.
 
+Trovato dopo, con gli e2e: se il blocco automatico scattava durante un salvataggio, l'ultimo testo poteva perdersi, o in
+poltrona la visita si salvava ma allo sblocco si apriva una seduta vuota. Ora la chiave si prende all'inizio del
+salvataggio (R-L) e `Chair.tsx` aggiorna l'indirizzo anche dopo il blocco (`e2e/blocco.spec.ts`, 60 ripetizioni verdi).
+
 ## Simulazione casuale
 
 `src/sync/simulation.test.ts`: tre dispositivi con orologi sfasati, rete che cade prima o dopo l'effetto di una

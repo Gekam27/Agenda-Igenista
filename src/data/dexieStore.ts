@@ -447,7 +447,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   }
 
   // ---- Codifica/decodifica righe ----
-  async function encode<T extends { id: string }>(table: string, rec: T): Promise<Row> {
+  async function encode<T extends { id: string }>(table: string, rec: T, key = vault.key()): Promise<Row> {
     const plainKeys = [...ALWAYS_PLAIN, ...PLAIN[table]]
     const row: Row = { id: rec.id, createdAt: '', updatedAt: '', payload: '' }
     const secret: Record<string, unknown> = {}
@@ -455,13 +455,13 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       if (plainKeys.includes(k)) row[k] = v
       else secret[k] = v
     }
-    row.payload = await encryptJson(vault.key(), secret, aad(table, rec.id))
+    row.payload = await encryptJson(key, secret, aad(table, rec.id))
     return row
   }
 
-  async function decode<T>(table: string, row: Row): Promise<T> {
+  async function decode<T>(table: string, row: Row, key = vault.key()): Promise<T> {
     const { payload, ver: _ver, anc: _anc, verAt: _verAt, ...plain } = row
-    const secret = await decryptJson<Record<string, unknown>>(vault.key(), payload, aad(table, row.id))
+    const secret = await decryptJson<Record<string, unknown>>(key, payload, aad(table, row.id))
     const out: Record<string, unknown> = { ...secret, ...plain }
     // Righe scritte da versioni vecchie dell'app possono avere ver/anc dentro il payload.
     delete out.ver
@@ -530,16 +530,16 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
    * partito da `base` (l'updatedAt del record caricato), ma intanto la sincronizzazione o un'altra
    * scheda ne ha scritta un'altra. Si conserva come conflitto, come una modifica parallela (P1).
    */
-  async function overwritten(table: string, cur: Row | undefined, base: string | undefined, next: object): Promise<Row[]> {
+  async function overwritten(table: string, cur: Row | undefined, base: string | undefined, next: object, key: CryptoKey): Promise<Row[]> {
     if (!cur || !base || base === cur.updatedAt) return []
     const list = history.get(`${table}:${cur.id}`) ?? []
     const unseen = list.slice(list.findIndex((h) => h.at === base) + 1).filter((h) => h.foreign && !h.kept).map((h) => h.foreign!)
     if (!isOwn(cur)) unseen.push(cur)
     const out: Row[] = []
     for (const lost of unseen) {
-      if (contentOf(await decode<object>(table, lost)) === contentOf(next)) continue
+      if (contentOf(await decode<object>(table, lost, key)) === contentOf(next)) continue
       const rec = await conflictRecord(table, cur.id, { kind: 'edit', lostAt: lost.updatedAt, lostVer: trustedLineage(lost).ver, lostRow: lost })
-      out.push(await encode('conflicts', rec))
+      out.push(await encode('conflicts', rec, key))
     }
     return out
   }
@@ -598,18 +598,20 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     /** Adatta ciò che si salva alla riga attuale (rifatto se la riga cambia mentre si salva). */
     rebase?: (draft: Draft<T>, stored: T) => Draft<T>,
   ): Promise<T> {
-    vault.key()
+    // La chiave di adesso vale per tutto il salvataggio: se l'app si blocca mentre si cifra (ritorno dal
+    // background, blocco automatico) l'ultimo testo si salva lo stesso invece di perdersi.
+    const key = vault.key()
     const id = input.id ?? newId()
     const record = await retrying<T>(async () => {
       const existing = (await db[table].get(id)) as Row | undefined
-      const draft = rebase && existing ? rebase(input, await decode<T>(table, existing)) : input
+      const draft = rebase && existing ? rebase(input, await decode<T>(table, existing, key)) : input
       const floor = await lastKnownAt(table, id, existing)
       const now = nextStamp(floor)
       const rec = { ...draft, id, createdAt: existing?.createdAt ?? now, updatedAt: now } as unknown as T
       // Le proprietà undefined non vanno nel payload.
       const clean = JSON.parse(JSON.stringify(rec)) as T
-      const enc = await encode(table, clean)
-      const conflict = table === 'conflicts' ? [] : await overwritten(table, existing, draft.updatedAt, clean)
+      const enc = await encode(table, clean, key)
+      const conflict = table === 'conflicts' ? [] : await overwritten(table, existing, draft.updatedAt, clean, key)
       let ver = ''
       const res = await db.transaction('rw', [...new Set<Table>([db[table], db.outbox, db.conflicts, db.graves, db.patients])], async () => {
         const cur = (await db[table].get(id)) as Row | undefined
@@ -1092,7 +1094,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           const secret = await decryptJson<Record<string, unknown>>(vault.key(), row.payload, aad('photos', row.id))
           const clean = JSON.parse(JSON.stringify({ ...photo, updatedAt: nextStamp(row.updatedAt) })) as Photo
           const enc = await encode('photos', { ...clean, fileKey: secret.fileKey })
-          const conflict = await overwritten('photos', row, photo.updatedAt, clean)
+          const conflict = await overwritten('photos', row, photo.updatedAt, clean, vault.key())
           let ver = ''
           const res = await db.transaction('rw', db.photos, db.outbox, db.conflicts, async () => {
             if (!sameRow(await db.photos.get(row.id), row)) return 'retry' as const
