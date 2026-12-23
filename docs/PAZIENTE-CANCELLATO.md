@@ -123,6 +123,10 @@ finché l'utente non sceglie, e la scheda tolta compare tra le versioni da rived
   voce: gli appuntamenti restavano per sempre senza paziente, qui e nel cloud.
 - Se chi sceglie non conosceva un dato che sta su un altro dispositivo, a fine ricezione quel dispositivo
   ripropone la scelta invece di chiuderla.
+- Vale solo se la scheda è davvero cancellata (non se deve ancora arrivare), se è l'ultima versione della scheda
+  da rivedere e se la scheda non torna proprio in quel momento: il controllo è nella stessa transazione.
+- Un dispositivo sceglie "Ripristina" e un altro, prima di sincronizzare, "Lascia cancellato": come per ogni
+  scelta opposta vince la cancellazione. La scheda resta ripristinabile, i suoi dati no.
 - Scartare la versione di un dato di un paziente cancellato non lascia una riga "risolta" con il suo id.
 
 Test: `src/sync/patient-leftovers.test.ts`; la simulazione casuale controlla che non restino righe orfane.

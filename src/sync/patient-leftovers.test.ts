@@ -54,7 +54,26 @@ async function setup() {
     for (const r of cloud.records.values()) if (!r.deleted && (r.id === p.id || r.tbl === 'appointments' || r.tbl === 'conflicts')) out.push(`cloud ${r.tbl}`)
     return out
   }
-  return { a, b, c, p, sync, settle, restore, card, traces }
+  /** Giro in cui la rete cade dopo la prima pagina ricevuta (cursore già salvato). */
+  const syncOnePage = async (d: Dev) => {
+    const r = cloud.remote()
+    let n = 0
+    const pull: typeof r.pull = async (x, l) => {
+      if (n++) throw new Error('rete')
+      return r.pull(x, l)
+    }
+    await expect(d.engine.sync({ ...r, pull })).rejects.toThrow('rete')
+  }
+  /** Invia, ma la ricezione fallisce subito. */
+  const offlinePull = async (d: Dev) => {
+    await expect(d.engine.sync({ ...cloud.remote(), pull: () => Promise.reject(new Error('rete')) })).rejects.toThrow('rete')
+  }
+  /** Riempie una pagina di ricezione, così ciò che segue arriva nella successiva. */
+  const filler = async (d: Dev, n: number) => {
+    for (let i = 0; i < n; i++) await d.store.treatmentTypes.save({ name: `x${i}`, durationMin: 30, color: '#112233' })
+    await sync(d)
+  }
+  return { join, a, b, c, p, sync, settle, restore, card, traces, syncOnePage, offlinePull, filler }
 }
 
 describe('dati di un paziente tolto da un ripristino', () => {
@@ -112,5 +131,113 @@ describe('dati di un paziente tolto da un ripristino', () => {
     for (const tbl of ['appointments', 'patients']) await a.store.conflicts.resolve(list.find((x) => x.tbl === tbl)!.id, 'keep-current')
     await settle()
     expect(await traces()).toEqual([])
+  })
+
+  it('scheda viva non ancora arrivata su un dispositivo nuovo: scartare una versione non cancella il paziente', async () => {
+    const { join, a, b, p, sync, syncOnePage, filler, card } = await setup()
+    await a.store.appointments.save({ ...APPT, patientId: p.id })
+    await sync(a, b)
+    await a.store.patients.save({ ...(await a.store.patients.get(p.id))!, phone: '1' })
+    await tick()
+    await b.store.patients.save({ ...(await b.store.patients.get(p.id))!, phone: '2' })
+    await sync(a, b, a)
+    await filler(a, 500)
+    await a.store.patients.save({ ...(await a.store.patients.get(p.id))!, phone: '3' })
+    await sync(a, b)
+    const d = await join()
+    await syncOnePage(d)
+    expect(await d.store.patients.get(p.id)).toBeUndefined()
+    await d.store.conflicts.resolve((await card(d))!.id, 'keep-current')
+    await sync(d, a, b, d, a, b)
+    for (const x of [a, b, d]) {
+      expect((await x.store.patients.get(p.id))?.phone).toBe('3')
+      expect(await x.store.appointments.byPatient(p.id)).toHaveLength(1)
+    }
+  }, 30_000)
+
+  it('la scheda torna mentre si sceglie "Lascia cancellato": errore, niente si cancella', async () => {
+    const { a, b, p, sync, settle, restore, card } = await setup()
+    await a.store.appointments.save({ ...APPT, patientId: p.id })
+    await restore()
+    await sync(a, b)
+    const id = (await card(b))!.id
+    await a.store.conflicts.resolve((await card(a))!.id, 'apply-lost')
+    await sync(a)
+    const real = b.store.patients.remove
+    b.store.patients.remove = async (...x) => {
+      await sync(b)
+      return real(...x)
+    }
+    await expect(b.store.conflicts.resolve(id, 'keep-current')).rejects.toThrow(/appena cambiata/)
+    b.store.patients.remove = real
+    await settle()
+    for (const d of [a, b]) {
+      expect(await d.store.patients.get(p.id)).toBeTruthy()
+      expect(await d.store.appointments.byPatient(p.id)).toHaveLength(1)
+    }
+  })
+
+  it('due versioni della scheda da rivedere: scartarne una non tocca l altra né i dati', async () => {
+    const { a, b, p, sync, settle, restore, traces } = await setup()
+    await a.store.appointments.save({ ...APPT, patientId: p.id })
+    await a.store.patients.save({ ...(await a.store.patients.get(p.id))!, phone: 'vecchia' })
+    await tick()
+    await b.store.patients.save({ ...(await b.store.patients.get(p.id))!, phone: 'buona' })
+    await sync(a, b, a)
+    await restore()
+    await sync(a, b)
+    const cards = (await a.store.conflicts.list()).filter((x) => x.tbl === 'patients')
+    const by = (phone: string) => cards.find((x) => x.lost?.phone === phone)!
+    await a.store.conflicts.resolve(by('vecchia').id, 'keep-current')
+    await settle()
+    for (const d of [a, b]) expect((await d.store.conflicts.list()).some((x) => x.lost?.phone === 'buona')).toBe(true)
+    // Scartate tutte, non resta niente.
+    for (const x of cards) await a.store.conflicts.resolve(x.id, 'keep-current')
+    await settle()
+    expect(await traces()).toEqual([])
+  })
+
+  it('modifica mai vista da chi sceglie, persa contro la cancellazione: scheda e modifica restano ripristinabili', async () => {
+    const { a, b, p, sync, settle, restore, card, offlinePull } = await setup()
+    await restore()
+    const ap = await a.store.appointments.save({ ...APPT, patientId: p.id })
+    // a invia ma non riceve: non sa ancora che la scheda è stata tolta, e sposta l'appuntamento.
+    await offlinePull(a)
+    await sync(b)
+    await a.store.appointments.save({ ...ap, time: '17:00' })
+    await b.store.conflicts.resolve((await card(b))!.id, 'keep-current')
+    await sync(b, a)
+    await settle()
+    for (const d of [a, b]) expect((await d.store.conflicts.list()).map((x) => x.tbl).sort()).toEqual(['appointments', 'patients'])
+    const again = (await card(b))!
+    // Con un dato nuovo la scheda può essere già tornata da sola (P2): allora si conferma, altrimenti si ripristina.
+    await b.store.conflicts.resolve(again.id, again.kind === 'edit' ? 'apply-lost' : 'keep-current')
+    await b.store.conflicts.resolve((await b.store.conflicts.list())[0].id, 'apply-lost')
+    await settle()
+    for (const d of [a, b]) expect((await d.store.appointments.byPatient(p.id)).map((x) => x.time)).toEqual(['17:00'])
+  })
+
+  it('rete caduta dopo la prima pagina: la decisione rimandata non si dimentica', async () => {
+    const { a, b, p, sync, settle, restore, card, traces, syncOnePage, filler } = await setup()
+    await a.store.visits.save({ patientId: p.id, date: '2026-12-01', studioId: 's', treatmentTypeId: 't', notes: 'n' })
+    await restore()
+    await sync(a, b, a)
+    await filler(b, 499)
+    await b.store.conflicts.resolve((await card(b))!.id, 'keep-current')
+    await sync(b)
+    await syncOnePage(a)
+    await settle()
+    expect(await traces()).toEqual([])
+  }, 30_000)
+
+  it('scegliere anche una voce già chiusa insieme alla scheda non dà errore', async () => {
+    const { a, p, sync, restore } = await setup()
+    await a.store.appointments.save({ ...APPT, patientId: p.id })
+    await sync(a)
+    await restore()
+    await sync(a)
+    const list = (await a.store.conflicts.list()).sort((x) => (x.tbl === 'patients' ? -1 : 1))
+    for (const x of list) await a.store.conflicts.resolve(x.id, 'keep-current')
+    expect(await a.store.conflicts.count()).toBe(0)
   })
 })

@@ -131,6 +131,8 @@ export interface SyncMeta {
    * qui e si riprovano quando cambiano, o una volta al giorno. Il resto si sincronizza.
    */
   rejected?: { tbl: string; id: string; ver?: string; at: string }[]
+  /** Cancellazioni di conflitti arrivate dal cloud da decidere a fine ricezione (vedi decideContested). */
+  contested?: RemoteRecord[]
   /**
    * Cambia a ogni collegamento, ripartenza dal cloud o ripristino: un giro partito
    * prima non può più scrivere stato, cursore o record sul database "nuovo".
@@ -417,7 +419,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         await store.snapshotIn('cloud', linkAfter)
         await Promise.all([...SYNC_TABLES.map((tb) => db.table(tb).clear()), db.outbox.clear(), db.graves.clear()])
         // vaultUpdatedAt vuoto: la cassaforte del cloud (frase segreta attuale) torna qui.
-        await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false, deferred: [], skipped: undefined, orphanBlobs: [], blobPrune: [], blobCheck: [], healFailed: [], linkId: linkAfter } as SyncMetaRow)
+        await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false, deferred: [], contested: [], skipped: undefined, orphanBlobs: [], blobPrune: [], blobCheck: [], healFailed: [], linkId: linkAfter } as SyncMetaRow)
       }).catch((e) => {
         // Spazio pieno durante l'istantanea: niente è cambiato, l'app mostra "libera spazio".
         throw spaceError(e)
@@ -490,7 +492,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       await db.outbox.bulkPut([...alive.values()].filter((r) => r.tbl !== 'conflicts').map((r) => ({ tbl: r.tbl, id: r.id, at: now })))
       await db.outbox.put({ tbl: 'vault', id: 'vault', at: now })
       const deferred = keep.map(({ tbl, id, updatedAt, deleted, payload, rev }) => ({ tbl, id, updatedAt, deleted, payload, rev, reason: 'conflitto da unire dopo il ripristino' }))
-      await db.syncMeta.put({ ...meta, cursor, restorePending: false, deferred, skipped: undefined } as SyncMetaRow)
+      await db.syncMeta.put({ ...meta, cursor, restorePending: false, deferred, contested: [], skipped: undefined } as SyncMetaRow)
     })
     store.notifyChanged()
     await running?.catch(() => undefined)
@@ -1111,18 +1113,24 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     }
   }
 
-  /** Restano qui dati di questo paziente? Dentro una transazione con le tabelle dei figli. */
+  /** Restano qui dati di questo paziente, o versioni perse ancora da scegliere? Dentro una transazione con le tabelle dei figli. */
   async function hasPatientData(patientId: string): Promise<boolean> {
     for (const tbl of PATIENT_CHILD_TABLES)
       if (await db.table(tbl).where('[patientId+date]').between([patientId, Dexie.minKey], [patientId, Dexie.maxKey], true, true).count()) return true
-    return false
+    return !!(await db.conflicts.filter((c) => c.patientId === patientId && c.status === 'open' && c.tbl !== 'patients').count())
   }
   /**
    * "Lascia cancellato" scelto altrove su una scheda già tolta, mentre qui ci sono dati del paziente. Se chi ha
    * scelto li conosceva, le loro cancellazioni arrivano nello stesso giro: si decide a fine ricezione. Se restano
    * sono nuovi e la scelta si ripropone, altrimenti resterebbero senza scheda e senza che nessuno lo sappia.
+   * In SyncMeta, così un giro interrotto dopo aver salvato il cursore non le dimentica.
    */
-  let contested: RemoteRecord[] = []
+  async function decideContested(remote: SyncRemote, link: string): Promise<number> {
+    let n = 0
+    for (const r of (await getMeta())?.contested ?? []) if (await apply(remote, link, r, true)) n++
+    await patchMeta(link, { contested: [] })
+    return n
+  }
 
   /**
    * Un conflitto arrivato dal cloud. "Risolto" vince sempre su "aperto", qualunque sia
@@ -1213,7 +1221,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       }
       if (r.deleted && local?.status === 'open' && local.tbl === 'patients' && !(await db.patients.get(local.recordId as string)) && (await hasPatientData(local.recordId as string))) {
         if (!last) {
-          contested.push(r)
+          await db.syncMeta.put({ ...meta, contested: [...(meta.contested ?? []).filter((x) => x.id !== r.id), r], id: 'sync' } as SyncMetaRow)
           return false
         }
         const at = nextStamp(r.updatedAt)
@@ -1475,7 +1483,6 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     }
     const deferred = new Map<string, DeferredRecord>((meta.deferred ?? []).map((d) => [`${d.tbl}:${d.id}`, d]))
     let changed = 0
-    contested = []
     // Prima i record rimasti in attesa dal giro precedente.
     for (const d of [...deferred.values()]) {
       if (await tryApply(remote, link, d, deferred)) changed++
@@ -1505,7 +1512,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       await savePruneLater(link)
       if (recs.length < PULL_BATCH) break
     }
-    for (const r of contested.splice(0)) if (await apply(remote, link, r, true)) changed++
+    changed += await decideContested(remote, link)
     await removeOrphanBlobs(remote, link, [...orphans])
     await pruneBlobs(remote, link)
     await healBlobs(remote, link)
