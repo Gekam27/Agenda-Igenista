@@ -73,7 +73,8 @@ export interface VaultStorage {
    * né nei backup). Senza questi metodi la cassaforte chiede sempre il segreto.
    */
   loadDevice?(): Promise<DeviceUnlock | undefined>
-  saveDevice?(d: DeviceUnlock): Promise<void>
+  /** `vaultId`: la cassaforte a cui appartiene la chiave; se sul disco ora ce n'è un'altra, non si salva niente. */
+  saveDevice?(d: DeviceUnlock, vaultId?: string): Promise<void>
 }
 
 /**
@@ -189,8 +190,10 @@ async function toDek(raw: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
 
 export class Vault {
   private dek: CryptoKey | null = null
-  /** createdAt della cassaforte a cui appartiene la DEK sbloccata: non cambia con la frase o la chiave di recupero. */
-  private born: string | undefined
+  /** Cassaforte (createdAt) a cui appartiene la chiave in memoria; resta anche dopo il blocco. */
+  private openId: string | undefined
+  /** Cassaforte vista sul disco all'ultimo refresh ('' = nessuna). */
+  private seenId: string | undefined
   private listeners = new Set<() => void>()
   /** Un salvataggio alla volta (vedi patch). */
   private patching: Promise<void> = Promise.resolve()
@@ -206,19 +209,48 @@ export class Vault {
     return this.dek !== null
   }
 
+  /**
+   * Identità della cassaforte aperta: cambia solo con un'altra chiave dei dati (un'altra agenda), non
+   * cambiando frase segreta. Serve a non scrivere con la chiave vecchia dopo un ripristino in un'altra scheda.
+   */
+  get openedId(): string | undefined {
+    return this.openId
+  }
+
+  private open(dek: CryptoKey, rec: VaultRecord) {
+    this.dek = dek
+    this.openId = rec.createdAt
+  }
+
+  /**
+   * Da chiamare quando un'altra scheda ha cambiato qualcosa: se la cassaforte sul disco non è più quella
+   * aperta qui, la chiave in memoria non serve più e si blocca; rilegge anche "chiedi la frase all'apertura".
+   */
+  async refresh(): Promise<void> {
+    const id = this.openId
+    const rec = await this.storage.load()
+    if (this.dek && this.openId === id && rec?.createdAt !== id) this.lock()
+    const changed = this.seenId !== undefined && this.seenId !== (rec?.createdAt ?? '')
+    this.seenId = rec?.createdAt ?? ''
+    const before = this.requireUnlock
+    // Anche da bloccata: se la cassaforte è nata, sparita o cambiata altrove, la schermata d'ingresso è un'altra.
+    if (changed && !this.dek) this.emit()
+    if ((await this.lockOnOpen()) !== before) this.emit()
+  }
+
   /** Valore in cache di "chiedi la frase all'apertura" (aggiornato da deviceStatus/openFromDevice). */
   requireUnlock = true
 
   /** Se l'apertura senza frase è attiva, sblocca subito. Ritorna true se aperta. */
   async openFromDevice(): Promise<boolean> {
+    // Prima la cassaforte, poi la chiave: se in mezzo i dati vengono sostituiti, l'identità letta è la vecchia
+    // e nessuna scrittura passa (mai la chiave vecchia con l'identità nuova).
+    const rec = await this.storage.load()
     const d = await this.storage.loadDevice?.()
     this.requireUnlock = !this.storage.loadDevice || !!d?.requireUnlock
     if (this.dek) return true
-    if (!d || d.requireUnlock || !d.key) return false
-    const rec = await this.storage.load()
-    if (!rec) return false
-    this.dek = d.key
-    this.born = rec.createdAt
+    if (!d || d.requireUnlock || !d.key || !rec) return false
+    this.open(d.key, rec)
     this.emit()
     return true
   }
@@ -234,7 +266,7 @@ export class Vault {
   async setLockOnOpen(on: boolean): Promise<void> {
     if (!this.storage.saveDevice) throw new Error('Non disponibile.')
     if (on) await this.storage.saveDevice({ requireUnlock: true })
-    else await this.storage.saveDevice({ requireUnlock: false, key: this.key() })
+    else await this.storage.saveDevice({ requireUnlock: false, key: this.key() }, this.openId)
     this.requireUnlock = on
     this.emit()
   }
@@ -247,7 +279,7 @@ export class Vault {
       this.requireUnlock = true
       return
     }
-    await this.storage.saveDevice({ requireUnlock: false, key: this.dek })
+    await this.storage.saveDevice({ requireUnlock: false, key: this.dek }, this.openId)
     this.requireUnlock = false
   }
 
@@ -258,12 +290,6 @@ export class Vault {
   key(): CryptoKey {
     if (!this.dek) throw new LockedError()
     return this.dek
-  }
-
-  /** Quale cassaforte è aperta: chi scrive controlla che sul telefono ci sia ancora la stessa. */
-  bornAt(): string | undefined {
-    this.key()
-    return this.born
   }
 
   /** Primo avvio: crea la DEK e ritorna la chiave di recupero da mostrare UNA volta. */
@@ -284,8 +310,7 @@ export class Vault {
       dekByRecovery: await wrapRaw(raw, await deriveFromRecoveryKey(recoveryKey, recoverySalt)),
     }
     await this.storage.save(rec)
-    this.dek = await toDek(raw)
-    this.born = rec.createdAt
+    this.open(await toDek(raw), rec)
     await this.rememberOnDevice()
     this.emit()
     return { recoveryKey }
@@ -294,8 +319,7 @@ export class Vault {
   async unlock(passphrase: string): Promise<void> {
     const rec = await this.mustLoad()
     const raw = await this.rawWithPassphrase(rec, passphrase)
-    this.dek = await toDek(raw)
-    this.born = rec.createdAt
+    this.open(await toDek(raw), rec)
     await this.rememberOnDevice()
     this.emit()
   }
@@ -347,8 +371,7 @@ export class Vault {
       raw.fill(0)
       throw e
     }
-    this.dek = await toDek(raw)
-    this.born = rec.createdAt
+    this.open(await toDek(raw), rec)
     await this.rememberOnDevice()
     this.emit()
   }
@@ -437,8 +460,7 @@ export class Vault {
         throw new WrongSecretError('Passkey')
       }
     })
-    this.dek = await toDek(raw)
-    this.born = rec.createdAt
+    this.open(await toDek(raw), rec)
     await this.rememberOnDevice()
     this.emit()
   }

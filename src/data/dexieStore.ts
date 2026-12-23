@@ -4,7 +4,6 @@ import type { AppointmentSlot, DataStore, Draft, VisitDates } from './store'
 import {
   DEFAULT_SETTINGS,
   type Appointment,
-  type BackupFile,
   type Consent,
   type AiNote,
   type ShareRecord,
@@ -21,10 +20,13 @@ import {
   type ConflictView,
 } from './types'
 import { matchesPatient } from '../domain/patients'
+import { DamagedBackupError, eachBackupRow, readBackup, type SealedBackup } from './backupFormat'
 import { newId, nextStamp, nowIso } from './util'
 import { conflictRecord } from './conflictRecord'
 import {
+  PAYLOAD_PREFIX,
   aad,
+  b64UrlChunks,
   decryptBytes,
   decryptJson,
   encryptBytes,
@@ -303,6 +305,14 @@ export function spaceError(e: unknown): unknown {
   return quota ? new InsufficientSpaceError() : e
 }
 
+/** I dati di questo dispositivo sono stati sostituiti con quelli di un'altra agenda: niente è stato scritto. */
+export class VaultReplacedError extends Error {
+  constructor() {
+    super("I dati di questo dispositivo sono stati sostituiti in un'altra finestra: l'operazione non è stata eseguita. Riapri l'app.")
+    this.name = 'VaultReplacedError'
+  }
+}
+
 export class InsufficientSpaceError extends Error {
   constructor() {
     super(
@@ -397,7 +407,16 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         const r = (await db.table('vault').get('device')) as (DeviceUnlock & { id: string }) | undefined
         return r && { requireUnlock: r.requireUnlock, key: r.key }
       },
-      saveDevice: async (d) => void (await db.table('vault').put({ id: 'device', ...d })),
+      saveDevice: async (d, vaultId) => {
+        await db.transaction('rw', db.vault, db.recovery, db.recoveryRows, async () => {
+          // Dati sostituiti nel frattempo (un'altra scheda): la chiave vecchia non finisce nella cassaforte nuova.
+          if (d.key && (await db.vault.get('vault'))?.createdAt !== vaultId) return
+          await db.table('vault').put({ id: 'device', ...d })
+          // Le copie di recupero fatte da versioni precedenti dell'app possono contenere la chiave.
+          if (d.requireUnlock) await scrubSnapshotKeysIn()
+        })
+        channel?.postMessage('changed')
+      },
     },
     opts.fastKdfForTests ? { algo: 'argon2id', memorySize: 1024, iterations: 1, parallelism: 1 } : undefined,
   )
@@ -413,7 +432,30 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     emitLocal()
     channel?.postMessage('changed')
   }
-  if (channel) channel.onmessage = emitLocal
+  if (channel) {
+    channel.onmessage = () => {
+      emitLocal()
+      // L'altra scheda può aver sostituito i dati (altra agenda) o attivato il blocco.
+      void vault.refresh().catch(() => {})
+    }
+  }
+
+  /**
+   * Da chiamare prima di cifrare; la funzione restituita va chiamata come prima riga DENTRO la transazione di
+   * scrittura (che deve comprendere db.vault). Se nel frattempo i dati sono stati sostituiti con quelli di
+   * un'altra agenda (ripristino o collegamento, anche in un'altra scheda), la riga cifrata con la chiave
+   * vecchia sarebbe illeggibile per sempre: non si scrive niente.
+   */
+  function writeGuard(): () => Promise<void> {
+    vault.key()
+    const id = vault.openedId
+    return async () => {
+      if ((await db.vault.get('vault'))?.createdAt === id) return
+      // Fuori dalla transazione: chi ascolta il blocco rilegge i dati.
+      setTimeout(() => void vault.refresh().catch(() => {}), 0)
+      throw new VaultReplacedError()
+    }
+  }
 
   // ---- Cache in memoria delle tabelle piccole decifrate; si svuota al blocco ----
   const cache = new Map<string, Promise<unknown[]>>()
@@ -442,7 +484,9 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     return { ...(await lineIn(tbl, id, prev, extra)), verAt: at }
   }
   async function removeIn(table: 'appointments' | 'visits' | 'photos' | 'payments' | 'ecm' | 'deadlines' | 'docs', id: string) {
-    await db.transaction('rw', db[table], db.outbox, async () => {
+    const guard = writeGuard()
+    await db.transaction('rw', db[table], db.outbox, db.vault, async () => {
+      await guard()
       const prev = await db[table].get(id)
       await db[table].delete(id)
       // La lapide è sempre più recente della versione che cancella (vedi nextStamp)
@@ -590,16 +634,6 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     throw new Error('I dati stanno cambiando proprio adesso: riprova.')
   }
 
-  /**
-   * Dentro la transazione della scrittura: la cassaforte sul telefono è ancora quella con cui si è cifrato?
-   * Se intanto i dati sono stati cancellati o sostituiti (backup, altra agenda, anche da un'altra scheda) la riga
-   * nuova non si potrebbe più aprire e bloccherebbe gli elenchi.
-   */
-  async function checkVault(born: string | undefined) {
-    if ((await db.vault.get('vault'))?.createdAt !== born)
-      throw new Error('I dati di questo dispositivo sono stati cancellati o sostituiti: ciò che stavi salvando non è stato salvato.')
-  }
-
   async function saveIn<T extends { id: string; createdAt: string; updatedAt: string }>(
     table:
       | 'studios'
@@ -622,7 +656,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     // La chiave di adesso vale per tutto il salvataggio: se l'app si blocca mentre si cifra (ritorno dal
     // background, blocco automatico) questo salvataggio finisce lo stesso. Uno iniziato dopo il blocco no.
     const key = vault.key()
-    const born = vault.bornAt()
+    const guard = writeGuard()
     const id = input.id ?? newId()
     const record = await retrying<T>(async () => {
       const existing = (await db[table].get(id)) as Row | undefined
@@ -636,7 +670,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       const conflict = table === 'conflicts' ? [] : await overwritten(table, existing, draft.updatedAt, clean, key)
       let ver = ''
       const res = await db.transaction('rw', [...new Set<Table>([db[table], db.outbox, db.conflicts, db.graves, db.patients, db.vault])], async () => {
-        await checkVault(born)
+        await guard()
         const cur = (await db[table].get(id)) as Row | undefined
         if (!sameRow(cur, existing) || (await lastKnownAt(table, id, cur)) !== floor) return 'retry' as const
         await checkPatientAlive(table, (clean as { patientId?: unknown }).patientId)
@@ -699,7 +733,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   }
 
   async function saveDocOnce(input: import('./types').WorkDocInput, newDocId: string): Promise<WorkDoc | 'retry'> {
-    const born = vault.bornAt()
+    const guard = writeGuard()
     const old = input.id ? await db.docs.get(input.id) : undefined
     const now = nextStamp(old?.updatedAt)
     if (input.id && !old) throw new Error('Documento non trovato')
@@ -737,7 +771,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       row = { ...old!, ...(await encode('docs', { ...clean, fileKey: prevMeta!.fileKey })) } as PhotoRow
     }
     return db.transaction('rw', db.docs, db.outbox, db.vault, async () => {
-      await checkVault(born)
+      await guard()
       if (!sameRow(await db.docs.get(id), old)) return 'retry' as const
       const line = await rowLine('docs', id, now, old)
       await db.docs.put({ ...row, ...line })
@@ -753,7 +787,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
    */
   async function restoreVersion(tbl: string, recordId: string, lostRow: Row, extra: string[], file?: { image: Uint8Array<ArrayBuffer>; thumb: Uint8Array<ArrayBuffer> }) {
     if (tbl === 'photos' || tbl === 'docs') {
-      const born = vault.bornAt()
+      const guard = writeGuard()
       const cur = await db[tbl].get(recordId)
       const lostSecret = await decryptJson<Record<string, unknown>>(vault.key(), lostRow.payload, aad(tbl, recordId))
       let next: Record<string, unknown>
@@ -775,7 +809,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       next = { ...next, id: recordId, createdAt: cur?.createdAt ?? lostRow.createdAt, updatedAt: nextStamp(cur?.updatedAt ?? lostRow.updatedAt) }
       const enc = await encode(tbl, JSON.parse(JSON.stringify(next)) as { id: string })
       await db.transaction('rw', db[tbl], db.outbox, db.vault, async () => {
-        await checkVault(born)
+        await guard()
         const now = await db[tbl].get(recordId)
         await db[tbl].put({ ...enc, ...bytes, ...(await rowLine(tbl, recordId, next.updatedAt as string, now, extra)) } as PhotoRow)
         await track(tbl, recordId, next.updatedAt as string)
@@ -790,8 +824,9 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
 
   async function removeAny(tbl: string, id: string) {
     if (tbl === 'patients') return store.patients.remove(id)
-    vault.key()
-    await db.transaction('rw', db.table(tbl), db.outbox, async () => {
+    const guard = writeGuard()
+    await db.transaction('rw', db.table(tbl), db.outbox, db.vault, async () => {
+      await guard()
       const prev = (await db.table(tbl).get(id)) as Row | undefined
       if (!prev) return
       await db.table(tbl).delete(id)
@@ -802,7 +837,23 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
 
   // ---- Istantanee prima dei ripristini (P4) ----
   const snapshotTables = () => db.tables.filter((t) => !SNAPSHOT_EXCLUDED.includes(t.name))
-  const CHUNK = 200
+  /** Righe per volta: poche per le tabelle con file (foto intere), così la memoria del telefono basta. */
+  const chunkOf = (table: string) => (BLOB_TABLES.includes(table) || table === 'conflicts' ? 20 : 200)
+
+  /**
+   * Della cassaforte, in un'istantanea entra solo il record (chiave protetta dalla frase segreta). La riga
+   * 'device' contiene la chiave usabile senza frase: una copia resterebbe sul disco anche dopo aver attivato
+   * il blocco. 'attempts' (attesa dopo gli errori) riguarda il telefono, non i dati.
+   */
+  const inSnapshot = (table: string, row: unknown) => table !== 'vault' || (row as { id?: string }).id === 'vault'
+
+  /** Toglie dalle istantanee le righe che le versioni precedenti dell'app vi copiavano per errore. */
+  async function scrubSnapshotKeysIn() {
+    // Dentro una transazione su recovery e recoveryRows, oppure da sola.
+    for (const id of (await db.recovery.toCollection().primaryKeys()) as string[]) {
+      await db.recoveryRows.where('[snap+tbl]').equals([id, 'vault']).filter((r) => !inSnapshot('vault', r.row)).delete()
+    }
+  }
 
   /** Scaduta? Un'ora nel futuro (orologio sbagliato allora) conta come adesso. */
   const expired = (h: SnapshotHeader) => {
@@ -855,8 +906,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     let rows = 0
     for (const t of snapshotTables()) {
       const keys = await t.toCollection().primaryKeys()
-      for (let i = 0; i < keys.length; i += CHUNK) {
-        const part = (await t.bulkGet(keys.slice(i, i + CHUNK))).filter((r) => r !== undefined)
+      for (let i = 0; i < keys.length; i += chunkOf(t.name)) {
+        const part = (await t.bulkGet(keys.slice(i, i + chunkOf(t.name)))).filter((r) => r !== undefined && inSnapshot(t.name, r))
         rows += part.length
         await db.recoveryRows.bulkAdd(part.map((row) => ({ snap: id, tbl: t.name, row })))
       }
@@ -888,6 +939,98 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     }
     return false
   }
+
+  /**
+   * L'iscrizione alla notifica ad app chiusa vive in questo telefono, non nei dati: dopo aver sostituito le
+   * impostazioni vale quella di prima (altrimenti l'app direbbe "attiva" su un telefono mai iscritto).
+   */
+  async function keepDeviceSettingsIn(before: Settings | undefined) {
+    const now = await db.settings.get('app')
+    if (!!now?.pushMorning === !!before?.pushMorning) return
+    await db.settings.put({ ...DEFAULT_SETTINGS, ...now, id: 'app', pushMorning: !!before?.pushMorning })
+  }
+
+  /**
+   * Contenuto cifrato di un backup: IV + dati. Le tabelle si trasformano in testo riga per riga dentro una
+   * sola transazione di lettura: il backup è una fotografia coerente anche se nel frattempo si salva o si
+   * cancella qualcosa (es. un paziente con i suoi appuntamenti), e le foto non stanno mai tutte in memoria
+   * in più copie (con un anno di foto il telefono chiuderebbe l'app a metà).
+   */
+  async function sealBackup() {
+    const key = vault.key()
+    const guard = writeGuard()
+    const exportedAt = nowIso()
+    const enc = new TextEncoder()
+    const parts: Uint8Array[] = []
+    let size = 0
+    const add = (s: string) => {
+      const b = enc.encode(s)
+      parts.push(b)
+      size += b.length
+    }
+    const vaultRec = await db.transaction('r', [...ENCRYPTED_TABLES.map((t) => db.table(t)), db.settings, db.vault], async () => {
+      // La chiave in memoria deve essere quella della cassaforte che va nel file, o nessuno lo aprirebbe più.
+      await guard()
+      const rec = await vault.record()
+      add('{')
+      for (const t of ENCRYPTED_TABLES) {
+        add(`${JSON.stringify(t)}:[`)
+        const keys = await db.table(t).toCollection().primaryKeys()
+        let first = true
+        for (let i = 0; i < keys.length; i += chunkOf(t)) {
+          for (const r of (await db.table(t).bulkGet(keys.slice(i, i + chunkOf(t)))) as PhotoRow[]) {
+            const out = (BLOB_TABLES.includes(t) || t === 'conflicts') && r.image ? { ...r, image: toB64Url(r.image), thumb: toB64Url(r.thumb) } : r
+            add((first ? '' : ',') + JSON.stringify(out))
+            first = false
+          }
+        }
+        add('],')
+      }
+      add(`"settings":${JSON.stringify(await db.settings.toArray())}}`)
+      return rec
+    })
+    const plain = new Uint8Array(size)
+    let at = 0
+    for (let i = 0; i < parts.length; i++) {
+      plain.set(parts[i], at)
+      at += parts[i].length
+      parts[i] = new Uint8Array(0)
+    }
+    const head = { app: 'agenda-igienista', format: 'agenda-backup', version: 1, exportedAt, vault: vaultRec } as const
+    return { head, sealed: await encryptBytes(key, plain, aad('backup', exportedAt)) }
+  }
+
+  /**
+   * Apre il contenuto di un backup, una riga per volta (i file tornano subito byte). Ogni file rovinato o
+   * incompleto dà lo stesso messaggio comprensibile.
+   */
+  async function openBackup(key: CryptoKey, { head, sealed }: SealedBackup): Promise<Record<string, Record<string, unknown>[]>> {
+    const tables: Record<string, Record<string, unknown>[]> = Object.create(null)
+    try {
+      const plain = await decryptBytes(key, sealed, aad('backup', head.exportedAt))
+      eachBackupRow(
+        plain,
+        (t) => void (tables[t] ??= []),
+        (t, row) => {
+          const r = row as Record<string, unknown>
+          if (ENCRYPTED_TABLES.includes(t)) {
+            if (typeof r.id !== 'string' || typeof r.payload !== 'string') throw new DamagedBackupError()
+            if (typeof r.image === 'string') {
+              r.image = fromB64Url(r.image)
+              r.thumb = fromB64Url(r.thumb as string)
+            }
+          }
+          tables[t].push(r)
+        },
+      )
+    } catch {
+      throw new DamagedBackupError()
+    }
+    return tables
+  }
+
+  // Installazioni già in uso: la chiave copiata nelle istantanee si toglie alla prima apertura del database.
+  db.on('ready', () => scrubSnapshotKeysIn().catch(() => {}))
 
   const chairLocal = createChairLocal({ db, vault, dbName })
 
@@ -1099,7 +1242,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       image: (id) => readPhotoBytes(id, 'image'),
       thumb: (id) => readPhotoBytes(id, 'thumb'),
       async add(input) {
-        const born = vault.bornAt()
+        const guard = writeGuard()
         const now = nowIso()
         const id = newId()
         const rawKey = randomBytes(32)
@@ -1121,7 +1264,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         row.image = await encryptBytes(fileKey, new Uint8Array(await input.image.arrayBuffer()), aad('photos', id, 'image'))
         row.thumb = await encryptBytes(fileKey, new Uint8Array(await input.thumb.arrayBuffer()), aad('photos', id, 'thumb'))
         await db.transaction('rw', db.photos, db.outbox, db.patients, db.graves, db.vault, async () => {
-          await checkVault(born)
+          await guard()
           await checkPatientAlive('photos', input.patientId)
           await db.photos.put(row)
           await track('photos', id, now)
@@ -1131,7 +1274,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         return meta
       },
       async update(photo) {
-        const born = vault.bornAt()
+        const guard = writeGuard()
         const out = await retrying(async () => {
           const row = await db.photos.get(photo.id)
           if (!row) throw new Error('Foto non trovata')
@@ -1141,7 +1284,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           const conflict = await overwritten('photos', row, photo.updatedAt, clean, vault.key())
           let ver = ''
           const res = await db.transaction('rw', db.photos, db.outbox, db.conflicts, db.vault, async () => {
-            await checkVault(born)
+            await guard()
             if (!sameRow(await db.photos.get(row.id), row)) return 'retry' as const
             const line = await rowLine('photos', row.id, clean.updatedAt, row)
             await db.photos.put({ ...row, ...enc, ...line })
@@ -1290,42 +1433,36 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
 
     backup: {
       async exportAll() {
-        const key = vault.key()
-        const exportedAt = nowIso()
-        const tables: Record<string, unknown[]> = {}
-        // Una sola transazione di lettura: il backup è una fotografia coerente anche se
-        // nel frattempo si salva o si cancella qualcosa (es. un paziente con i suoi appuntamenti).
-        const vaultRec = await db.transaction('r', [...ENCRYPTED_TABLES.map((t) => db.table(t)), db.settings, db.vault], async () => {
-          for (const t of ENCRYPTED_TABLES) {
-            const rows = (await db.table(t).toArray()) as Row[]
-            tables[t] =
-              BLOB_TABLES.includes(t) || t === 'conflicts'
-                ? (rows as PhotoRow[]).map((r) => (r.image ? { ...r, image: toB64Url(r.image), thumb: toB64Url(r.thumb) } : r))
-                : rows
-          }
-          tables.settings = await db.settings.toArray()
-          return vault.record()
-        })
-        const data = await encryptJson(key, tables, aad('backup', exportedAt))
-        const file: BackupFile = {
-          app: 'agenda-igienista',
-          format: 'agenda-backup',
-          version: 1,
-          exportedAt,
-          vault: vaultRec,
-          data,
+        const { head, sealed } = await sealBackup()
+        return { ...head, data: PAYLOAD_PREFIX + toB64Url(sealed) }
+      },
+
+      async exportFile() {
+        const { head, sealed } = await sealBackup()
+        // Uguale a JSON.stringify(exportAll()), ma il testo non sta mai tutto in memoria.
+        const parts: BlobPart[] = [`${JSON.stringify(head).slice(0, -1)},"data":"${PAYLOAD_PREFIX}`]
+        let text = ''
+        for (const c of b64UrlChunks(sealed)) {
+          text += c
+          if (text.length < 4_000_000) continue
+          parts.push(new Blob([text]))
+          text = ''
         }
-        const settings = await store.settings.get()
-        await store.settings.save({ ...settings, lastBackupAt: exportedAt })
-        return file
+        parts.push(`${text}"}`)
+        return { blob: new Blob(parts, { type: 'application/octet-stream' }), exportedAt: head.exportedAt }
+      },
+
+      async markExported(exportedAt) {
+        await db.transaction('rw', db.settings, async () => {
+          await db.settings.put({ ...(await store.settings.get()), id: 'app', lastBackupAt: exportedAt })
+        })
+        changed()
       },
 
       async importAll(file, secret, o) {
-        if (file?.app !== 'agenda-igienista' || file.format !== 'agenda-backup' || file.version !== 1) {
-          throw new Error('Il file non è un backup valido di Agenda Igienista.')
-        }
+        const backup = await readBackup(file)
         // Si apre il backup con una cassaforte temporanea in memoria.
-        let rec = file.vault as VaultRecord
+        let rec = backup.head.vault as VaultRecord
         validateKdf(rec?.kdf, !!opts.fastKdfForTests)
         const temp = new Vault(
           { load: async () => rec, save: async (r) => void (rec = r) },
@@ -1333,11 +1470,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         )
         if ('passphrase' in secret) await temp.unlock(secret.passphrase)
         else await temp.recover(secret.recoveryKey, secret.newPassphrase)
-        const tables = await decryptJson<Record<string, Record<string, unknown>[]>>(
-          temp.key(),
-          file.data,
-          aad('backup', file.exportedAt),
-        )
+        const tables = await openBackup(temp.key(), backup)
         temp.lock()
         // Le sedute In poltrona non entrano mai in un backup: se un file le contiene (manomesso o di un'app
         // diversa) si ignorano, senza scriverle.
@@ -1348,11 +1481,6 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         if (unknown.length) {
           throw new Error("Questo backup è stato fatto da una versione più recente dell'app: aggiorna l'app e riprova. I dati di questo telefono non sono stati toccati.")
         }
-        for (const t of ENCRYPTED_TABLES) {
-          for (const r of tables[t] ?? []) {
-            if (typeof r?.id !== 'string' || typeof r.payload !== 'string') throw new Error('Il backup è danneggiato: nessun dato è stato modificato.')
-          }
-        }
         if (!o?.withoutSnapshot) await checkSnapshotSpace()
         let chairGone: string[] = []
         await db.transaction('rw', db.tables, async () => {
@@ -1362,6 +1490,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           // Lo stato della sincronizzazione resta: se era attiva, la sync si ferma
           // finché l'utente non sceglie se il backup sostituisce il cloud o no.
           const syncMeta = await db.syncMeta.get('sync')
+          const settingsBefore = await db.settings.get('app')
           // Si tiene la scelta "chiedi la frase all'apertura", non la vecchia chiave.
           const device = (await db.table('vault').get('device')) as DeviceUnlock | undefined
           await Promise.all(snapshotTables().filter((t) => t.name !== 'syncMeta').map((t) => t.clear()))
@@ -1369,13 +1498,15 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           if (syncMeta) await db.syncMeta.put({ ...syncMeta, restorePending: true, linkId: linkAfter })
           for (const t of ENCRYPTED_TABLES) {
             const rows = tables[t] ?? []
-            await db.table(t).bulkPut(
-              BLOB_TABLES.includes(t) || t === 'conflicts'
-                ? rows.map((r) => (typeof r.image === 'string' ? { ...r, image: fromB64Url(r.image), thumb: fromB64Url(r.thumb as string) } : r))
-                : rows,
-            )
+            for (let i = 0; i < rows.length; i += chunkOf(t)) {
+              const part = rows.slice(i, i + chunkOf(t))
+              await db.table(t).bulkPut(part)
+            }
           }
           if (tables.settings?.length) await db.settings.bulkPut(tables.settings as unknown as Settings[])
+          // Il file appena letto esiste: è lui l'ultimo backup (dentro c'è scritto quello prima).
+          await db.settings.put({ ...DEFAULT_SETTINGS, ...(await db.settings.get('app')), id: 'app', lastBackupAt: backup.head.exportedAt })
+          await keepDeviceSettingsIn(settingsBefore)
           // Le passkey sono legate al telefono: dopo un ripristino si riattivano da Impostazioni.
           const { passkeys: _passkeys, ...vaultRec } = rec
           await db.vault.put(vaultRec)
@@ -1402,7 +1533,12 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
             if (auto) {
               // Operazione automatica: le istantanee esistenti restano sempre.
               if (protect) await snapshotIn(o!.snapshot!)
+              // La scelta "chiedi la frase all'apertura" è di questo telefono e resta (senza la chiave vecchia).
+              const device = (await db.table('vault').get('device')) as DeviceUnlock | undefined
+              const settingsBefore = await db.settings.get('app')
               await Promise.all(snapshotTables().map((t) => t.clear()))
+              await keepDeviceSettingsIn(settingsBefore)
+              if (device?.requireUnlock) await db.table('vault').put({ id: 'device', requireUnlock: true })
               // I dati locali vengono sostituiti (altra agenda): anche le sedute In poltrona, che non entrano
               // nell'istantanea (un annullamento non le riporta).
               await Promise.all(LOCAL_ONLY_TABLES.map((t) => db.table(t).clear()))
@@ -1438,6 +1574,10 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
             if (!header) throw new Error('Copia di sicurezza non trovata (forse scaduta).')
             type Meta = SyncMetaRow & { restorePending?: boolean; linkId?: string; userId?: string }
             const before = (await db.syncMeta.get('sync')) as Meta | undefined
+            const vaultBefore = await db.vault.get('vault')
+            const device = (await db.table('vault').get('device')) as (DeviceUnlock & { id: string }) | undefined
+            const attempts = (await db.table('vault').get('attempts')) as (AttemptState & { id: string }) | undefined
+            const settingsBefore = await db.settings.get('app')
             // Anche l'annullamento si può annullare: prima l'istantanea di adesso.
             const undoId = await writeSnapshot('undo')
             // Annullamenti ripetuti non accumulano copie: restano al massimo MAX_SNAPSHOTS + 1
@@ -1446,9 +1586,18 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
             for (const [i, h] of others.entries()) if (i >= MAX_SNAPSHOTS - 1 || expired(h)) await dropSnapshot(h.id)
             await Promise.all(snapshotTables().map((t) => t.clear()))
             for (const t of snapshotTables()) {
-              const rows = await db.recoveryRows.where('[snap+tbl]').equals([id, t.name]).toArray()
-              for (let i = 0; i < rows.length; i += CHUNK) await t.bulkPut(rows.slice(i, i + CHUNK).map((r) => r.row))
+              const keys = await db.recoveryRows.where('[snap+tbl]').equals([id, t.name]).primaryKeys()
+              for (let i = 0; i < keys.length; i += chunkOf(t.name)) {
+                const rows = await db.recoveryRows.bulkGet(keys.slice(i, i + chunkOf(t.name)))
+                await t.bulkPut(rows.filter((r) => r && inSnapshot(t.name, r.row)).map((r) => r!.row))
+              }
             }
+            // Blocco all'apertura e attesa dopo gli errori sono di questo telefono: restano quelli di adesso.
+            // La chiave "apri senza frase" vale solo se la cassaforte rimessa è la stessa.
+            if (attempts?.failures) await db.table('vault').put(attempts)
+            const sameVault = (await db.vault.get('vault'))?.createdAt === vaultBefore?.createdAt
+            if (device) await db.table('vault').put(sameVault || !device.key ? device : { id: 'device', requireUnlock: device.requireUnlock })
+            await keepDeviceSettingsIn(settingsBefore)
             // Sedute In poltrona: non sono nell'istantanea e restano come sono, tranne quelle di un'altra agenda
             // o di pazienti che dopo l'annullamento non esistono più.
             chairGone = await reconcileChairIn(db, { orphans: true })

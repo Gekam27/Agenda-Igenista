@@ -20,6 +20,10 @@ per le modifiche non ancora inviate.
   - **Cifrata come i dati vivi:** le righe sono copiate così come sono, payload cifrati e file
     cifrati. La cassaforte copiata contiene la chiave solo protetta dalla frase segreta di allora.
   - **Locale:** mai sincronizzata, mai nei backup.
+  - **Senza la chiave "apri senza frase":** le righe `device` (chiave usabile senza frase segreta) e
+    `attempts` (attesa dopo gli errori) della cassaforte non entrano mai. Fino a dicembre 2026 ci entravano
+    per errore: una copia della chiave restava sul disco anche dopo aver attivato il blocco. Quelle copie si
+    tolgono da sole alla prima apertura dell'app aggiornata.
 - **Controllo dello spazio prima** (`navigator.storage.estimate`). Se lo spazio non basta, il
   ripristino non parte e il messaggio chiede di esportare un backup su file e liberare spazio.
   Esiste l'opzione esplicita `importAll(…, { withoutSnapshot: true })` per ripristinare senza copia:
@@ -72,8 +76,7 @@ Test: "ripristino già arrivato agli altri… e poi annullato".
 
 ## Rischi residui
 
-- **Memoria:** l'istantanea copia a pezzi da 200 righe, ma l'annullamento rilegge una tabella alla
-  volta, quindi tutte le foto insieme. Con molte foto su un iPhone vecchio può essere pesante.
+- **Memoria:** istantanea e annullamento lavorano a pezzi (200 righe, 20 per foto, documenti e conflitti).
 - **Spazio:** per un po' l'istantanea raddoppia lo spazio occupato. Safari arrotonda la stima dello
   spazio, quindi il controllo preventivo è indicativo; la garanzia vera è la transazione atomica.
 - **Frase dimenticata:** l'annullamento richiede la frase segreta (o la chiave di recupero) di
@@ -93,7 +96,8 @@ indipendente).
 
 ## Per l'interfaccia (Codex)
 
-Nessuna schermata è stata toccata. Contratto (`DataStore.backup`):
+Impostazioni › Backup mostra ora le copie con «Rimetti», la chiave di recupero e la scelta senza copia
+(punti 1, 2 e 4), con i componenti già esistenti. Contratto (`DataStore.backup`):
 
 ```ts
 store.backup.snapshots(): Promise<SnapshotInfo[]>   // { id, at, reason, rows, expiresAt }
