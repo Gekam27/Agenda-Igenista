@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { Anonymizer, visitText } from '../aiExport'
 import type { Visit } from '../../data/types'
 import { ChairSessionManager, InMemoryChairRepository } from './manager'
-import { KNOWN_CHAIR_FILES, checkChairIsolation } from './testing/importGuard'
+import { CHAIR_UI_FILES, KNOWN_CHAIR_FILES, checkChairIsolation } from './testing/importGuard'
 import {
   activeSegments,
   addSegment,
@@ -415,7 +415,14 @@ describe('visibilità: guardia sugli import (nessuna uscita verso terzi legge la
   })
 
   it('il codice reale non viola la guardia', () => {
-    expect(checkChairIsolation({ ...app, ...mcp })).toEqual([])
+    expect(checkChairIsolation({ ...app, ...mcp }, { allowed: CHAIR_UI_FILES })).toEqual([])
+  })
+
+  it('le schermate autorizzate esistono e non esportano né inviano nulla', () => {
+    for (const f of CHAIR_UI_FILES) {
+      expect(Object.keys(app), f).toContain(f)
+      expect(app[f], f).not.toMatch(/from '[^']*(?:\/share\/|\/sync\/|aiExport|\/brief)|\bfetch\(|sendBeacon|XMLHttpRequest/)
+    }
   })
 
   it('l\'elenco dei file interni conosciuti corrisponde ai file presenti (nessun file interno sparito)', () => {
