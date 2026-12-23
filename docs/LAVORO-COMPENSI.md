@@ -20,7 +20,7 @@ Tutto sta nel payload cifrato: nessuna tabella nuova, nessuna migrazione.
 - **Numeri**: "1.200" è milleduecento (punto e tre cifre = migliaia). Un testo illeggibile blocca il salvataggio con un messaggio, non diventa mai 0.
 - **Mesi**: Safari e Firefox sul computer non hanno il selettore del mese; `parseMonth` accetta "11/2026" e "novembre 2026".
 - **Cambio di compenso**: `StudioPay.previous` conserva le condizioni di prima con il mese fino a cui valgono (`until`). `withPayHistory`
-  le aggiunge quando si salva; chi sceglie "Per tutti i mesi" corregge invece tutto il passato e lo storico si cancella. Aggiungere un prezzo mancante al
+  le aggiunge quando si salva; chi sceglie "Sempre, anche nei mesi passati" corregge invece tutto il passato e lo storico si cancella. Aggiungere un prezzo mancante al
   listino a percentuale vale sempre anche per il passato.
 - **Turno e giornata**: un giorno si paga una volta, anche se ha sedute fatte e altre ancora previste.
 - **Fisso mensile**: un mese futuro è previsto, non maturato.

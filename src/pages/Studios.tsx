@@ -162,9 +162,9 @@ export function StudioForm() {
           <label className="field">
             <span>Il nuovo compenso vale</span>
             <select className="input" value={payFrom} onChange={(e) => setPickedFrom(e.target.value as typeof payFrom)}>
-              <option value="mese">Da {formatMonth(month)}: i mesi prima restano come sono</option>
-              <option value="prossimo">Da {formatMonth(addMonthsYM(month, 1))}</option>
-              <option value="sempre">Per tutti i mesi, anche passati (era sbagliato)</option>
+              <option value="mese">Da {formatMonth(month)} in poi</option>
+              <option value="prossimo">Da {formatMonth(addMonthsYM(month, 1))} in poi</option>
+              <option value="sempre">Sempre, anche nei mesi passati</option>
             </select>
           </label>
         )}
