@@ -1502,7 +1502,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           const worked = keepWorked ? await workedToKeep(rec.createdAt, (tables.appointments ?? []).map((a) => a.id as string)) : []
           await Promise.all(snapshotTables().filter((t) => t.name !== 'syncMeta').map((t) => t.clear()))
           // Nuova generazione del collegamento: un giro di sync in corso non scrive sul ripristino.
-          if (syncMeta) await db.syncMeta.put({ ...syncMeta, restorePending: true, keepWorked, linkId: linkAfter })
+          if (syncMeta) await db.syncMeta.put({ ...syncMeta, restorePending: true, keepWorked: keepWorked || undefined, linkId: linkAfter })
           for (const t of ENCRYPTED_TABLES) {
             const rows = tables[t] ?? []
             await db.table(t).bulkPut(
@@ -1606,12 +1606,12 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
                 // corso si ferma). La sync riparte da sola solo se il ripristino annullato è proprio
                 // quello ancora in attesa (niente è uscito da qui); altrimenti aspetta una scelta.
                 const unresolved = !!before.restorePending && !!header.linkAfter && before.linkId === header.linkAfter
-                await db.syncMeta.put({ ...meta, id: 'sync', linkId: newId(), ...(unresolved ? {} : { restorePending: true }), keepWorked: !header.worked || !!(meta.restorePending && meta.keepWorked) } as SyncMetaRow)
+                await db.syncMeta.put({ ...meta, id: 'sync', linkId: newId(), ...(unresolved ? {} : { restorePending: true }), keepWorked: !header.worked || (meta.restorePending && meta.keepWorked) || undefined } as SyncMetaRow)
               }
             } else if (before) {
               // Collegato dopo l'istantanea: il collegamento resta, ma i dati rimessi non sono
               // quelli del cloud: la sync aspetta che l'utente scelga chi vince.
-              await db.syncMeta.put({ ...before, id: 'sync', linkId: newId(), restorePending: true, keepWorked: !header.worked } as SyncMetaRow)
+              await db.syncMeta.put({ ...before, id: 'sync', linkId: newId(), restorePending: true, keepWorked: !header.worked || undefined } as SyncMetaRow)
             }
           })
           .catch((e) => {
