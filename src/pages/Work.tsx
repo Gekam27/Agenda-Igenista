@@ -81,7 +81,7 @@ export function Work() {
     const settings = await store.settings.get()
     const [studios, appts, savedPayments, ecm, deadlines, docs] = await Promise.all([
       store.studios.list({ includeArchived: true }),
-      store.appointments.range(from, to),
+      store.appointments.worked(from, to),
       store.payments.list(),
       store.ecm.list(),
       store.deadlines.list(),

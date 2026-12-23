@@ -620,9 +620,11 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     // Pazienti nuovi o modificati per primi: se la rete cade a metà, gli altri non ricevono
     // sedute di un paziente che non hanno mai visto. Le cancellazioni di pazienti per ultime:
     // chi le riceve ha già ricevuto quelle dei loro dati e conflitti (vedi resurrectIfNewData).
-    const order: [string, OutboxEntry[]][] = [...groups].filter(([tbl]) => tbl !== 'patients')
+    const order: [string, OutboxEntry[]][] = [...groups].filter(([tbl]) => tbl !== 'patients' && tbl !== 'worked')
     const patients = groups.get('patients') ?? []
-    order.unshift(['patients', patients.filter((e) => !e.ver)])
+    // Le righe contabili prima delle lapidi delle sedute: se la rete cade a metà, gli altri dispositivi non
+    // vedono i compensi scendere (finché ci sono entrambe la seduta si conta una volta sola).
+    order.unshift(['patients', patients.filter((e) => !e.ver)], ['worked', groups.get('worked') ?? []])
     order.push(['patients', patients.filter((e) => e.ver)])
     const waiting: string[] = []
     const rejected: NonNullable<SyncMeta['rejected']> = []
@@ -1036,6 +1038,9 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
    * - `winner` senza discendenza (scritta da una versione vecchia dell'app): sì,
    *   per prudenza. Al massimo un conflitto in più finché ci sono app vecchie.
    */
+  /** Le righe contabili dei pazienti eliminati non hanno conflitti: nessuno le scrive a mano, vince la più recente. */
+  const noConflicts = (tbl: string) => tbl === 'worked'
+
   function parallel(loser: Lineage | undefined, winner: Lineage | undefined, loserPending = false): boolean {
     if (!loser?.ver) return loserPending
     if (!winner?.ver) return true
@@ -1255,7 +1260,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     if (!wins) {
       // Vince la versione locale. Quella remota va conservata se era parallela.
       // (Una versione remota senza discendenza che perde non si può riconoscere: vedi docs.)
-      if (!rLin?.ver || !parallel(rLin, lLin) || (r.deleted && !local0)) return false
+      if (noConflicts(r.tbl) || !rLin?.ver || !parallel(rLin, lLin) || (r.deleted && !local0)) return false
       // Foto/documento: il file della versione remota è nel suo percorso immutabile (P3).
       let file: { image: Uint8Array; thumb: Uint8Array } | undefined
       if (row && BLOB_TABLES.includes(r.tbl)) {
@@ -1300,7 +1305,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
 
     // Vince la versione remota. Quella locale va conservata se era parallela.
     let conflict: LocalRow | undefined
-    if (parallel(lLin, rLin, !!pending0) && (local0 || !r.deleted)) {
+    if (!noConflicts(r.tbl) && parallel(lLin, rLin, !!pending0) && (local0 || !r.deleted)) {
       conflict = await buildConflict(r.tbl, r.id, {
         kind: local0 ? 'edit' : 'deleted-here',
         lostAt: local0?.updatedAt ?? pending0?.at ?? grave0!.at,

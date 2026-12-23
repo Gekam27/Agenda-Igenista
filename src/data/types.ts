@@ -91,6 +91,12 @@ export interface Appointment extends BaseRecord {
   notes?: string
 }
 
+/**
+ * Ciò che serve per calcolare un compenso, e niente di più. È anche tutto quello che resta delle sedute di un
+ * paziente eliminato (tabella `worked`): nessun nome, nessun legame con il paziente, nessuna nota, nessun orario.
+ */
+export type WorkedSession = Pick<Appointment, 'id' | 'date' | 'studioId' | 'treatmentTypeId' | 'durationMin' | 'status'>
+
 export interface Visit extends BaseRecord {
   patientId: string
   appointmentId?: string

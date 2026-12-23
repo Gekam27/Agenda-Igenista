@@ -3,7 +3,6 @@
  * Solo logica pura: nessun accesso al database né al browser.
  */
 import type {
-  Appointment,
   Deadline,
   EcmCourse,
   ISODate,
@@ -12,6 +11,7 @@ import type {
   Studio,
   StudioPay,
   WorkDoc,
+  WorkedSession,
 } from '../data/types'
 import { addDays, fromISODate, monthName, toMinutes, toISODate } from './dates'
 
@@ -197,7 +197,7 @@ export function checkPay(pay: StudioPay | undefined): string | undefined {
   return undefined
 }
 
-function counts(a: Appointment, pay: PayTerms | undefined): 'done' | 'planned' | null {
+function counts(a: WorkedSession, pay: PayTerms | undefined): 'done' | 'planned' | null {
   if (a.status === 'fatto') return 'done'
   if (a.status === 'non_presentato' && pay?.payNoShow) return 'done'
   if (a.status === 'previsto') return 'planned'
@@ -205,7 +205,7 @@ function counts(a: Appointment, pay: PayTerms | undefined): 'done' | 'planned' |
 }
 
 /** `skipDays`: giorni già contati altrove (il turno di un giorno si paga una volta sola). */
-function valueOf(appts: Appointment[], pay: PayTerms | undefined, skipDays = new Set<ISODate>()) {
+function valueOf(appts: WorkedSession[], pay: PayTerms | undefined, skipDays = new Set<ISODate>()) {
   const days = new Set(appts.map((a) => a.date))
   if (!pay) return { value: 0, days: days.size, minutes: 0, incomplete: appts.length > 0 }
   const paidDays = [...days].filter((d) => !skipDays.has(d)).length
@@ -214,7 +214,7 @@ function valueOf(appts: Appointment[], pay: PayTerms | undefined, skipDays = new
   let value = 0
   switch (pay.model) {
     case 'seduta': {
-      const price = (a: Appointment) => pay.byTreatment?.[a.treatmentTypeId]
+      const price = (a: WorkedSession) => pay.byTreatment?.[a.treatmentTypeId]
       for (const a of appts) value += price(a) ?? pay.amount
       incomplete = incomplete && appts.some((a) => price(a) === undefined)
       break
@@ -249,7 +249,7 @@ function valueOf(appts: Appointment[], pay: PayTerms | undefined, skipDays = new
  */
 export function earnings(
   studios: Studio[],
-  appointments: Appointment[],
+  appointments: WorkedSession[],
   opts: { months?: string[]; now?: ISODate } = {},
 ): StudioEarnings[] {
   const out: StudioEarnings[] = []
@@ -301,7 +301,7 @@ export interface MonthBalance {
  */
 export function balances(
   studios: Studio[],
-  appointments: Appointment[],
+  appointments: WorkedSession[],
   payments: Payment[],
   months: string[],
 ): MonthBalance[] {

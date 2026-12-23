@@ -18,6 +18,7 @@ import type {
   Deadline,
   WorkDoc,
   WorkDocInput,
+  WorkedSession,
   ConflictView,
 } from './types'
 import type { ChairLocalStore } from './chairLocal'
@@ -69,7 +70,8 @@ export interface DataStore {
     save(draft: Draft<Patient>): Promise<Patient>
     /**
      * Cancella per sempre il paziente e tutto ciò che lo riguarda
-     * (appuntamenti, visite, foto, consensi, registro delle condivisioni).
+     * (appuntamenti, visite, foto, consensi, registro delle condivisioni). Delle sedute fatte o
+     * non presentate resta solo la riga contabile anonima (WorkedSession): i compensi non cambiano.
      */
     remove(id: string): Promise<void>
   }
@@ -78,6 +80,11 @@ export interface DataStore {
     /** Appuntamenti tra due date incluse, ordinati per data e ora. */
     range(from: ISODate, to: ISODate, opts?: { studioId?: string }): Promise<Appointment[]>
     byPatient(patientId: string): Promise<Appointment[]>
+    /**
+     * Sedute per i compensi, date incluse: gli appuntamenti più le righe contabili dei pazienti eliminati,
+     * ognuna una volta sola.
+     */
+    worked(from: ISODate, to: ISODate): Promise<WorkedSession[]>
     save(draft: Draft<Appointment>): Promise<Appointment>
     setStatus(id: string, status: AppointmentStatus): Promise<void>
     remove(id: string): Promise<void>
