@@ -31,7 +31,10 @@ test('blocco automatico: 5 minuti di solito, 20 in poltrona', async ({ page }) =
   await unlock(page)
   await expect(page.getByRole('textbox', { name: 'Note della seduta' })).toHaveValue('Nota prima della pausa', { timeout: 30_000 })
   // si continua la stessa seduta: alla fine c'è una sola visita, non due
-  await page.getByRole('textbox', { name: 'Note della seduta' }).press('End')
+  // End su macOS può scorrere la pagina lasciando il cursore all’inizio.
+  const note = page.getByRole('textbox', { name: 'Note della seduta' })
+  await note.focus()
+  await note.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(field.value.length, field.value.length))
   await page.keyboard.type(' e dopo.')
   await page.getByRole('button', { name: 'Salva ed esci' }).click()
   await expect(page.getByText('Seduta salvata')).toBeVisible()

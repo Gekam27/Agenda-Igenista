@@ -1,3 +1,5 @@
+@import './navigation.css';
+
 /* Stili dei componenti. Usano solo le variabili di tokens.css. */
 *,
 *::before,
@@ -121,7 +123,7 @@ textarea {
   font-family: var(--font-display);
 }
 .num {
-  /* niente tabular-nums: con Schibsted spazia male i due punti degli orari */
+  font-variant-numeric: tabular-nums;
 }
 .big-number {
   font-family: var(--font-display);
@@ -464,50 +466,6 @@ textarea.input {
 .error-text {
   color: var(--color-danger-text);
   font-size: var(--text-sm);
-}
-
-/* Navigazione in basso */
-.tabbar {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 10;
-  background: var(--color-surface);
-  border-top: 1px solid var(--color-border);
-  display: flex;
-  justify-content: center;
-  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
-}
-.tabbar-inner {
-  display: flex;
-  width: 100%;
-  max-width: var(--content-max);
-}
-.tab {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--color-text-muted);
-  padding: 4px 0;
-  min-height: var(--touch-min);
-}
-.tab::before {
-  content: '';
-  width: 20px;
-  height: 3px;
-  border-radius: 2px;
-  margin-bottom: 1px;
-}
-.tab.active {
-  color: var(--color-text);
-}
-.tab.active::before {
-  background: var(--color-text);
 }
 
 /* Linea del tempo (storico) */
@@ -1515,12 +1473,7 @@ body.chair-on .form-actions {
   }
 }
 
-/* ======================================================================
-   Stile "Alba" (scelto da Mario, 14 dicembre 2026).
-   Font di sistema Apple, carta calda, card bianche che galleggiano su ombre
-   morbide, vetro smerigliato, corallo per le azioni, cielo nel giornale.
-   Questo blocco viene per ultimo e ridefinisce l'aspetto dei componenti.
-   ====================================================================== */
+/* Componenti condivisi Nordic Clinical */
 html,
 body {
   font-size: 16px;
@@ -1532,9 +1485,9 @@ body {
 }
 .title {
   font-family: var(--font-display);
-  font-weight: 700;
-  font-size: 32px;
-  line-height: 1.1;
+  font-weight: 600;
+  font-size: var(--text-2xl);
+  line-height: 1.2;
   letter-spacing: -0.025em;
 }
 .eyebrow {
@@ -1566,20 +1519,6 @@ body {
   display: none;
 }
 
-/* Card: niente bordo, galleggiano su un'ombra morbida */
-.card,
-.box,
-.hero {
-  border-color: transparent;
-  border-radius: var(--radius-l);
-  box-shadow: var(--shadow-card);
-}
-@media (hover: hover) {
-  a.card:hover {
-    border-color: transparent;
-    box-shadow: var(--shadow-card), 0 0 0 1px var(--line);
-  }
-}
 .callout {
   border-radius: var(--radius-l);
 }
@@ -1589,7 +1528,7 @@ body {
   box-shadow: var(--shadow-card);
 }
 
-/* Pulsanti: grigio caldo per le azioni secondarie, corallo per quella principale */
+/* Pulsanti e selettori */
 .btn {
   border: 0;
   background: var(--sunken);
@@ -1609,7 +1548,8 @@ body {
 .btn-primary:hover {
   color: var(--on-accent);
   opacity: 1;
-  filter: brightness(1.05);
+  background: var(--accent-ink);
+  filter: none;
 }
 .btn-dark {
   background: var(--inverse);
@@ -1643,14 +1583,27 @@ body {
 
 /* Campi */
 .input {
-  border: 1px solid var(--line);
+  min-width: 0;
+  border: 1px solid var(--control-line);
   border-radius: var(--radius-m);
   background: var(--surface);
   padding: 12px 14px;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
+select.input {
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+.input::placeholder {
+  color: var(--ink-2);
+  opacity: 1;
+}
+.input[aria-invalid="true"] {
+  border-color: var(--critical);
+}
 .input:focus {
-  outline: none;
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
   border-color: var(--accent);
   box-shadow: 0 0 0 4px var(--accent-soft);
 }
@@ -1664,29 +1617,10 @@ body {
   accent-color: var(--accent);
 }
 
-/* Barra in basso: vetro */
-.tabbar {
-  background: var(--glass);
-  -webkit-backdrop-filter: blur(22px) saturate(1.6);
-  backdrop-filter: blur(22px) saturate(1.6);
-  border-top: 1px solid var(--line);
-}
-.tab {
-  font-weight: 500;
-}
-.tab::before {
-  display: none;
-}
-.tab.active {
-  color: var(--accent);
-  font-weight: 700;
-}
-
 /* Fogli modali */
 .sheet-backdrop {
   background: rgb(20 14 30 / 0.4);
-  -webkit-backdrop-filter: blur(3px);
-  backdrop-filter: blur(3px);
+
 }
 .sheet {
   border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
@@ -1706,18 +1640,12 @@ body {
   box-shadow: var(--shadow);
 }
 
-/* Avatar con iniziali: toni caldi e stabili per paziente */
+/* Le iniziali restano neutre rispetto ai colori identificativi degli studi. */
 .avatar {
-  color: #fff;
-  font-weight: 700;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
 }
-.avatar.tone-1 { background: linear-gradient(140deg, #FF9A8B, #F25C7A); }
-.avatar.tone-2 { background: linear-gradient(140deg, #8EC5FC, #5F72F5); }
-.avatar.tone-3 { background: linear-gradient(140deg, #6FDCBC, #1FA58C); }
-.avatar.tone-4 { background: linear-gradient(140deg, #FFCB74, #F28A2E); }
-.avatar.tone-5 { background: linear-gradient(140deg, #C3A6FF, #8B5CF6); }
-.avatar.tone-6 { background: linear-gradient(140deg, #9FD3E8, #3A8FB7); }
-.avatar.tone-0 { background: var(--sunken); color: var(--ink-3); }
 
 /* ---- Giornale: il cielo ---- */
 .page.giornale {
