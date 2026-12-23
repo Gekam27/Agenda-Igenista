@@ -84,12 +84,15 @@ export function SharePatient() {
       })
       const fileName = pdfFileName(patient, date)
       const title = `Scheda ${fullName(patient)}`
+      let undelivered = false
       let link: { id: string; url: string; expiresAt: string; maxOpens: number } | undefined
       if (method === 'link') {
         link = await createShareLink(bytes, { title, fileName, maxOpens, pin })
         if (!(await deliverLink(link.url, title, link.maxOpens, !!pin))) {
-          await revokeShareLink(link.id).catch(() => {})
-          return
+          if (await revokeShareLink(link.id).then(() => true, () => false)) return
+          // Resta attivo sul server: si annota lo stesso, così dal registro si può revocare.
+          toast('Il link non è stato mandato, ma non riesco a revocarlo adesso: revocalo dal registro quando torna la rete')
+          undelivered = true
         }
       } else if (!(await deliverPdf(bytes, fileName, title))) return
       await store.shares.add({
@@ -108,7 +111,7 @@ export function SharePatient() {
         linkMaxOpens: link?.maxOpens,
         linkPin: link ? pin : undefined,
       })
-      toast(link ? (pin ? `Link creato. Ricorda di dire il PIN ${pin} a voce` : 'Link creato e annotato nel registro') : 'PDF creato e annotato nel registro')
+      if (!undelivered) toast(link ? (pin ? `Link creato. Ricorda di dire il PIN ${pin} a voce` : 'Link creato e annotato nel registro') : 'PDF creato e annotato nel registro')
       navigate(`/pazienti/${id}`)
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Errore nel creare il PDF')

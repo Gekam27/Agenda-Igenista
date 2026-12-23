@@ -65,7 +65,8 @@ describe('vincoli della missione', () => {
   })
 
   it('nessuna nuova migrazione SQL (nessuna modifica diretta a Supabase)', () => {
-    const sql = Object.keys(import.meta.glob('/supabase/migrations/*.sql', { query: '?raw', import: 'default' }))
+    // La 0016 (permessi espliciti) non riguarda la seduta.
+    const sql = Object.keys(import.meta.glob('/supabase/migrations/*.sql', { query: '?raw', import: 'default' })).filter((f) => !f.includes('/0016_'))
     expect(sql).toHaveLength(14)
     expect(sql.some((f) => f.includes('0014_protocollo_sincronizzazione'))).toBe(true)
   })

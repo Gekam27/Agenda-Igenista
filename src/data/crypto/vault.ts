@@ -192,6 +192,8 @@ export class Vault {
   /** createdAt della cassaforte a cui appartiene la DEK sbloccata: non cambia con la frase o la chiave di recupero. */
   private born: string | undefined
   private listeners = new Set<() => void>()
+  /** Un salvataggio alla volta (vedi patch). */
+  private patching: Promise<void> = Promise.resolve()
   private storage: VaultStorage
   private kdfOverride?: Omit<KdfParams, 'salt'>
 
@@ -301,7 +303,14 @@ export class Vault {
   /** Millisecondi di attesa prima del prossimo tentativo (0 = si può provare). */
   async waitMs(): Promise<number> {
     const st = await this.storage.loadAttempts?.()
-    return st ? Math.max(0, st.waitUntil - Date.now()) : 0
+    if (!st) return 0
+    const left = Math.max(0, st.waitUntil - Date.now())
+    const allowed = waitAfterFailures(st.failures)
+    if (left <= allowed) return left
+    // Scritta con l'orologio avanti: si riparte dall'attesa prevista per quegli errori, e si
+    // salva, altrimenti resterebbe sempre la stessa e non scorrerebbe mai.
+    await this.storage.saveAttempts?.({ failures: st.failures, waitUntil: Date.now() + allowed })
+    return allowed
   }
 
   private async guarded<T>(attempt: () => Promise<T>): Promise<T> {
@@ -362,11 +371,8 @@ export class Vault {
     const recoveryKey = newRecoveryKey()
     const recoverySalt = toB64Url(randomBytes(16))
     try {
-      await this.storage.save({
-        ...rec,
-        recoverySalt,
-        dekByRecovery: await wrapRaw(raw, await deriveFromRecoveryKey(recoveryKey, recoverySalt)),
-      })
+      const dekByRecovery = await wrapRaw(raw, await deriveFromRecoveryKey(recoveryKey, recoverySalt))
+      await this.patch(rec, () => ({ recoverySalt, dekByRecovery }))
     } finally {
       raw.fill(0)
     }
@@ -395,8 +401,9 @@ export class Vault {
         label: p.label,
         createdAt: new Date().toISOString(),
       }
-      const others = (rec.passkeys ?? []).filter((k) => k.credentialId !== p.credentialId)
-      await this.storage.save({ ...rec, passkeys: [...others, wrap] })
+      await this.patch(rec, (now) => ({
+        passkeys: [...(now.passkeys ?? []).filter((k) => k.credentialId !== p.credentialId), wrap],
+      }))
     } finally {
       raw.fill(0)
     }
@@ -405,14 +412,14 @@ export class Vault {
 
   async removePasskey(credentialId: string): Promise<void> {
     const rec = await this.mustLoad()
-    await this.storage.save({ ...rec, passkeys: (rec.passkeys ?? []).filter((k) => k.credentialId !== credentialId) })
+    await this.patch(rec, (now) => ({ passkeys: (now.passkeys ?? []).filter((k) => k.credentialId !== credentialId) }))
     this.emit()
   }
 
   async removeAllPasskeys(): Promise<void> {
     const rec = await this.mustLoad()
     if (!rec.passkeys?.length) return
-    await this.storage.save({ ...rec, passkeys: [] })
+    await this.patch(rec, () => ({ passkeys: [] }))
     this.emit()
   }
 
@@ -470,11 +477,25 @@ export class Vault {
   private async rewrapPassphrase(rec: VaultRecord, raw: Uint8Array<ArrayBuffer>, passphrase: string) {
     checkPassphrase(passphrase)
     const kdf: KdfParams = { ...(this.kdfOverride ?? DEFAULT_KDF), salt: toB64Url(randomBytes(16)) }
-    await this.storage.save({
-      ...rec,
-      kdf,
-      dekByPassphrase: await wrapRaw(raw, await deriveFromPassphrase(passphrase, kdf)),
+    const dekByPassphrase = await wrapRaw(raw, await deriveFromPassphrase(passphrase, kdf))
+    await this.patch(rec, () => ({ kdf, dekByPassphrase }))
+  }
+
+  /**
+   * Salva solo i campi cambiati, sopra la cassaforte com'è ADESSO: derivare una chiave dura
+   * anche un secondo e intanto un'altra scheda o la sincronizzazione possono averla aggiornata.
+   * Se è diventata la cassaforte di un'altra agenda non si scrive (la chiave dei dati è un'altra).
+   */
+  private patch(read: VaultRecord, change: (now: VaultRecord) => Partial<VaultRecord>): Promise<void> {
+    const run = this.patching.then(async () => {
+      const now = await this.mustLoad()
+      if (now.createdAt !== read.createdAt) {
+        throw new Error("L'agenda di questo dispositivo è stata sostituita nel frattempo: riapri l'app e riprova.")
+      }
+      await this.storage.save({ ...now, ...change(now) })
     })
+    this.patching = run.catch(() => undefined)
+    return run
   }
 
   private async mustLoad(): Promise<VaultRecord> {
