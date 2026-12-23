@@ -26,8 +26,7 @@ import { aad, decryptJson, encryptJson } from './crypto/crypto'
 import type { Vault } from './crypto/vault'
 import type { Lineage } from './dexieStore'
 import { nextStamp } from './util'
-import { continueCopy, joinCopies, noteCopy, parseNoteCopy, sameCopy, sameNotes, type DraftCopy, type NoteCopy } from '../domain/chair/copy'
-import { normalizeSession, type ChairSession } from '../domain/chair/session'
+import { continueCopy, copyOfSaved, joinCopies, parseNoteCopy, sameCopy, sameNotes, type DraftCopy, type NoteCopy } from '../domain/chair/copy'
 
 /** Una seduta come la vede il livello dati: poche colonne e il contenuto opaco. */
 export interface ChairSessionRecord {
@@ -407,19 +406,17 @@ export function createChairLocal({ db, vault, dbName, track, line, floor, dropCo
 
       const patientId = (s ?? copy)!.patientId
       const headRow = all.find((d) => d.head === 1) ?? all.at(-1)
-      let session: ChairSession | undefined
       let mine: NoteCopy | undefined
       if (s) {
-        session = normalizeSession((await decodeSession(s, owner))!.data)
         const h = headRow && (await decodeDraft(headRow, owner))
         const draft: DraftCopy | undefined = h && { id: h.id, version: h.version, ...(h.parentId !== undefined ? { parentId: h.parentId } : {}), status: h.status, createdAt: h.createdAt, data: h.data }
-        mine = JSON.parse(JSON.stringify(noteCopy(session, draft, [...all.map((d) => d.id), ...(s.dropped ?? [])]))) as NoteCopy
+        mine = copyOfSaved((await decodeSession(s, owner))!.data, draft, [...all.map((d) => d.id), ...(s.dropped ?? [])])
       }
       const theirs = copy && parseNoteCopy((await decryptJson<{ copy?: unknown }>(key, copy.payload, aad('chairNotes', id))).copy, id, patientId)
       // Copia ferma da quando la seduta le era pari: la seduta è la sua continuazione, non c'è niente da unire.
       const next = !mine || !theirs ? (mine ?? theirs)! : s!.noteVer && s!.noteVer === copy!.ver ? continueCopy(mine, theirs) : joinCopies(mine, theirs)
 
-      const newSession = !session || !sameNotes(session, next.session)
+      const newSession = !mine || !sameNotes(mine, next)
       const newDraft = next.draft && !all.some((d) => d.id === next.draft!.id) ? next.draft : undefined
       const newStatus = !newDraft && next.draft && headRow?.id === next.draft.id && headRow.status !== next.draft.status ? next.draft.status : undefined
       const newCopy = !theirs || !sameCopy(theirs, next)

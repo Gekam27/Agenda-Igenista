@@ -61,6 +61,11 @@ export function canonical(v: unknown): string {
 const byCreation = (a: ChairSegment, b: ChairSegment) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 const unique = (ids: string[]) => [...new Set(ids)].sort().slice(0, OLD_DRAFTS_MAX)
 
+/** Come {@link noteCopy}, dalla seduta com'è salvata sul disco. */
+export function copyOfSaved(data: unknown, draft: DraftCopy | undefined, known: readonly string[]): NoteCopy {
+  return JSON.parse(JSON.stringify(noteCopy(normalizeSession(data), draft, known))) as NoteCopy
+}
+
 /** La copia di una seduta e della sua bozza corrente. `known` = id di tutte le versioni di bozza viste qui. */
 export function noteCopy(session: ChairSession, draft: DraftCopy | undefined, known: readonly string[]): NoteCopy {
   return {
@@ -84,9 +89,9 @@ export function sameCopy(a: NoteCopy, b: NoteCopy): boolean {
   return canonical(a) === canonical(b)
 }
 
-/** Solo la seduta (senza annulla/ripristina): se non cambia, la seduta locale non si tocca. */
-export function sameNotes(a: ChairSession, b: ChairSession): boolean {
-  return canonical(noteCopy(a, undefined, []).session) === canonical(noteCopy(b, undefined, []).session)
+/** Solo gli appunti, senza la bozza: se non cambiano, la seduta locale non si tocca. */
+export function sameNotes(a: NoteCopy, b: NoteCopy): boolean {
+  return canonical(a.session) === canonical(b.session)
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -131,10 +136,13 @@ function joinSegment(a: ChairSegment, b: ChairSegment): [ChairSegment, ChairSegm
   const [win, lose] = aWins ? [a, b] : [b, a]
   const guard = (s: ChairSegment) => (a.visibility === 'personale' || b.visibility === 'personale' ? personal(s) : s)
   const main = guard({ ...win, updatedAt: win.updatedAt })
-  if (lose.text === win.text) return [main.deleted && !lose.deleted ? { ...main, deleted: false } : main]
   // L'id dipende dal punto in cui le due storie si dividono: chi unisce più volte ritrova lo stesso appunto.
   const id = `${lose.id}~${sha256Hex(canonical(lose.versions[n])).slice(0, 12)}`
-  return [main, guard({ ...lose, id, incomplete: !lose.deleted })]
+  if (lose.text !== win.text) return [main, guard({ ...lose, id, incomplete: !lose.deleted })]
+  // Arrivati allo stesso testo: ne basta uno. Se la storia scartata ha testi suoi (scritti e poi annullati) resta nel cestino.
+  const kept = main.deleted && !lose.deleted ? { ...main, deleted: false } : main
+  const seen = new Set(win.versions.map((v) => v.text))
+  return lose.versions.every((v) => seen.has(v.text)) ? [kept] : [kept, guard({ ...lose, id, deleted: true })]
 }
 
 const activeIds = (s: ChairSession) =>

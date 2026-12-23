@@ -1,6 +1,7 @@
 // @vitest-environment node
 /**
- * QA Fase 2 — la sincronizzazione non tocca MAI le tabelle della seduta: outbox, cloud, conflitti (PR 41),
+ * QA Fase 2 — la sincronizzazione non tocca MAI le tabelle di lavoro della seduta (viaggia solo la loro copia
+ * cifrata `chairNotes`, vedi docs/in-poltrona/BOZZE-PROTETTE.md): outbox, cloud, conflitti (PR 41),
  * risurrezione del paziente (PR 42), ripristino con "il backup vince" (PR 44).
  * Contratto: FASI2-3-CONTRATTO.md, Fase 2 punti 2 e 9.
  */
@@ -51,7 +52,7 @@ async function expectNoChairInSync(cloud: FakeCloud, devs: Dev[]) {
 }
 
 describe('Fase 2 · sincronizzazione', () => {
-  it('sedute e bozze non entrano mai in outbox, cloud, lapidi o conflitti (cloud con vincolo sulle tabelle)', async () => {
+  it('sedute e bozze di lavoro non entrano mai in outbox, cloud, lapidi o conflitti (cloud con vincolo sulle tabelle)', async () => {
     const { cloud, a, b, p } = await twoDevices()
     await a.env.m.start(p.ref)
     for (let i = 0; i < 5; i++) await a.env.m.add(p.ref, { text: `Appunto ${i}` })
@@ -59,8 +60,10 @@ describe('Fase 2 · sincronizzazione', () => {
     await sync(a, cloud)
     await sync(b, cloud)
     await expectNoChairInSync(cloud, [a, b])
-    for (const t of CHAIR_TABLES) expect(await b.env.store.db.table(t).count(), `${t} su B`).toBe(0)
-    expect(await b.env.m.get(p.ref.visitId)).toBeUndefined()
+    // Su B arrivano gli appunti, dalla copia.
+    for (const t of CHAIR_TABLES) expect(await b.env.store.db.table(t).count(), `${t} su B`).toBe(1)
+    expect(live(await b.env.m.get(p.ref.visitId)).map((s) => s.text)).toEqual([0, 1, 2, 3, 4].map((i) => `Appunto ${i}`))
+    expect(JSON.stringify([...cloud.records.values()])).not.toContain('Appunto')
   })
 
   it('enqueueAll (prima attivazione) non mette in coda le sedute', async () => {
@@ -100,7 +103,7 @@ describe('Fase 2 · sincronizzazione', () => {
     await expectNoChairInSync(cloud, [a, b])
   })
 
-  it('risurrezione (PR 42): A cancella il paziente, B aggiunge una visita; il paziente torna, le sedute cancellate su A no', async () => {
+  it('risurrezione (PR 42): A cancella il paziente, B aggiunge una visita; il paziente torna con gli appunti di B, quelli cancellati su A no', async () => {
     const { cloud, a, b, p } = await twoDevices()
     await a.env.m.start(p.ref)
     await a.env.m.add(p.ref, { text: 'Seduta su A' })
@@ -114,7 +117,7 @@ describe('Fase 2 · sincronizzazione', () => {
       await sync(b, cloud)
     }
     expect(await a.env.store.patients.get(p.ref.patientId)).toBeTruthy()
-    expect((await a.env.rows('chairSessions')).filter((r) => r.patientId === p.ref.patientId)).toEqual([])
+    expect(live(await a.env.m.get(p.ref.visitId)).map((s) => s.text)).toEqual(['Seduta su B'])
     // B non ha mai perso il paziente: la sua seduta locale resta.
     expect(live(await b.env.m.get(p.ref.visitId)).map((s) => s.text)).toEqual(['Seduta su B'])
     await expectNoChairInSync(cloud, [a, b])

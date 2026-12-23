@@ -1557,11 +1557,13 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       known.set(`${tbl}:${id}`, (vers ?? '').split('|'))
     }
     const unseen: string[] = []
-    const notes = r.tbl === 'visits' ? ((await db.chairNotes.get(r.id)) as LocalRow | undefined) : undefined
     if (r.tbl === 'visits') {
-      const session = await db.chairSessions.get(r.id)
-      const ver = notes && trustedLineage(notes).ver
-      if (notes && (!known.get(`chairNotes:${r.id}`)?.includes(ver ?? '') || (session && !copyInStep(session, ver)))) unseen.push(`chairNotes:${r.id}`)
+      const notes = (await db.chairNotes.get(r.id)) as LocalRow | undefined
+      if (notes && !known.get(`chairNotes:${r.id}`)?.includes(trustedLineage(notes).ver ?? '')) unseen.push(`chairNotes:${r.id}`)
+    }
+    // Appunti scritti proprio adesso, non ancora nella loro copia.
+    for (const s of await db.chairSessions.where(r.tbl === 'visits' ? 'id' : 'patientId').equals(r.id).toArray()) {
+      if (!copyInStep(s, (await db.chairNotes.get(s.id))?.ver)) unseen.push(`chairNotes:${s.id}`)
     }
     for (const tbl of r.tbl === 'patients' ? PATIENT_CHILD_TABLES : []) {
       const rows = (await db.table(tbl).where('[patientId+date]').between([r.id, Dexie.minKey], [r.id, Dexie.maxKey], true, true).toArray()) as LocalRow[]

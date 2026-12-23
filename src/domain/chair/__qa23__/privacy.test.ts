@@ -175,6 +175,7 @@ describe('privacy · percorso completo verso terzi (Dexie vero, sync, backup, MC
         const snapRows = await env.rows('recoveryRows')
         const snapPlain: unknown[] = []
         for (const sr of snapRows) {
+          if (sr.tbl === 'chairNotes') continue // la copia degli appunti: cifrata e solo dell'igienista, contiene tutto
           const row = sr.row as Record<string, unknown>
           if (row && typeof row.payload === 'string') snapPlain.push(await settle(() => decryptJson(env.store.vault.key(), String(row.payload), aad(String(sr.tbl), String(row.id)))))
         }
@@ -201,7 +202,11 @@ describe('privacy · percorso completo verso terzi (Dexie vero, sync, backup, MC
         console: logs,
       }
       for (const [name, text] of Object.entries(sinks)) for (const m of forbidden) expect(text, `${m} uscito in: ${name}`).not.toContain(m)
-      // Nessuna riga delle tabelle della seduta in backup, istantanee, outbox, cloud.
+      // Gli appunti viaggiano solo nella loro copia, e sempre cifrati: il cloud e il file non mostrano testo.
+      expect((ctx.tables.chairNotes as { id: string }[]).map((x) => x.id)).toEqual([ctx.v.id])
+      const cloudText = dump([...ctx.cloud.records.values()])
+      for (const m of ever) expect(cloudText, `${m} leggibile nel cloud`).not.toContain(m)
+      // Nessuna riga delle tabelle di lavoro della seduta in backup, istantanee, outbox, cloud.
       for (const t of CHAIR_TABLES) expect(Object.keys(ctx.tables)).not.toContain(t)
       expect(ctx.snapRows.filter((x) => isChair(x.tbl))).toEqual([])
       expect(ctx.outbox.filter((x) => isChair(x.tbl))).toEqual([])

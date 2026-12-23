@@ -41,6 +41,7 @@ export const CHAIR_UI_FILES: readonly string[] = [
 export const KNOWN_CHAIR_FILES: readonly string[] = [
   '/src/domain/chair/types.ts',
   '/src/domain/chair/session.ts',
+  '/src/domain/chair/copy.ts',
   '/src/domain/chair/manager.ts',
   '/src/domain/chair/drafts.ts',
   '/src/domain/chair/persistence.ts',
@@ -63,6 +64,12 @@ export const KNOWN_CHAIR_FILES: readonly string[] = [
   '/src/domain/chair/__qa__/fakes.ts',
   '/src/domain/chair/__qa__/harness.ts',
 ]
+
+/**
+ * Livello dati e sincronizzazione: conservano e uniscono la copia cifrata degli appunti. Possono importare SOLO
+ * `domain/chair/copy`; per il resto sono controllati come tutti (niente testo, niente segmenti).
+ */
+export const NOTE_COPY_FILES: readonly string[] = ['/src/data/chairLocal.ts', '/src/sync/engine.ts']
 
 /** Bersagli in src/domain/chair importabili da chiunque (senza estensione): non contengono appunti. */
 export const PUBLIC_CHAIR_TARGETS: readonly string[] = ['types', 'dictation', 'testing/fakeRecognizer']
@@ -152,10 +159,11 @@ function stripComments(src: string): string {
 function checkFile(file: string, raw: string): string[] {
   const src = stripComments(raw)
   const reasons: string[] = []
+  const mayCopy = (spec: string) => NOTE_COPY_FILES.includes(file) && resolveSpecifier(file, spec) === `${CHAIR}copy`
   for (const re of PATTERNS) {
     for (const m of src.matchAll(re)) {
       const r = resolveSpecifier(file, m[1])
-      if (r && isRestricted(r)) reasons.push(`importa ${m[1]}`)
+      if (r && isRestricted(r) && !mayCopy(m[1])) reasons.push(`importa ${m[1]}`)
     }
   }
   for (const m of src.matchAll(GLOB)) {
@@ -168,7 +176,7 @@ function checkFile(file: string, raw: string): string[] {
   if (DYNAMIC_NON_LITERAL.test(src)) reasons.push('import() con argomento non letterale')
   DYNAMIC_NON_LITERAL.lastIndex = 0
   for (const m of src.matchAll(STRING_LIT)) {
-    if (/domain\/chair\b/.test(m[2]) && !/domain\/chair\/(types|dictation|testing\/fakeRecognizer)(\.\w+)?$/.test(m[2])) {
+    if (/domain\/chair\b/.test(m[2]) && !mayCopy(m[2]) && !/domain\/chair\/(types|dictation|testing\/fakeRecognizer)(\.\w+)?$/.test(m[2])) {
       if (!reasons.some((x) => x.includes(m[2]))) reasons.push(`stringa che nomina ${m[2]}`)
     }
   }

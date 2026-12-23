@@ -4,7 +4,7 @@
  * Argon2id leggero). Dati inventati.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createDexieStore, type AgendaStore } from '../../data/dexieStore'
+import { LOCAL_ONLY_TABLES, createDexieStore, type AgendaStore } from '../../data/dexieStore'
 import { LockedError } from '../../data/crypto/vault'
 import { isQuotaError } from '../../data/chairLocal'
 import { openChairPersistence, LocalChairDraftRepository, type ChairPersistence } from './persistence'
@@ -47,10 +47,14 @@ describe('Fase 2: persistenza delle sedute', () => {
     await cp.manager.segments.add(ref, { text: 'Sanguinamento al sondaggio 16', source: 'tastiera' })
     await cp.manager.segments.add(ref, { text: 'MARCATORE-PERSONALE chiamare il fornitore', source: 'tastiera', visibility: 'personale' })
     await cp.drafts.save(ref, { status: 'bozza', payload: { testo: 'Bozza con Sanguinamento' } })
-    const dump = JSON.stringify({ s: await store.db.chairSessions.toArray(), d: await store.db.chairDrafts.toArray() })
+    const dump = JSON.stringify({ s: await store.db.chairSessions.toArray(), d: await store.db.chairDrafts.toArray(), n: await store.db.chairNotes.toArray() })
     for (const secret of ['Sanguinamento', 'MARCATORE', 'fornitore', 'Bozza']) expect(dump).not.toContain(secret)
     const [row] = await store.db.chairSessions.toArray()
-    expect(Object.keys(row).sort()).toEqual(['createdAt', 'id', 'owner', 'patientId', 'payload', 'rev', 'status', 'updatedAt'])
+    expect(Object.keys(row).sort()).toEqual(['createdAt', 'id', 'noteVer', 'owner', 'patientId', 'payload', 'rev', 'status', 'updatedAt'])
+    // La copia per backup e sincronizzazione: in chiaro solo ciò che è in chiaro anche nella visita.
+    const [copy] = await store.db.chairNotes.toArray()
+    expect(Object.keys(copy).sort()).toEqual(['anc', 'createdAt', 'date', 'id', 'patientId', 'payload', 'updatedAt', 'ver', 'verAt'])
+    expect(copy.payload).toMatch(/^v1\./)
     expect(row.payload).toMatch(/^v1\./)
     expect(row.owner).toBe(await store.chairLocal.owner())
     const [draft] = await store.db.chairDrafts.toArray()
@@ -353,7 +357,8 @@ describe('Fase 2: persistenza delle sedute', () => {
       const cp = await openChairPersistence(store)
       const visit = await store.visits.save({ patientId: p.id, date: '2026-12-20', notes: '' })
       const ref = { visitId: visit.id, patientId: p.id }
-      const refQ = { visitId: 'vq', patientId: q.id }
+      const visitQ = await store.visits.save({ patientId: q.id, date: '2026-12-20', notes: '' })
+      const refQ = { visitId: visitQ.id, patientId: q.id }
       for (const r of [ref, refQ]) {
         await cp.manager.start(r.visitId, r.patientId)
         await cp.manager.segments.add(r, { id: 's', text: 'appunto', source: 'tastiera' })
@@ -377,19 +382,23 @@ describe('Fase 2: persistenza delle sedute', () => {
       expect(await store.db.chairSessions.get(ref.visitId)).toBeUndefined()
       expect(await cp.manager.get(refQ.visitId)).toBeDefined()
       expect((await cp.drafts.list(refQ)).length).toBe(1)
-      // Mai nelle righe della coda della sincronizzazione.
-      expect((await store.db.outbox.toArray()).some((e) => e.tbl.startsWith('chair'))).toBe(false)
+      // Le tabelle di lavoro mai in coda; la copia del paziente cancellato non c'è più.
+      expect((await store.db.outbox.toArray()).some((e) => (LOCAL_ONLY_TABLES as readonly string[]).includes(e.tbl))).toBe(false)
+      expect((await store.db.chairNotes.toArray()).map((c) => c.id)).toEqual([refQ.visitId])
     })
 
-    it('patient remove con istantanee (PR 42/44): niente sedute nelle istantanee, lapide senza sedute', async () => {
+    it('patient remove con istantanee (PR 42/44): nelle istantanee solo la copia cifrata; cancellato il paziente sparisce anche da lì', async () => {
       const { store, p, ref } = await withSession()
       const backup = JSON.parse(JSON.stringify(await store.backup.exportAll()))
       await store.backup.importAll(backup, { passphrase: PASS })
-      expect((await store.db.recoveryRows.toArray()).some((r) => r.tbl.startsWith('chair'))).toBe(false)
+      const inSnapshot = async () => (await store.db.recoveryRows.toArray()).filter((r) => r.tbl.startsWith('chair'))
+      expect(new Set((await inSnapshot()).map((r) => r.tbl))).toEqual(new Set(['chairNotes']))
       await store.patients.remove(p.id)
+      expect((await inSnapshot()).filter((r) => (r.row as { id: string }).id === ref.visitId)).toEqual([])
       expect(await store.db.chairSessions.get(ref.visitId)).toBeUndefined()
       const tomb = await store.db.outbox.get(['patients', p.id])
-      expect(JSON.stringify(tomb)).not.toContain('chair')
+      // La lapide porta id e versioni di ciò che si conosceva, mai testo.
+      expect(tomb?.children?.filter((c) => c.startsWith('chair'))).toEqual([expect.stringMatching(new RegExp(`^chairNotes:${ref.visitId}:[\\w|-]+$`))])
     })
 
     it('visits.remove cancella seduta e bozze di quella visita', async () => {
@@ -414,14 +423,15 @@ describe('Fase 2: persistenza delle sedute', () => {
       await b.store.backup.wipe({ snapshot: 'adopt', keepSnapshots: true })
       expect(await b.store.chairLocal.count()).toEqual({ sessions: 0, drafts: 0 })
       expect(b.cp.manager.pendingSaves()).toEqual([])
-      // L'istantanea fatta prima non contiene sedute: un annullamento non le riporta.
+      // L'istantanea contiene la copia (cifrata): un annullamento riporta gli appunti.
       const [snap] = await b.store.backup.snapshots()
       expect(snap.reason).toBe('adopt')
-      expect((await b.store.db.recoveryRows.toArray()).some((r) => r.tbl.startsWith('chair'))).toBe(false)
+      expect(new Set((await b.store.db.recoveryRows.toArray()).map((r) => r.tbl).filter((t) => t.startsWith('chair')))).toEqual(new Set(['chairNotes']))
       await b.store.backup.undoRestore(snap.id)
       await b.store.vault.unlock(PASS)
       expect((await b.store.patients.list()).length).toBe(2)
-      expect(await b.store.chairLocal.count()).toEqual({ sessions: 0, drafts: 0 })
+      await openChairPersistence(b.store)
+      expect(await b.store.chairLocal.count()).toEqual({ sessions: 2, drafts: 2 })
     })
   })
 
