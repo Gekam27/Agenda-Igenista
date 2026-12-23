@@ -136,6 +136,11 @@ export function Chair() {
   // Modifiche già messe in fila per il salvataggio, e pagina ancora aperta (per il salvataggio allo smontaggio).
   const queuedEdits = useRef(0)
   const alive = useRef(true)
+  // L'indirizzo completo di questa seduta: la stessa scheda riaperta da un appuntamento è un'altra seduta.
+  const here = useRef(window.location.hash)
+  useEffect(() => {
+    if (alive.current) here.current = window.location.hash
+  })
   useEffect(() => {
     alive.current = true
     return () => {
@@ -149,8 +154,7 @@ export function Chair() {
       // Smontata la pagina (salvataggio allo smontaggio) l'indirizzo non va più toccato: è già un'altra pagina.
       // Ma se la pagina è sparita per il blocco dell'app l'indirizzo è ancora questo: va aggiornato, altrimenti
       // allo sblocco si aprirebbe una seduta vuota e nascerebbe una seconda visita.
-      const here = alive.current || window.location.hash.split('?')[0] === `#/pazienti/${patientId}/poltrona`
-      if (!savedId.current && !apptId && here) setParams({ visita: v.id }, { replace: true })
+      if (!savedId.current && !apptId && (alive.current || window.location.hash === here.current)) setParams({ visita: v.id }, { replace: true })
       savedId.current = v.id
       savedAt.current = v.updatedAt
       setSaved(true)
@@ -158,7 +162,7 @@ export function Chair() {
     })
     queue.current = run
     return run
-  }, [apptId, patientId, setParams])
+  }, [apptId, setParams])
 
   // Se l'app va in background (telefono bloccato, altra app) si salva subito:
   // in background i timer si fermano e dopo 1 minuto l'app si blocca.
