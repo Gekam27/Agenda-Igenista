@@ -1,5 +1,12 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { enableLock, go, setUpVault, unlock, watchErrors } from './helpers'
+
+/** Seduta senza appuntamento: lo studio si sceglie prima di cominciare. */
+async function startFree(page: Page) {
+  const form = page.getByRole('dialog', { name: 'Senza appuntamento' })
+  await form.getByLabel('Studio').selectOption({ index: 1 })
+  await form.getByRole('button', { name: 'Inizia' }).click()
+}
 
 test('blocco automatico: 5 minuti di solito, 20 in poltrona', async ({ page }) => {
   const errors = watchErrors(page)
@@ -23,24 +30,31 @@ test('blocco automatico: 5 minuti di solito, 20 in poltrona', async ({ page }) =
 
   // in poltrona: 10 minuti fermi non bloccano, e le note restano
   await go(page, `#/pazienti/${pid}/poltrona`)
-  await page.getByRole('textbox', { name: 'Note della seduta' }).fill('Nota prima della pausa')
+  await startFree(page)
+  await page.getByRole('button', { name: 'Scrivi', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Appunto' }).fill('Nota prima della pausa')
   await page.clock.fastForward('10:00')
   await expect(page.getByRole('heading', { name: 'Bentornata' })).toBeHidden()
   await page.clock.fastForward('11:00')
   await expect(page.getByRole('heading', { name: 'Bentornata' })).toBeVisible()
   await unlock(page)
-  await expect(page.getByRole('textbox', { name: 'Note della seduta' })).toHaveValue('Nota prima della pausa', { timeout: 30_000 })
-  // si continua la stessa seduta: alla fine c'è una sola visita, non due
-  // End su macOS può scorrere la pagina lasciando il cursore all’inizio.
-  const note = page.getByRole('textbox', { name: 'Note della seduta' })
-  await note.focus()
-  await note.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(field.value.length, field.value.length))
-  await page.keyboard.type(' e dopo.')
-  await page.getByRole('button', { name: 'Salva ed esci' }).click()
+  // il testo non salvato a mano è diventato un appunto della stessa seduta
+  await expect(page.getByRole('dialog', { name: 'Riprendi bozza' })).toBeVisible({ timeout: 30_000 })
+  await page.getByRole('button', { name: 'Riprendi 1 appunto' }).click()
+  await page.locator('.sc-entry', { hasText: 'Nota prima della pausa' }).click()
+  await page.getByRole('textbox', { name: 'Appunto' }).fill('Nota prima della pausa e dopo.')
+  await page.getByRole('button', { name: 'Salva appunto' }).click()
+  await expect(page.locator('.sc-entry')).toHaveCount(1)
+  // si continua la stessa seduta: approvata, in cartella c'è una sola visita
+  await page.getByRole('button', { name: 'Rivedi', exact: true }).click()
+  const verify = page.getByRole('button', { name: 'Lascia senza sezione' })
+  await verify.click()
+  await page.getByRole('button', { name: 'Approvo la nota' }).click()
+  await page.getByRole('button', { name: 'Fine', exact: true }).click()
+  await page.getByRole('button', { name: 'Fine seduta' }).click()
   await expect(page.getByText('Seduta salvata')).toBeVisible()
   await go(page, `#/pazienti/${pid}`)
-  await expect(page.getByText(/Nota prima della pausa/)).toHaveCount(1)
-  await expect(page.getByText(/Nota prima della pausa e dopo\./)).toBeVisible()
+  await expect(page.getByText(/Nota prima della pausa e dopo\./)).toHaveCount(1)
   expect(errors).toEqual([])
 })
 
@@ -54,7 +68,9 @@ test('poltrona: se l’app va in background le note si salvano subito', async ({
   await expect(page.getByRole('heading', { name: 'Bea Sfondo' })).toBeVisible()
   const pid = page.url().split('#/pazienti/')[1]
   await go(page, `#/pazienti/${pid}/poltrona`)
-  await page.getByRole('textbox', { name: 'Note della seduta' }).fill('Scritta un attimo prima di uscire')
+  await startFree(page)
+  await page.getByRole('button', { name: 'Scrivi', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Appunto' }).fill('Scritta un attimo prima di uscire')
   // subito in background (prima del salvataggio automatico), poi ricarica
   await page.evaluate(() => {
     Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
@@ -63,6 +79,9 @@ test('poltrona: se l’app va in background le note si salvano subito', async ({
   await page.waitForTimeout(800)
   await page.reload()
   await unlock(page)
-  await go(page, `#/pazienti/${pid}`)
-  await expect(page.getByText(/Scritta un attimo prima di uscire/)).toBeVisible({ timeout: 30_000 })
+  // dalla scheda si riapre "In poltrona" e la seduta lasciata a metà è lì
+  await go(page, `#/pazienti/${pid}/poltrona`)
+  await page.getByRole('button', { name: /Riprendi .* 1 appunto/ }).click({ timeout: 30_000 })
+  await page.getByRole('button', { name: 'Riprendi 1 appunto' }).click()
+  await expect(page.getByText('Scritta un attimo prima di uscire')).toBeVisible()
 })

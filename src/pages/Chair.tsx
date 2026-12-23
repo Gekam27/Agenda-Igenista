@@ -428,10 +428,11 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
   // ------------------------------------------------------------------ pannelli
   const [view, setView] = useState<'diary' | 'review' | 'perio'>('diary')
   const segments = useMemo(() => (session ? activeSegments(session) : []), [session])
+  const hasStudios = studios.some((s) => !s.archived)
   const [menu, setMenu] = useState<Menu | undefined>(() => {
     if (stored?.status !== 'chiusa' && stored && activeSegments(stored).length) return 'resume'
     if (!visit && !appt && others.length) return 'others'
-    if (!visit && !appt && !free.studioId) return 'free'
+    if (!visit && !appt && !free.studioId && hasStudios) return 'free'
     return undefined
   })
   const [compose, setCompose] = useState<ComposeTarget>()
@@ -724,7 +725,7 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
           close={() => {
             if (menu === 'resume' && !paused) quiet(pauseSeat())
             if (menu === 'free' && !free.studioId) return go()
-            if (menu === 'others' && !free.studioId) return setMenu('free')
+            if (menu === 'others' && !free.studioId && hasStudios) return setMenu('free')
             setMenu(undefined)
           }}
         >
@@ -751,7 +752,7 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
             </>
           )}
           {menu === 'others' && (
-            <ResumeOthers list={others} go={(to) => navigate(to, { replace: true })} fresh={() => setMenu(free.studioId ? undefined : 'free')} />
+            <ResumeOthers list={others} go={(to) => navigate(to, { replace: true })} fresh={() => setMenu(free.studioId || !hasStudios ? undefined : 'free')} />
           )}
           {menu === 'free' && (
             <FreeSeat
