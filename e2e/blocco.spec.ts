@@ -1,12 +1,5 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import { enableLock, go, setUpVault, unlock, watchErrors } from './helpers'
-
-/** Seduta senza appuntamento: lo studio si sceglie prima di cominciare. */
-async function startFree(page: Page) {
-  const form = page.getByRole('dialog', { name: 'Senza appuntamento' })
-  await form.getByLabel('Studio').selectOption({ index: 1 })
-  await form.getByRole('button', { name: 'Inizia' }).click()
-}
 
 test('blocco automatico: 5 minuti di solito, 20 in poltrona', async ({ page }) => {
   const errors = watchErrors(page)
@@ -30,10 +23,10 @@ test('blocco automatico: 5 minuti di solito, 20 in poltrona', async ({ page }) =
 
   // in poltrona: 10 minuti fermi non bloccano, e le note restano
   await go(page, `#/pazienti/${pid}/poltrona`)
-  await startFree(page)
   await page.getByRole('button', { name: 'Scrivi', exact: true }).click()
   await page.getByRole('textbox', { name: 'Appunto' }).fill('Nota prima della pausa')
   await page.clock.fastForward('10:00')
+  await expect(page.getByText('Salvato sul dispositivo')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Bentornata' })).toBeHidden()
   await page.clock.fastForward('11:00')
   await expect(page.getByRole('heading', { name: 'Bentornata' })).toBeVisible()
@@ -54,7 +47,7 @@ test('blocco automatico: 5 minuti di solito, 20 in poltrona', async ({ page }) =
   await page.getByRole('button', { name: 'Fine seduta' }).click()
   await expect(page.getByText('Seduta salvata')).toBeVisible()
   await go(page, `#/pazienti/${pid}`)
-  await expect(page.getByText(/Nota prima della pausa e dopo\./)).toHaveCount(1)
+  await expect(page.getByText(/Nota prima della pausa e dopo/)).toHaveCount(1)
   expect(errors).toEqual([])
 })
 
@@ -68,7 +61,6 @@ test('poltrona: se l’app va in background le note si salvano subito', async ({
   await expect(page.getByRole('heading', { name: 'Bea Sfondo' })).toBeVisible()
   const pid = page.url().split('#/pazienti/')[1]
   await go(page, `#/pazienti/${pid}/poltrona`)
-  await startFree(page)
   await page.getByRole('button', { name: 'Scrivi', exact: true }).click()
   await page.getByRole('textbox', { name: 'Appunto' }).fill('Scritta un attimo prima di uscire')
   // subito in background (prima del salvataggio automatico), poi ricarica

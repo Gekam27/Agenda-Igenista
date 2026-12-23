@@ -237,6 +237,21 @@ describe('In poltrona: appunti scritti e bozze', () => {
     await screen.findByText('Salvato sul dispositivo')
   })
 
+  it('app bloccata mentre si scrive: il testo si ritrova dopo lo sblocco', async () => {
+    const view = open()
+    await click('Scrivi')
+    type('Scritta durante il blocco')
+    holder.store.vault.lock()
+    view.unmount()
+    await new Promise((r) => setTimeout(r, 30))
+    await holder.store.vault.unlock('frase segreta di prova')
+    open()
+    expect(await screen.findByText(/Testo non salvato.*Scritta durante il blocco/)).toBeInTheDocument()
+    await click('Salva qui')
+    await saved(['Scritta durante il blocco'])
+    await waitFor(() => expect(screen.queryByText(/Testo non salvato/)).toBeNull())
+  })
+
   it('riapertura: propone la bozza; scartarla elimina appunti e visita vuota', async () => {
     const view = open()
     await write('Da ritrovare')

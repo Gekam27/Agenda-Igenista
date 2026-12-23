@@ -357,6 +357,8 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
       update: (id: string, text: string) => act((r) => m.segments.update(r, id, text)),
       setVisibility: (id: string, visibility: Visibility) => act((r) => m.segments.setVisibility(r, id, visibility)),
       remove: (id: string) => act((r) => m.segments.remove(r, id)),
+      lost: (text: string, visibility: Visibility) =>
+        unsavedTexts.add({ id: crypto.randomUUID(), ...seat.current, text, visibility, code: 'errore-salvataggio' }),
     }),
     [act, m],
   )
@@ -371,7 +373,7 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
   }, [])
   // Dopo il primo tocco vale la copia locale: la visita riletta può essere indietro di un salvataggio.
   const [chart, setChart] = useState<{ now?: PerioChart }>()
-  const perio = useRef<{ chart?: PerioChart; edits: number; saved: number }>({ edits: 0, saved: 0 })
+  const perio = useRef<{ chart?: PerioChart; edits: number; saved: number; base?: { perio: string; updatedAt?: string } }>({ edits: 0, saved: 0 })
   const [perioDirty, setPerioDirty] = useState(false)
   const [perioFailed, setPerioFailed] = useState(false)
   const savePerio = useCallback(
@@ -385,7 +387,11 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
           await ready()
           const v = await store.visits.get(seat.current.visitId)
           if (!v) throw Object.assign(new Error('visita'), { code: 'visita-inesistente' })
-          await store.visits.save({ ...v, perio: hasPerioData(next) ? next : undefined })
+          // Se intanto un altro dispositivo ha cambiato il sondaggio, si dichiara la versione da cui siamo partiti:
+          // così l'archivio può conservare come conflitto quella che sostituiamo.
+          const updatedAt = p.base && p.base.perio !== chartKey(v.perio) ? p.base.updatedAt : v.updatedAt
+          const saved = await store.visits.save({ ...v, ...(updatedAt ? { updatedAt } : {}), perio: hasPerioData(next) ? next : undefined })
+          p.base = { perio: chartKey(saved.perio), updatedAt: saved.updatedAt }
           p.saved = at
           setPerioFailed(false)
           setPerioDirty(p.edits !== at)
@@ -1041,6 +1047,7 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
             previousLabel={lastPerio ? formatDate(lastPerio.date) : undefined}
             onChange={(next) => {
               const p = perio.current
+              p.base ??= { perio: chartKey(visit?.perio), updatedAt: visit?.updatedAt }
               p.chart = next
               p.edits += 1
               setChart({ now: next })
@@ -1129,7 +1136,7 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
                 {rejected.map((t) => (
                   <div className="sc-warn sc-rejected" role="alert" key={t.id}>
                     <p>
-                      Dettatura non salvata{t.patientId ? '' : ' (seduta non riconosciuta)'}: «{t.text}»
+                      Testo non salvato{t.patientId ? '' : ' (seduta non riconosciuta)'}: «{t.text}»
                     </p>
                     {!closed && (
                       <button
@@ -1274,6 +1281,8 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
     </main>
   )
 }
+
+const chartKey = (c: PerioChart | undefined) => (hasPerioData(c) ? JSON.stringify(c) : '')
 
 /** Visita senza alcun contenuto clinico. */
 function isEmptyVisit(v: Visit): boolean {

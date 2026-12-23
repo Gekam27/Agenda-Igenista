@@ -22,6 +22,8 @@ export interface ComposeActions {
   update(id: string, text: string): Promise<unknown>
   setVisibility(id: string, visibility: Visibility): Promise<unknown>
   remove(id: string): Promise<unknown>
+  /** Testo che nemmeno il motore ha potuto prendere mentre la pagina si chiudeva (app bloccata, memoria piena). */
+  lost(text: string, visibility: Visibility): void
 }
 
 /**
@@ -43,6 +45,8 @@ export function Compose({ target, who, actions, done, cancelRef, removed }: {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const area = useRef<HTMLTextAreaElement>(null)
+  const gone = useRef(false)
+  const lost = useRef(actions.lost)
   // `saved` = ciò che il motore ha già; `exists` = l'appunto è già nella seduta.
   const s = useRef({
     id: segment?.id ?? crypto.randomUUID(),
@@ -93,9 +97,14 @@ export function Compose({ target, who, actions, done, cancelRef, removed }: {
   }, [])
 
   useEffect(() => {
+    gone.current = false
     const safe = () => {
       const c = s.current
-      if (!c.settled && (c.now.text.trim() !== c.saved.text || c.now.visibility !== c.saved.visibility)) void save(false).catch(() => undefined)
+      if (c.settled || (c.now.text.trim() === c.saved.text && c.now.visibility === c.saved.visibility)) return
+      void save(false).catch((e) => {
+        // Finché la finestra è aperta il testo è a schermo; dopo resta solo qui.
+        if (gone.current && !keptInMemory(e)) lost.current(c.now.text.trim(), c.now.visibility)
+      })
     }
     const hidden = () => document.visibilityState === 'hidden' && safe()
     document.addEventListener('visibilitychange', hidden)
@@ -103,6 +112,7 @@ export function Compose({ target, who, actions, done, cancelRef, removed }: {
     return () => {
       document.removeEventListener('visibilitychange', hidden)
       window.removeEventListener('pagehide', safe)
+      gone.current = true
       safe()
     }
   }, [save])

@@ -21,7 +21,9 @@ const BY_CODE: Record<string, string> = {
 
 export function errorText(e: unknown): string {
   const code = (e as { code?: unknown } | undefined)?.code
-  return (typeof code === 'string' && BY_CODE[code]) || 'Operazione non riuscita. Riprova.'
+  if (typeof code === 'string') return BY_CODE[code] ?? 'Operazione non riuscita. Riprova.'
+  // Gli errori dell'archivio senza codice sono già frasi per chi usa l'app (es. paziente cancellato altrove).
+  return e instanceof Error && e.name === 'Error' && e.message ? e.message : 'Operazione non riuscita. Riprova.'
 }
 
 /** true se il comando è riuscito in memoria e manca solo la scrittura su disco (il motore la ritenta). */
