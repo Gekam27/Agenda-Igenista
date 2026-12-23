@@ -136,6 +136,11 @@ export function Chair() {
   // Modifiche già messe in fila per il salvataggio, e pagina ancora aperta (per il salvataggio allo smontaggio).
   const queuedEdits = useRef(0)
   const alive = useRef(true)
+  // L'indirizzo completo di questa seduta: la stessa scheda riaperta da un appuntamento è un'altra seduta.
+  const here = useRef(window.location.hash)
+  useEffect(() => {
+    if (alive.current) here.current = window.location.hash
+  })
   useEffect(() => {
     alive.current = true
     return () => {
@@ -147,7 +152,9 @@ export function Chair() {
     const run = queue.current.catch(() => {}).then(async () => {
       const v = await store.visits.save({ ...(f as Visit), id: savedId.current ?? f.id, updatedAt: savedAt.current ?? f.updatedAt, notes: f.notes ?? '', perio: hasPerioData(f.perio) ? f.perio : undefined })
       // Smontata la pagina (salvataggio allo smontaggio) l'indirizzo non va più toccato: è già un'altra pagina.
-      if (!savedId.current && !apptId && alive.current) setParams({ visita: v.id }, { replace: true })
+      // Ma se la pagina è sparita per il blocco dell'app l'indirizzo è ancora questo: va aggiornato, altrimenti
+      // allo sblocco si aprirebbe una seduta vuota e nascerebbe una seconda visita.
+      if (!savedId.current && !apptId && (alive.current || window.location.hash === here.current)) setParams({ visita: v.id }, { replace: true })
       savedId.current = v.id
       savedAt.current = v.updatedAt
       setSaved(true)

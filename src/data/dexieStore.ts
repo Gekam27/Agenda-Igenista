@@ -478,7 +478,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   }
 
   // ---- Codifica/decodifica righe ----
-  async function encode<T extends { id: string }>(table: string, rec: T): Promise<Row> {
+  async function encode<T extends { id: string }>(table: string, rec: T, key = vault.key()): Promise<Row> {
     const plainKeys = [...ALWAYS_PLAIN, ...PLAIN[table]]
     const row: Row = { id: rec.id, createdAt: '', updatedAt: '', payload: '' }
     const secret: Record<string, unknown> = {}
@@ -486,14 +486,13 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       if (plainKeys.includes(k)) row[k] = v
       else secret[k] = v
     }
-    row.payload = await encryptJson(vault.key(), secret, aad(table, rec.id))
+    row.payload = await encryptJson(key, secret, aad(table, rec.id))
     return row
   }
 
-  async function decode<T>(table: string, row: Row): Promise<T> {
+  async function decode<T>(table: string, row: Row, key = vault.key()): Promise<T> {
     const { payload, ver: _ver, anc: _anc, verAt: _verAt, ...plain } = row
     // Le righe contabili non hanno una parte cifrata (vedi workedRow), ma si leggono solo a cassaforte aperta.
-    const key = vault.key()
     const secret = table === 'worked' && !payload ? {} : await decryptJson<Record<string, unknown>>(key, payload, aad(table, row.id))
     const out: Record<string, unknown> = { ...secret, ...plain }
     // Righe scritte da versioni vecchie dell'app possono avere ver/anc dentro il payload.
@@ -563,16 +562,16 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
    * partito da `base` (l'updatedAt del record caricato), ma intanto la sincronizzazione o un'altra
    * scheda ne ha scritta un'altra. Si conserva come conflitto, come una modifica parallela (P1).
    */
-  async function overwritten(table: string, cur: Row | undefined, base: string | undefined, next: object): Promise<Row[]> {
+  async function overwritten(table: string, cur: Row | undefined, base: string | undefined, next: object, key: CryptoKey): Promise<Row[]> {
     if (!cur || !base || base === cur.updatedAt) return []
     const list = history.get(`${table}:${cur.id}`) ?? []
     const unseen = list.slice(list.findIndex((h) => h.at === base) + 1).filter((h) => h.foreign && !h.kept).map((h) => h.foreign!)
     if (!isOwn(cur)) unseen.push(cur)
     const out: Row[] = []
     for (const lost of unseen) {
-      if (contentOf(await decode<object>(table, lost)) === contentOf(next)) continue
+      if (contentOf(await decode<object>(table, lost, key)) === contentOf(next)) continue
       const rec = await conflictRecord(table, cur.id, { kind: 'edit', lostAt: lost.updatedAt, lostVer: trustedLineage(lost).ver, lostRow: lost })
-      out.push(await encode('conflicts', rec))
+      out.push(await encode('conflicts', rec, key))
     }
     return out
   }
@@ -612,6 +611,16 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     throw new Error('I dati stanno cambiando proprio adesso: riprova.')
   }
 
+  /**
+   * Dentro la transazione della scrittura: la cassaforte sul telefono è ancora quella con cui si è cifrato?
+   * Se intanto i dati sono stati cancellati o sostituiti (backup, altra agenda, anche da un'altra scheda) la riga
+   * nuova non si potrebbe più aprire e bloccherebbe gli elenchi.
+   */
+  async function checkVault(born: string | undefined) {
+    if ((await db.vault.get('vault'))?.createdAt !== born)
+      throw new Error('I dati di questo dispositivo sono stati cancellati o sostituiti: ciò che stavi salvando non è stato salvato.')
+  }
+
   async function saveIn<T extends { id: string; createdAt: string; updatedAt: string }>(
     table:
       | 'studios'
@@ -631,20 +640,24 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     /** Adatta ciò che si salva alla riga attuale (rifatto se la riga cambia mentre si salva). */
     rebase?: (draft: Draft<T>, stored: T) => Draft<T>,
   ): Promise<T> {
-    vault.key()
+    // La chiave di adesso vale per tutto il salvataggio: se l'app si blocca mentre si cifra (ritorno dal
+    // background, blocco automatico) questo salvataggio finisce lo stesso. Uno iniziato dopo il blocco no.
+    const key = vault.key()
+    const born = vault.bornAt()
     const id = input.id ?? newId()
     const record = await retrying<T>(async () => {
       const existing = (await db[table].get(id)) as Row | undefined
-      const draft = rebase && existing ? rebase(input, await decode<T>(table, existing)) : input
+      const draft = rebase && existing ? rebase(input, await decode<T>(table, existing, key)) : input
       const floor = await lastKnownAt(table, id, existing)
       const now = nextStamp(floor)
       const rec = { ...draft, id, createdAt: existing?.createdAt ?? now, updatedAt: now } as unknown as T
       // Le proprietà undefined non vanno nel payload.
       const clean = JSON.parse(JSON.stringify(rec)) as T
-      const enc = await encode(table, clean)
-      const conflict = table === 'conflicts' ? [] : await overwritten(table, existing, draft.updatedAt, clean)
+      const enc = await encode(table, clean, key)
+      const conflict = table === 'conflicts' ? [] : await overwritten(table, existing, draft.updatedAt, clean, key)
       let ver = ''
-      const res = await db.transaction('rw', [...new Set<Table>([db[table], db.outbox, db.conflicts, db.graves, db.patients])], async () => {
+      const res = await db.transaction('rw', [...new Set<Table>([db[table], db.outbox, db.conflicts, db.graves, db.patients, db.vault])], async () => {
+        await checkVault(born)
         const cur = (await db[table].get(id)) as Row | undefined
         if (!sameRow(cur, existing) || (await lastKnownAt(table, id, cur)) !== floor) return 'retry' as const
         await checkPatientAlive(table, (clean as { patientId?: unknown }).patientId)
@@ -707,6 +720,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   }
 
   async function saveDocOnce(input: import('./types').WorkDocInput, newDocId: string): Promise<WorkDoc | 'retry'> {
+    const born = vault.bornAt()
     const old = input.id ? await db.docs.get(input.id) : undefined
     const now = nextStamp(old?.updatedAt)
     if (input.id && !old) throw new Error('Documento non trovato')
@@ -743,7 +757,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     } else {
       row = { ...old!, ...(await encode('docs', { ...clean, fileKey: prevMeta!.fileKey })) } as PhotoRow
     }
-    return db.transaction('rw', db.docs, db.outbox, async () => {
+    return db.transaction('rw', db.docs, db.outbox, db.vault, async () => {
+      await checkVault(born)
       if (!sameRow(await db.docs.get(id), old)) return 'retry' as const
       const line = await rowLine('docs', id, now, old)
       await db.docs.put({ ...row, ...line })
@@ -759,6 +774,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
    */
   async function restoreVersion(tbl: string, recordId: string, lostRow: Row, extra: string[], file?: { image: Uint8Array<ArrayBuffer>; thumb: Uint8Array<ArrayBuffer> }) {
     if (tbl === 'photos' || tbl === 'docs') {
+      const born = vault.bornAt()
       const cur = await db[tbl].get(recordId)
       const lostSecret = await decryptJson<Record<string, unknown>>(vault.key(), lostRow.payload, aad(tbl, recordId))
       let next: Record<string, unknown>
@@ -779,7 +795,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       }
       next = { ...next, id: recordId, createdAt: cur?.createdAt ?? lostRow.createdAt, updatedAt: nextStamp(cur?.updatedAt ?? lostRow.updatedAt) }
       const enc = await encode(tbl, JSON.parse(JSON.stringify(next)) as { id: string })
-      await db.transaction('rw', db[tbl], db.outbox, async () => {
+      await db.transaction('rw', db[tbl], db.outbox, db.vault, async () => {
+        await checkVault(born)
         const now = await db[tbl].get(recordId)
         await db[tbl].put({ ...enc, ...bytes, ...(await rowLine(tbl, recordId, next.updatedAt as string, now, extra)) } as PhotoRow)
         await track(tbl, recordId, next.updatedAt as string)
@@ -1214,7 +1231,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       image: (id) => readPhotoBytes(id, 'image'),
       thumb: (id) => readPhotoBytes(id, 'thumb'),
       async add(input) {
-        vault.key()
+        const born = vault.bornAt()
         const now = nowIso()
         const id = newId()
         const rawKey = randomBytes(32)
@@ -1235,7 +1252,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         rawKey.fill(0)
         row.image = await encryptBytes(fileKey, new Uint8Array(await input.image.arrayBuffer()), aad('photos', id, 'image'))
         row.thumb = await encryptBytes(fileKey, new Uint8Array(await input.thumb.arrayBuffer()), aad('photos', id, 'thumb'))
-        await db.transaction('rw', db.photos, db.outbox, db.patients, db.graves, async () => {
+        await db.transaction('rw', db.photos, db.outbox, db.patients, db.graves, db.vault, async () => {
+          await checkVault(born)
           await checkPatientAlive('photos', input.patientId)
           await db.photos.put(row)
           await track('photos', id, now)
@@ -1245,15 +1263,17 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         return meta
       },
       async update(photo) {
+        const born = vault.bornAt()
         const out = await retrying(async () => {
           const row = await db.photos.get(photo.id)
           if (!row) throw new Error('Foto non trovata')
           const secret = await decryptJson<Record<string, unknown>>(vault.key(), row.payload, aad('photos', row.id))
           const clean = JSON.parse(JSON.stringify({ ...photo, updatedAt: nextStamp(row.updatedAt) })) as Photo
           const enc = await encode('photos', { ...clean, fileKey: secret.fileKey })
-          const conflict = await overwritten('photos', row, photo.updatedAt, clean)
+          const conflict = await overwritten('photos', row, photo.updatedAt, clean, vault.key())
           let ver = ''
-          const res = await db.transaction('rw', db.photos, db.outbox, db.conflicts, async () => {
+          const res = await db.transaction('rw', db.photos, db.outbox, db.conflicts, db.vault, async () => {
+            await checkVault(born)
             if (!sameRow(await db.photos.get(row.id), row)) return 'retry' as const
             const line = await rowLine('photos', row.id, clean.updatedAt, row)
             await db.photos.put({ ...row, ...enc, ...line })
