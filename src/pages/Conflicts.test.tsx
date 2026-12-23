@@ -80,15 +80,17 @@ it('"Lascia cancellato" su una scheda tolta da un ripristino: chiude il link rim
   await waitFor(async () => expect(await s.shares.byPatient(pid)).toHaveLength(0))
   expect(h.open.size).toBe(0)
   expect(await s.appointments.byPatient(pid)).toHaveLength(0)
+  expect(await s.appointments.worked('2026-12-01', '2026-12-31')).toHaveLength(1) // il compenso maturato resta
 })
 
-it('i campi nuovi di consensi e condivisioni non compaiono con il nome interno', () => {
+it('i campi nuovi di consensi, condivisioni e compensi non compaiono con il nome interno', () => {
   const names = { studio: () => undefined, treatment: () => undefined, patient: () => undefined }
   const lost = {
     revokes: ['foto'], follows: ['a1'], consentElsewhere: true, delivery: 'in-corso', consentsSeen: ['a1'],
+    pay: { model: 'ora', amount: 30, previous: [{ model: 'ora', amount: 25, until: '2026-05', shiftMin: 240 }] },
   }
   const diff = conflictDiff(lost, {}, names)
-  expect(diff.map((d) => d.label)).toEqual(['Revoca di', 'Consenso raccolto in altro modo', 'Invio'])
-  expect(diff.map((d) => d.lost).join(' ')).not.toMatch(/in-corso/)
+  expect(diff.map((d) => d.label)).toEqual(['Revoca di', 'Consenso raccolto in altro modo', 'Invio', 'Compenso'])
+  expect(diff.map((d) => d.lost).join(' ')).not.toMatch(/previous|until|shiftMin|in-corso/)
   expect(hiddenDiff(lost, {})).toHaveLength(2)
 })

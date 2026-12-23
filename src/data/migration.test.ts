@@ -85,7 +85,7 @@ describe('aggiornamento del database', () => {
     old.close()
     const next = createDexieStore({ dbName: name, fastKdfForTests: true })
     await next.vault.unlock(passphrase)
-    expect(next.db.verno).toBe(8)
+    expect(next.db.verno).toBe(9)
     expect((await next.visits.byPatient(p.id))[0].notes).toBe('tasche 4 mm')
     expect(await next.chairLocal.count()).toEqual({ sessions: 0, drafts: 0 })
     await next.chairLocal.putSession({ visitId: 'v', patientId: p.id, status: 'attiva', createdAt: 1, updatedAt: 1, data: { x: 1 } })
