@@ -42,7 +42,7 @@ test('omonimi, visita interrotta e ripresa, documento trasparente e immagine rot
   await page.reload()
   await expect(page.getByLabel('Note cliniche')).toHaveValue('note scritte a metà')
   await page.getByRole('button', { name: 'Salva', exact: true }).click()
-  await go(page, `#/pazienti/${pid}`)
+  await expect(page).toHaveURL(new RegExp(`#/pazienti/${pid}$`))
   await expect(page.getByText('note scritte a metà')).toHaveCount(1)
 
   // Un documento PNG trasparente e un file che non è un'immagine, insieme.
