@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { store } from '../data'
 import { RECIPIENT_ROLES, SHARE_FIELDS, type Photo, type RecipientRole, type ShareField, type ShareRecord } from '../data/types'
 import { formatDate, formatShort, today } from '../domain/dates'
-import { consentState, isRefused, latestConsent, needsPhotoConsent, revocationOf, shareState } from '../domain/informativa'
+import { consentState, isRefused, latestConsent, needsPhotoConsent, revokedSince, shareState } from '../domain/informativa'
 import { fullName, nameAndBirth } from '../domain/patients'
 import { buildPatientPdf, DEFAULT_FIELDS, FIELD_LABEL, pdfFileName } from '../share/patientPdf'
 import { closeLink, linksToClose, sentShares } from '../share/consentLinks'
@@ -74,7 +74,12 @@ export function SharePatient() {
     if (isRefused(st)) throw new Error(`Il consenso alla condivisione è ${st}: la scheda non si può mandare.`)
     if (st === 'assente' && !declared) throw new Error('Manca il consenso del paziente a questo invio.')
     if (withPhotos && isRefused(consentState(now, 'foto'))) throw new Error('Il consenso alle foto non c’è più: togli le foto e riprova.')
-    return st
+    return { consentElsewhere: st === 'assente' || undefined, consentsSeen: now.map((c) => c.id) }
+  }
+  /** Aggiorna la riga del registro com'è adesso: intanto il link può essere stato chiuso o la scheda cancellata. */
+  const setDelivery = async (shareId: string, delivery?: 'annullato') => {
+    const now = (await store.shares.byPatient(id)).find((s) => s.id === shareId)
+    return now && store.shares.add({ ...now, delivery })
   }
 
   const create = async (method: 'pdf' | 'link') => {
@@ -116,17 +121,24 @@ export function SharePatient() {
         visitCount: chosenVisits.length,
         method,
         fileName,
-        consentElsewhere: (await checkConsent(withPhotos)) === 'assente' || undefined,
+        // Nel registro PRIMA di mandarla: se l'app si chiude mentre è aperto WhatsApp, l'invio resta annotato e il link si può revocare.
+        delivery: 'in-corso' as const,
+        ...(await checkConsent(withPhotos)),
       }
       if (method === 'pdf') {
-        if (!(await deliverPdf(bytes, fileName, title))) return
-        await store.shares.add(entry)
+        const share = await store.shares.add(entry)
+        let sent = false
+        try {
+          sent = await deliverPdf(bytes, fileName, title)
+        } finally {
+          await setDelivery(share.id, sent ? undefined : 'annullato')
+        }
+        if (!sent) return
         toast('PDF creato e annotato nel registro')
       } else {
         const link = await createShareLink(bytes, { title, fileName, maxOpens, pin })
-        // Nel registro PRIMA di mandarlo: se l'app si chiude mentre è aperto WhatsApp, il link si può ancora revocare.
         const share = await store.shares
-          .add({ ...entry, linkId: link.id, linkExpiresAt: link.expiresAt, linkMaxOpens: link.maxOpens, linkPin: pin, undelivered: true })
+          .add({ ...entry, linkId: link.id, linkExpiresAt: link.expiresAt, linkMaxOpens: link.maxOpens, linkPin: pin })
           .catch(async (e) => {
             await revokeShareLink(link.id).catch(() => undefined) // l'indirizzo non è uscito dal telefono
             throw e
@@ -136,14 +148,14 @@ export function SharePatient() {
           await checkConsent(withPhotos)
           sent = await deliverLink(link.url, title, link.maxOpens, !!pin)
         } finally {
+          if (!sent) await setDelivery(share.id, 'annullato')
           if (!sent && !(await closeLink(store, share)))
             toast('Il link non è stato mandato, ma non riesco a revocarlo adesso: revocalo dal registro quando torna la rete')
         }
         if (!sent) return
-        // Riletto: intanto può essere stato revocato.
-        const now = (await store.shares.byPatient(id)).find((s) => s.id === share.id)
-        if (now) await store.shares.add({ ...now, undelivered: undefined })
-        toast(pin ? `Link creato. Ricorda di dire il PIN ${pin} a voce` : 'Link creato e annotato nel registro')
+        const now = await setDelivery(share.id)
+        if (now?.linkRevokedAt) toast('Il consenso è stato revocato mentre mandavi il link: il link è già chiuso')
+        else toast(pin ? `Link creato. Ricorda di dire il PIN ${pin} a voce` : 'Link creato e annotato nel registro')
       }
       navigate(`/pazienti/${id}`)
     } catch (e) {
@@ -181,7 +193,7 @@ export function SharePatient() {
           <p className="small">
             {state === 'negato'
               ? `Il ${formatDate(last.date)} il paziente non ha acconsentito all’invio della scheda.`
-              : `Il ${formatDate(revocationOf(last, 'condivisione')!.slice(0, 10))} il paziente ha revocato il consenso all’invio della scheda.`}{' '}
+              : `Il ${formatDate(revokedSince(consents, 'condivisione')!.slice(0, 10))} il paziente ha revocato il consenso all’invio della scheda.`}{' '}
             PDF e link sono bloccati. Se ha cambiato idea, fai firmare un nuovo consenso.
           </p>
           <Link className="btn" to={`/pazienti/${id}/consenso`}>Nuovo consenso</Link>
@@ -348,6 +360,7 @@ function ShareList({ patientId, shares, cloud }: { patientId: string; shares: Sh
           <div key={s.id} className="row-between">
             <p className="small">
               {formatShort(s.date)} · {s.recipient} ({ROLE_LABEL[s.recipientRole].toLowerCase()}) · {s.visitCount} visite, {s.photoIds.length} foto
+              {s.delivery ? ' · invio non confermato' : ''}
               {s.method === 'link' && (
                 <span className="muted">
                   {' · link '}

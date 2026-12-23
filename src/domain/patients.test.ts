@@ -56,8 +56,8 @@ describe('consenso valido', () => {
   it("revocato l'ultimo, non torna valido quello di prima", () => {
     expect(currentConsent([c('vecchio', '2025-01-01', true), c('nuovo', '2026-01-01', false, '2026-02-01T00:00:00Z')])).toBeUndefined()
   })
-  it('vale il più recente; revocare uno vecchio non lo tocca', () => {
-    expect(currentConsent([c('vecchio', '2025-01-01', true, '2026-02-01T00:00:00Z'), c('nuovo', '2026-01-01', false)])?.id).toBe('nuovo')
+  it('vale il più recente; una revoca fatta dopo su un consenso vecchio ferma anche quello (il dispositivo poteva non avere il nuovo)', () => {
+    expect(currentConsent([c('vecchio', '2025-01-01', true, '2026-02-01T00:00:00Z'), c('nuovo', '2026-01-01', false)])).toBeUndefined()
     expect(currentConsent([])).toBeUndefined()
   })
 })

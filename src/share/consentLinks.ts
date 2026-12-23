@@ -11,8 +11,8 @@ export function openLinks(shares: ShareRecord[], now = Date.now()): ShareRecord[
   return shares.filter((s) => s.linkId && !s.linkRevokedAt && !(s.linkExpiresAt && Date.parse(s.linkExpiresAt) < now))
 }
 
-/** Il registro da mostrare: senza i link annullati prima di mandarli e già chiusi. */
-export const sentShares = (shares: ShareRecord[]) => shares.filter((s) => !(s.undelivered && s.linkRevokedAt))
+/** Il registro da mostrare: senza gli invii annullati (di un link, solo se sul server è già chiuso). */
+export const sentShares = (shares: ShareRecord[]) => shares.filter((s) => s.delivery !== 'annullato' || (s.linkId && !s.linkRevokedAt))
 
 /** I link ancora aperti che il paziente non permette più (negazione o revoca del consenso). */
 export async function linksToClose(store: Stores, patientId?: string): Promise<ShareRecord[]> {

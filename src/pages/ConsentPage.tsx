@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { store } from '../data'
 import { CONSENT_PURPOSES, SIGNER_ROLES, type Consent, type ConsentPurpose, type SignerRole } from '../data/types'
 import { formatDate, today } from '../domain/dates'
-import { CHOICE_LABEL, consentState, currentConsent, INFORMATIVA_VERSION, informativaText, isRefused, refusedPurposes } from '../domain/informativa'
+import { CHOICE_LABEL, consentState, currentConsent, INFORMATIVA_VERSION, informativaText, isRefused, refusedPurposes, revocationDraft, revocationsOf } from '../domain/informativa'
 import { fullName, nameAndBirth } from '../domain/patients'
 import { buildConsentPdf } from '../share/consentPdf'
 import { closedMessage, closeRefusedLinks } from '../share/consentLinks'
@@ -26,7 +26,7 @@ export function ConsentPage() {
   const [signerName, setSignerName] = useState<string>()
   const [signerRole, setSignerRole] = useState<SignerRole>('paziente')
   const [edited, setEdited] = useState<Choices>()
-  const [revoking, setRevoking] = useState<Consent>()
+  const [revoking, setRevoking] = useState(false)
   const [signed, setSigned] = useState(false)
   const [busy, setBusy] = useState(false)
   const pad = useRef<SignaturePadHandle>(null)
@@ -50,15 +50,10 @@ export function ConsentPage() {
   const closeLinks = async () => closedMessage(await closeRefusedLinks(store, id))
 
   const revoke = async (what: ConsentPurpose | 'tutto') => {
-    if (!revoking) return
     setBusy(true)
     try {
-      // Riletto: un'altra finalità può essere stata revocata intanto da un altro dispositivo.
-      const now = (await store.consents.byPatient(id)).find((c) => c.id === revoking.id)
-      if (!now) throw new Error('Questo consenso non c’è più.')
-      const at = new Date().toISOString()
-      await store.consents.save(what === 'tutto' ? { ...now, revokedAt: at } : { ...now, revoked: { ...now.revoked, [what]: at } })
-      setRevoking(undefined)
+      await store.consents.save(revocationDraft(await store.consents.byPatient(id), what, today()))
+      setRevoking(false)
       toast(`Consenso revocato.${await closeLinks()}`)
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Consenso non revocato: riprova')
@@ -85,6 +80,7 @@ export function ConsentPage() {
         signerRole,
         choices,
         signature,
+        follows: (await store.consents.byPatient(id)).map((c) => c.id),
       })
       toast(`Consenso salvato.${await closeLinks()}`)
       navigate(`/pazienti/${id}`)
@@ -155,19 +151,21 @@ export function ConsentPage() {
       {consents.length > 0 && (
         <section className="box">
           <p className="eyebrow">Storico consensi</p>
-          {consents.map((c) => (
+          {consents.map((c) => c.revokes ? (
+            <p key={c.id} className="small">{formatDate(c.date)} · {c.text}</p>
+          ) : (
             <div key={c.id} className="row-between">
               <span className="small">
                 {formatDate(c.date)} · {c.signerName}
                 {c.revokedAt ? ` · revocato il ${formatDate(c.revokedAt.slice(0, 10))}` : ''}
-                {refusedPurposes({ ...c, revokedAt: undefined }) && ` · ${refusedPurposes({ ...c, revokedAt: undefined })}`}
+                {refusedPurposes([{ ...c, revokedAt: undefined }]) && ` · ${refusedPurposes([{ ...c, revokedAt: undefined }])}`}
               </span>
               <span className="row" style={{ gap: 4 }}>
                 <button className="btn btn-ghost small" aria-label="PDF del consenso" onClick={() =>
-                  deliverPdf(buildConsentPdf(c, fullName(patient)), `Consenso-${c.date}.pdf`, 'Consenso privacy')}>
+                  deliverPdf(buildConsentPdf(c, fullName(patient), revocationsOf(consents, c)), `Consenso-${c.date}.pdf`, 'Consenso privacy')}>
                   <Icon name="pdf" size={18} />
                 </button>
-                {c.id === current?.id && <button className="btn btn-ghost small" onClick={() => setRevoking(c)}>Revoca</button>}
+                {c.id === current?.id && <button className="btn btn-ghost small" onClick={() => setRevoking(true)}>Revoca</button>}
               </span>
             </div>
           ))}
@@ -175,9 +173,9 @@ export function ConsentPage() {
       )}
 
       {revoking && (
-        <Sheet title="Cosa revoca il paziente?" onClose={() => !busy && setRevoking(undefined)}>
+        <Sheet title="Cosa revoca il paziente?" onClose={() => !busy && setRevoking(false)}>
           <p className="small soft">Ogni consenso è separato: gli altri restano validi. I link già mandati e non più permessi vengono chiusi.</p>
-          {CONSENT_PURPOSES.filter((p) => consentState([revoking], p) === 'dato').map((p) => (
+          {CONSENT_PURPOSES.filter((p) => consentState(consents, p) === 'dato').map((p) => (
             <button key={p} type="button" className="btn btn-block" disabled={busy} onClick={() => revoke(p)}>{CHOICE_LABEL[p]}</button>
           ))}
           <button type="button" className="btn btn-danger btn-block" disabled={busy} onClick={() => revoke('tutto')}>Tutto il consenso</button>
