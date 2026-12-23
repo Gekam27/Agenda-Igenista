@@ -178,6 +178,7 @@ test('in poltrona: ambiguità da risolvere prima di approvare', async ({ page })
 })
 
 test('in poltrona: dettatura, pausa, scarto e ripresa dopo un ricaricamento', async ({ page }) => {
+  test.skip(test.info().project.name === 'iphone', 'Safari non offre il riconoscimento sul dispositivo: lì si usa la tastiera')
   const errors = watchErrors(page)
   // Riconoscitore finto sul dispositivo: nessun microfono e nessun audio.
   await page.addInitScript(() => {
