@@ -168,14 +168,19 @@ export interface DataStore {
     save(settings: Settings): Promise<void>
   }
   backup: {
-    /** Backup completo, cifrato. */
+    /** Backup completo, cifrato, come oggetto. Per salvarlo su file usa exportFile (molta meno memoria). */
     exportAll(): Promise<BackupFile>
+    /** Il file .agenda pronto da consegnare: stesso formato di exportAll, scritto a pezzi. */
+    exportFile(): Promise<{ blob: Blob; exportedAt: string }>
+    /** Il file è stato consegnato (condiviso o scaricato): solo da qui conta come ultimo backup. */
+    markExported(exportedAt: string): Promise<void>
     /**
      * Sostituisce TUTTI i dati (e la cassaforte) con quelli del backup.
      * Serve la frase segreta o la chiave di recupero valida quando è stato fatto.
      */
     importAll(
-      file: BackupFile,
+      /** Il file scelto dall'utente (consigliato: si legge a pezzi) o un backup già aperto. */
+      file: BackupFile | Blob,
       secret: { passphrase: string } | { recoveryKey: string; newPassphrase: string },
       opts?: { withoutSnapshot?: boolean },
     ): Promise<void>

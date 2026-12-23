@@ -19,17 +19,32 @@ export function randomBytes(n: number): Uint8Array<ArrayBuffer> {
 }
 
 export function toB64Url(bytes: Uint8Array): string {
-  let bin = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  let out = ''
+  for (const part of b64UrlChunks(bytes)) out += part
+  return out
+}
+
+/**
+ * Base64url a pezzi (la loro unione è quella di toB64Url). Con un backup di molte foto le copie intere
+ * intermedie esaurirebbero la memoria del telefono. Il passo è multiplo di 3: nessun riempimento a metà.
+ */
+export function* b64UrlChunks(bytes: Uint8Array): Generator<string> {
+  for (let i = 0; i < bytes.length; i += 0x6000) {
+    const bin = String.fromCharCode(...bytes.subarray(i, i + 0x6000))
+    yield btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  }
 }
 
 export function fromB64Url(s: string): Uint8Array<ArrayBuffer> {
-  const b64 = s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)
-  const bin = atob(b64)
-  const out = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
-  return out
+  const out = new Uint8Array(Math.floor((s.length * 3) / 4))
+  let n = 0
+  // A pezzi (multipli di 4 caratteri): vedi b64UrlChunks.
+  for (let i = 0; i < s.length; i += 0x8000) {
+    const part = s.slice(i, i + 0x8000).replace(/-/g, '+').replace(/_/g, '/')
+    const bin = atob(part + '==='.slice((part.length + 3) % 4))
+    for (let j = 0; j < bin.length; j++) out[n++] = bin.charCodeAt(j)
+  }
+  return n === out.length ? out : out.slice(0, n)
 }
 
 export function aad(table: string, id: string, extra?: string): Uint8Array<ArrayBuffer> {

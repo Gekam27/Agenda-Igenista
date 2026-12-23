@@ -73,7 +73,8 @@ export interface VaultStorage {
    * né nei backup). Senza questi metodi la cassaforte chiede sempre il segreto.
    */
   loadDevice?(): Promise<DeviceUnlock | undefined>
-  saveDevice?(d: DeviceUnlock): Promise<void>
+  /** `vaultId`: la cassaforte a cui appartiene la chiave; se sul disco ora ce n'è un'altra, non si salva niente. */
+  saveDevice?(d: DeviceUnlock, vaultId?: string): Promise<void>
 }
 
 /**
@@ -189,6 +190,8 @@ async function toDek(raw: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
 
 export class Vault {
   private dek: CryptoKey | null = null
+  /** Cassaforte (createdAt) a cui appartiene la chiave in memoria; resta anche dopo il blocco. */
+  private openId: string | undefined
   private listeners = new Set<() => void>()
   private storage: VaultStorage
   private kdfOverride?: Omit<KdfParams, 'salt'>
@@ -202,17 +205,44 @@ export class Vault {
     return this.dek !== null
   }
 
+  /**
+   * Identità della cassaforte aperta: cambia solo con un'altra chiave dei dati (un'altra agenda), non
+   * cambiando frase segreta. Serve a non scrivere con la chiave vecchia dopo un ripristino in un'altra scheda.
+   */
+  get openedId(): string | undefined {
+    return this.openId
+  }
+
+  private open(dek: CryptoKey, rec: VaultRecord) {
+    this.dek = dek
+    this.openId = rec.createdAt
+  }
+
+  /**
+   * Da chiamare quando un'altra scheda ha cambiato qualcosa: se la cassaforte sul disco non è più quella
+   * aperta qui, la chiave in memoria non serve più e si blocca; rilegge anche "chiedi la frase all'apertura".
+   */
+  async refresh(): Promise<void> {
+    const id = this.openId
+    const rec = await this.storage.load()
+    if (this.dek && this.openId === id && rec?.createdAt !== id) this.lock()
+    const before = this.requireUnlock
+    if ((await this.lockOnOpen()) !== before) this.emit()
+  }
+
   /** Valore in cache di "chiedi la frase all'apertura" (aggiornato da deviceStatus/openFromDevice). */
   requireUnlock = true
 
   /** Se l'apertura senza frase è attiva, sblocca subito. Ritorna true se aperta. */
   async openFromDevice(): Promise<boolean> {
+    // Prima la cassaforte, poi la chiave: se in mezzo i dati vengono sostituiti, l'identità letta è la vecchia
+    // e nessuna scrittura passa (mai la chiave vecchia con l'identità nuova).
+    const rec = await this.storage.load()
     const d = await this.storage.loadDevice?.()
     this.requireUnlock = !this.storage.loadDevice || !!d?.requireUnlock
     if (this.dek) return true
-    if (!d || d.requireUnlock || !d.key) return false
-    if (!(await this.storage.load())) return false
-    this.dek = d.key
+    if (!d || d.requireUnlock || !d.key || !rec) return false
+    this.open(d.key, rec)
     this.emit()
     return true
   }
@@ -228,7 +258,7 @@ export class Vault {
   async setLockOnOpen(on: boolean): Promise<void> {
     if (!this.storage.saveDevice) throw new Error('Non disponibile.')
     if (on) await this.storage.saveDevice({ requireUnlock: true })
-    else await this.storage.saveDevice({ requireUnlock: false, key: this.key() })
+    else await this.storage.saveDevice({ requireUnlock: false, key: this.key() }, this.openId)
     this.requireUnlock = on
     this.emit()
   }
@@ -241,7 +271,7 @@ export class Vault {
       this.requireUnlock = true
       return
     }
-    await this.storage.saveDevice({ requireUnlock: false, key: this.dek })
+    await this.storage.saveDevice({ requireUnlock: false, key: this.dek }, this.openId)
     this.requireUnlock = false
   }
 
@@ -272,7 +302,7 @@ export class Vault {
       dekByRecovery: await wrapRaw(raw, await deriveFromRecoveryKey(recoveryKey, recoverySalt)),
     }
     await this.storage.save(rec)
-    this.dek = await toDek(raw)
+    this.open(await toDek(raw), rec)
     await this.rememberOnDevice()
     this.emit()
     return { recoveryKey }
@@ -281,7 +311,7 @@ export class Vault {
   async unlock(passphrase: string): Promise<void> {
     const rec = await this.mustLoad()
     const raw = await this.rawWithPassphrase(rec, passphrase)
-    this.dek = await toDek(raw)
+    this.open(await toDek(raw), rec)
     await this.rememberOnDevice()
     this.emit()
   }
@@ -326,7 +356,7 @@ export class Vault {
       raw.fill(0)
       throw e
     }
-    this.dek = await toDek(raw)
+    this.open(await toDek(raw), rec)
     await this.rememberOnDevice()
     this.emit()
   }
@@ -417,7 +447,7 @@ export class Vault {
         throw new WrongSecretError('Passkey')
       }
     })
-    this.dek = await toDek(raw)
+    this.open(await toDek(raw), rec)
     await this.rememberOnDevice()
     this.emit()
   }
