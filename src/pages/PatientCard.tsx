@@ -6,7 +6,7 @@ import { PHOTO_KINDS, type Photo, type PhotoKind } from '../data/types'
 import { capitalize, formatDate, formatMonth, formatShort, fromISODate, today } from '../domain/dates'
 import { currentConsent } from '../domain/informativa'
 import { fullName } from '../domain/patients'
-import { recallDue, recallMonthsFor } from '../domain/recalls'
+import { lastSession, recallDue, recallMonthsFor } from '../domain/recalls'
 import { Avatar } from '../ui/Avatar'
 import { PageHeader, Sheet, useToast } from '../ui/Feedback'
 import { STATUS_LABEL } from '../ui/format'
@@ -101,7 +101,8 @@ function RecordView({ id }: { id: string }) {
     ...visits.map((v) => v.date),
     ...appts.filter((a) => a.status === 'fatto').map((a) => a.date),
   ].sort()[0]
-  const recall = visits[0] ? recallDue(patient, visits[0], settings) : undefined
+  const last = lastSession(visits, appts, date)
+  const recall = last ? recallDue(patient, last, settings) : undefined
   const shownVisits = showAll ? visits : visits.slice(0, 4)
 
   const next = upcoming[0]

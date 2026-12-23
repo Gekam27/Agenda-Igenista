@@ -9,6 +9,7 @@ import {
   type Studio,
   type TreatmentType,
 } from '../data/types'
+import { AppointmentChangedError, appointmentPatch, saveAppointmentEdit } from '../domain/appointments'
 import { addMinutes, today } from '../domain/dates'
 import { findOverlaps, fullName, studiosForDate } from '../domain/patients'
 import { Avatar } from '../ui/Avatar'
@@ -82,8 +83,11 @@ function Editor({
   const toast = useToast()
   const isNew = !id
 
+  // L'appuntamento com'era all'apertura: si salvano solo i campi cambiati rispetto a questo.
+  const [base, setBase] = useState(existing ?? undefined)
   const [form, setForm] = useState<Partial<Appointment>>(() => {
-    if (existing) return existing
+    // Tornando da "Nuovo paziente" i valori scelti prima arrivano dall'indirizzo.
+    if (existing) return { ...existing, ...returned(params) }
     const date = params.get('date') ?? today()
     const studioId = params.get('studio') ?? studiosForDate(studios, date)[0]?.id ?? studios[0]?.id ?? ''
     const t = treatments[0]
@@ -95,6 +99,7 @@ function Editor({
       treatmentTypeId: t?.id ?? '',
       durationMin: t?.durationMin ?? 45,
       status: 'previsto',
+      ...returned(params),
     }
   })
 
@@ -108,7 +113,7 @@ function Editor({
   )
   const overlaps = useMemo(
     () =>
-      form?.date && form.time && form.durationMin
+      form?.date && form.time && form.durationMin && form.status !== 'annullato'
         ? findOverlaps({ id, date: form.date, time: form.time, durationMin: form.durationMin }, sameDay ?? [])
         : [],
     [form, sameDay, id],
@@ -119,15 +124,19 @@ function Editor({
     if (!form.studioId) throw new Error('Scegli lo studio.')
     if (!form.treatmentTypeId) throw new Error('Scegli il tipo di seduta.')
     if (patient?.id !== form.patientId) throw new Error('Verifica il paziente selezionato.')
-    const saved = await store.appointments.save({
+    const draft = {
       ...(form as Appointment),
       durationMin: Number(form.durationMin) || 30,
       notes: form.notes?.trim() || undefined,
-    })
-    // Il paziente risulta seguito anche in questo studio.
-    if (patient && patient.id === saved.patientId && !patient.studioIds.includes(saved.studioId)) {
-      await store.patients.save({ ...patient, studioIds: [...patient.studioIds, saved.studioId] })
     }
+    const saved = await saveAppointmentEdit(store, base, draft).catch((e: unknown) => {
+      if (base && e instanceof AppointmentChangedError) {
+        // Restano le scelte fatte qui, il resto si aggiorna: il prossimo Salva conferma.
+        setForm({ ...e.current, ...appointmentPatch(base, draft) })
+        setBase(e.current)
+      }
+      throw e
+    })
     toast(isNew ? 'Appuntamento aggiunto' : 'Appuntamento aggiornato')
     navigate(`/giorno/${saved.date}`, { replace: true })
   })
@@ -192,7 +201,9 @@ function Editor({
           ) : (
             <PatientPicker
               onPick={(p) => upd({ patientId: p.id })}
-              newHref={`/pazienti/nuovo?ritorno=${encodeURIComponent(`/appuntamento/nuovo?date=${form.date}&time=${form.time}&studio=${form.studioId}`)}`}
+              newHref={`/pazienti/nuovo?ritorno=${encodeURIComponent(
+                `/appuntamento/${id ?? 'nuovo'}?date=${form.date}&time=${form.time}&studio=${form.studioId}&tipo=${form.treatmentTypeId}&durata=${form.durationMin}`,
+              )}`}
             />
           )}
         </div>
@@ -342,6 +353,22 @@ function Editor({
       </form>
     </main>
   )
+}
+
+/** Valori del modulo che tornano nell'indirizzo dopo aver creato un paziente nuovo. */
+function returned(params: URLSearchParams): Partial<Appointment> {
+  const out: Partial<Appointment> = {}
+  const set = (name: string, key: 'date' | 'time' | 'studioId' | 'patientId' | 'treatmentTypeId') => {
+    const v = params.get(name)
+    if (v) out[key] = v
+  }
+  set('date', 'date')
+  set('time', 'time')
+  set('studio', 'studioId')
+  set('patient', 'patientId')
+  set('tipo', 'treatmentTypeId')
+  if (Number(params.get('durata')) > 0) out.durationMin = Number(params.get('durata'))
+  return out
 }
 
 export function PatientPicker({ onPick, newHref }: { onPick: (p: Patient) => void; newHref: string }) {
