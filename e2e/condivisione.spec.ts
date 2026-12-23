@@ -25,13 +25,14 @@ test('consenso firmato, PDF della scheda e registro delle condivisioni', async (
   // senza consenso la condivisione avvisa
   await go(page, `#/pazienti/${pid}/condividi`)
   await expect(page.getByText('Manca il consenso firmato')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Crea PDF e condividi' })).toBeDisabled()
   await page.getByRole('link', { name: 'Fai firmare il consenso' }).click()
 
   await page.getByLabel('Titolare del trattamento').fill('Anna Verdi, igienista dentale')
   await expect(page.getByText('Titolare del trattamento: Anna Verdi, igienista dentale.')).toBeVisible()
   await firma(page)
   await page.getByRole('button', { name: 'Salva il consenso firmato' }).click()
-  await expect(page.getByText('Consenso salvato')).toBeVisible()
+  await expect(page.getByText('Consenso salvato.')).toBeVisible()
 
   // PDF del consenso
   await go(page, `#/pazienti/${pid}/consenso`)
@@ -58,5 +59,14 @@ test('consenso firmato, PDF della scheda e registro delle condivisioni', async (
 
   await go(page, '#/privacy')
   await expect(page.getByText('Dott. Sala').first()).toBeVisible()
+
+  // consenso revocato: niente più PDF, ma richiami e foto restano come firmati
+  await go(page, `#/pazienti/${pid}/consenso`)
+  await page.getByRole('button', { name: 'Revoca', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: /Invio della scheda/ }).click()
+  await expect(page.getByText('condivisione revocata')).toBeVisible()
+  await go(page, `#/pazienti/${pid}/condividi`)
+  await expect(page.getByText('Consenso alla condivisione revocato')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Crea PDF e condividi' })).toBeDisabled()
   expect(errors).toEqual([])
 })
