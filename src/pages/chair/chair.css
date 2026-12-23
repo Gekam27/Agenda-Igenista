@@ -158,7 +158,7 @@
 .sc-person {
   padding: 18px 0;
 }
-.sc-person > div {
+.sc-person > div:not(.avatar) {
   display: flex;
   gap: 20px;
   align-items: baseline;
@@ -496,7 +496,7 @@
     border-right: none;
     padding-right: 2px;
   }
-  .sc-person > div {
+  .sc-person > div:not(.avatar) {
     gap: 4px 18px;
   }
   .sc-past h2 {
@@ -522,7 +522,7 @@
     padding: 10px 0 12px;
     gap: 8px;
   }
-  .sc-person > div {
+  .sc-person > div:not(.avatar) {
     display: block;
   }
   .sc-person h1 {
@@ -740,6 +740,11 @@
 .rv header div,
 .rv-nav,
 .rv-detail > div,
+.rv-detail form > div {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
 .rv header {
   border-bottom: 1px solid var(--secondary);
   padding-bottom: 8px;
@@ -845,7 +850,8 @@
   white-space: pre-wrap;
   margin: 10px 0;
 }
-.rv-detail > div {
+.rv-detail > div,
+.rv-detail form > div {
   justify-content: space-between;
   gap: 10px;
 }
@@ -1033,6 +1039,11 @@
   max-width: 1580px;
   margin: 0 auto;
   padding: 16px var(--pad) max(24px, env(safe-area-inset-bottom));
+}
+/* "Sanguina" premuto: la regola generale dei pulsanti lo lasciava bianco su grigio, illeggibile. */
+.sc-perio .btn-bop-on {
+  background: var(--critical);
+  color: var(--critical-soft);
 }
 @media (max-width: 740px) {
   .rv-page .rv-add {

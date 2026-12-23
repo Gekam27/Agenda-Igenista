@@ -12,12 +12,13 @@ import { parseNotes, SECTION_TITLES as TIDY_TITLES } from '../../domain/tidyNote
  * dell'approvazione restano dei motori: qui si decide solo che cosa mostrare e in che ordine.
  */
 
+const sentence = (t: string) => t.charAt(0).toLocaleUpperCase('it') + t.slice(1) + (/[.!?…]$/.test(t) ? '' : '.')
+
 /** Motivi, in parole, per cui una voce va guardata. Vuoto = nessuna segnalazione. */
 export function itemIssues(item: DraftItem): string[] {
   const out = new Set<string>()
   for (const f of item.flags) {
-    if (f.kind === 'contraddizione') out.add(f.reason)
-    else if (f.kind === 'ambiguo') out.add(f.reason)
+    if (f.kind === 'contraddizione' || f.kind === 'ambiguo') out.add(sentence(f.reason))
     else if (f.kind === 'correzione') out.add(`Correzione a voce («${f.token}»). Scrivi solo il valore giusto.`)
     else if (f.kind === 'incertezza') out.add(`Incertezza nel testo («${f.token}»).`)
     else if (f.kind === 'fonte-cambiata') out.add('Originale modificato nel diario. Confronta la bozza.')
