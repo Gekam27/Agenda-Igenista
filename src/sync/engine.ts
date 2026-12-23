@@ -372,6 +372,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       throw new Error('Dati del cloud non validi.')
     }
     // I dati di questo telefono (se ce ne sono) restano in un'istantanea locale (P4).
+    await db.transaction('rw', db.syncMeta, db.recovery, db.recoveryRows, async () => purgeContested(await getMeta()))
     await store.backup.wipe({ snapshot: 'adopt', keepSnapshots: true })
     await db.transaction('rw', db.vault, db.syncMeta, async () => {
       await db.vault.put(shareable(rv.record))
@@ -461,9 +462,10 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     let latest = new Date().toISOString()
     for (const r of seen) latest = nextStamp(r.updatedAt, latest)
     const now = latest
-    await db.transaction('rw', [...SYNC_TABLES.map((tb) => db.table(tb)), db.outbox, db.syncMeta], async () => {
+    await db.transaction('rw', [...SYNC_TABLES.map((tb) => db.table(tb)), db.outbox, db.syncMeta, db.recovery, db.recoveryRows], async () => {
       // Nel frattempo (scansione del cloud) si può aver scelto "cloud", scollegato o ricollegato.
       stillPending(await db.syncMeta.get('sync'))
+      await purgeContested((await db.syncMeta.get('sync')) as SyncMeta | undefined)
       for (const tb of SYNC_TABLES) {
         if (tb === 'conflicts') {
           // I conflitti non si sostituiscono: si uniscono (risolto vince su aperto, vedi
@@ -500,7 +502,10 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
   }
 
   async function unlink(): Promise<void> {
-    await db.syncMeta.clear()
+    await db.transaction('rw', db.syncMeta, db.recovery, db.recoveryRows, async () => {
+      await purgeContested(await getMeta())
+      await db.syncMeta.clear()
+    })
     store.notifyChanged()
   }
 
@@ -1127,7 +1132,13 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
    */
   async function decideContested(remote: SyncRemote, link: string): Promise<number> {
     let n = 0
-    for (const r of (await getMeta())?.contested ?? []) {
+    const meta = await getMeta()
+    // Prima i conflitti: se la scelta sulla scheda si ripropone, vale quella (vedi settleDeletedPatient).
+    const list = [...(meta?.contested ?? [])].sort((a, b) => Number(a.tbl === 'patients') - Number(b.tbl === 'patients'))
+    // Una foto in attesa del suo file può essere il dato nuovo: finché non arriva non si decide sulle schede.
+    const waiting = (meta?.deferred ?? []).some((d) => !d.deleted && (PATIENT_CHILD_TABLES as readonly string[]).includes(d.tbl))
+    for (const r of list) {
+      if (r.tbl === 'patients' && waiting) continue
       for (let attempt = 0; ; attempt++) {
         const res = r.tbl === 'patients' ? await settleDeletedPatient(link, r) : await apply(remote, link, r, true)
         if (res === 'retry' && attempt < 4) continue
@@ -1136,7 +1147,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         break
       }
     }
-    await patchMeta(link, { contested: [] })
+    if (list.length) await patchMeta(link, { contested: waiting ? list.filter((r) => r.tbl === 'patients') : [] })
     return n
   }
 
@@ -1372,7 +1383,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         // Senza la scheda qui (appena riscaricato tutto dal cloud) si aspetta la fine della ricezione: se arriva un
         // dato che chi ha cancellato non conosceva, l'istantanea può avere l'unica copia della scheda.
         if (r.tbl === 'patients' && Array.isArray(rLin?.children)) {
-          if (local) await store.purgePatientFromSnapshots(r.id)
+          if (local || !(await inSnapshots(r.id))) await store.purgePatientFromSnapshots(r.id)
           else await db.syncMeta.put({ ...meta, contested: [...(meta.contested ?? []).filter((x) => x.tbl !== r.tbl || x.id !== r.id), r], id: 'sync' } as SyncMetaRow)
         }
         // Visita cancellata su un altro telefono: la seduta In poltrona locale si cancella a fine giro (vedi
@@ -1451,6 +1462,22 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     })
   }
 
+  /** C'è la scheda di questo paziente in un'istantanea? Dentro una transazione con recovery e recoveryRows. */
+  async function inSnapshots(id: string): Promise<boolean> {
+    for (const h of await db.recovery.toArray())
+      if (await db.recoveryRows.where('[snap+tbl]').equals([h.id, 'patients']).filter((x) => (x.row as LocalRow).id === id).count()) return true
+    return false
+  }
+
+  /**
+   * Prima di dimenticare le eliminazioni ancora da decidere (scollegamento, altro ripristino): quei pazienti
+   * spariscono dalle istantanee, altrimenti un annullamento li riporterebbe ovunque (GDPR). Dentro una
+   * transazione con recovery e recoveryRows.
+   */
+  async function purgeContested(meta: SyncMeta | undefined) {
+    for (const r of meta?.contested ?? []) if (r.tbl === 'patients') await store.purgePatientFromSnapshots(r.id)
+  }
+
   /** La copia più recente della scheda nelle istantanee di questa agenda (non quelle di un'altra, con un'altra chiave). */
   async function cardFromSnapshots(id: string): Promise<LocalRow | undefined> {
     const rows: LocalRow[] = []
@@ -1473,7 +1500,9 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     // Intanto è tornata viva (o si sta già modificando qui): decide chi l'ha fatta tornare.
     if ((await db.patients.get(r.id)) || (await db.outbox.get(['patients', r.id]))) return false
     const rLin = await decryptJson<Lineage & { children?: string[]; unsent?: string }>(vault.key(), r.payload, aad('sync:patients', r.id)).catch(() => undefined)
-    const card = await cardFromSnapshots(r.id)
+    // Già aperta la domanda sulla scheda tolta, con la sua versione più recente: resta quella, non se ne fa un'altra.
+    const asked = await db.conflicts.where('[tbl+recordId]').equals(['patients', r.id]).filter((x) => x.status === 'open').count()
+    const card = asked ? undefined : await cardFromSnapshots(r.id)
     const res = card ? await resurrectIfNewData(link, r, card, undefined, rLin, true) : 'no'
     if (res !== 'no') return res
     return db.transaction('rw', [db.patients, db.syncMeta, db.recovery, db.recoveryRows], async () => {

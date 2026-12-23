@@ -138,3 +138,6 @@ fine ricezione, se c'è un dato che chi ha eliminato non conosceva la scheda tor
 ripristino e si chiede di confermare. Se non c'è niente di nuovo, il paziente sparisce anche dalle istantanee.
 Limite: senza più nessuna istantanea con la scheda (scaduta o sostituita da ripristini successivi) il dato resta
 senza paziente.
+Regole: se la domanda sulla scheda è già aperta non se ne apre una seconda; se una foto aspetta ancora il suo file si
+decide quando arriva; se prima di decidere si scollega, si ripristina di nuovo o si annulla, l'eliminazione vale e il
+paziente sparisce dalle istantanee.

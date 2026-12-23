@@ -1436,8 +1436,10 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           .transaction('rw', db.tables, async () => {
             const header = await db.recovery.get(id)
             if (!header) throw new Error('Copia di sicurezza non trovata (forse scaduta).')
-            type Meta = SyncMetaRow & { restorePending?: boolean; linkId?: string; userId?: string }
+            type Meta = SyncMetaRow & { restorePending?: boolean; linkId?: string; userId?: string; contested?: { tbl: string; id: string }[] }
             const before = (await db.syncMeta.get('sync')) as Meta | undefined
+            // Eliminazioni ricevute e non ancora decise (rete caduta a metà): l'annullamento non le annulla.
+            for (const r of before?.contested ?? []) if (r.tbl === 'patients') await purgePatientFromSnapshots(r.id)
             // Anche l'annullamento si può annullare: prima l'istantanea di adesso.
             const undoId = await writeSnapshot('undo')
             // Annullamenti ripetuti non accumulano copie: restano al massimo MAX_SNAPSHOTS + 1
