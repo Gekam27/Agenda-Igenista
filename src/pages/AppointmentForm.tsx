@@ -1,11 +1,20 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { store } from '../data'
-import { APPOINTMENT_STATUSES, type Appointment, type AppointmentStatus, type Patient } from '../data/types'
+import {
+  APPOINTMENT_STATUSES,
+  type Appointment,
+  type AppointmentStatus,
+  type Patient,
+  type Studio,
+  type TreatmentType,
+} from '../data/types'
 import { addMinutes, today } from '../domain/dates'
 import { findOverlaps, fullName, studiosForDate } from '../domain/patients'
 import { Avatar } from '../ui/Avatar'
 import { PageHeader, useToast } from '../ui/Feedback'
+import './calendar/appointment.css'
+import { StudioBadge } from '../ui/studio'
 import { birthLine, STATUS_LABEL } from '../ui/format'
 import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
@@ -13,26 +22,72 @@ import { NativeDateTime } from '../ui/NativeDateTime'
 
 export function AppointmentForm() {
   const { id } = useParams()
+  return <AppointmentLoader key={id ?? 'new'} id={id} />
+}
+function AppointmentLoader({ id }: { id?: string }) {
   const [params] = useSearchParams()
+  const { data: studios, error: studiosError } = useQuery(
+    () => store.studios.list({ includeArchived: !!id }),
+    [id],
+  )
+  const { data: treatments, error: treatmentsError } = useQuery(
+    () => store.treatmentTypes.list({ includeArchived: !!id }),
+    [id],
+  )
+  const { data: existing, error: loadError } = useQuery(
+    async () => (id ? ((await store.appointments.get(id)) ?? null) : null),
+    [id],
+  )
+
+  if (studiosError || treatmentsError || loadError)
+    return (
+      <main className="page">
+        <p role="alert">Lettura non riuscita. Riprova dall’agenda.</p>
+        <Link to="/agenda">Torna all’agenda</Link>
+      </main>
+    )
+  if (!studios || !treatments || existing === undefined) return <main className="page" aria-busy="true" />
+  if (id && !existing)
+    return (
+      <main className="page">
+        <PageHeader title="Appuntamento non disponibile" />
+        <Link to="/agenda">Torna all’agenda</Link>
+      </main>
+    )
+  return (
+    <Editor
+      key={id ?? params.toString()}
+      id={id}
+      existing={existing}
+      studios={studios.filter((s) => !s.archived || s.id === existing?.studioId)}
+      treatments={treatments.filter((t) => !t.archived || t.id === existing?.treatmentTypeId)}
+      params={params}
+    />
+  )
+}
+function Editor({
+  id,
+  existing,
+  studios,
+  treatments,
+  params,
+}: {
+  id?: string
+  existing: Appointment | null
+  studios: Studio[]
+  treatments: TreatmentType[]
+  params: URLSearchParams
+}) {
   const navigate = useNavigate()
   const toast = useToast()
   const isNew = !id
 
-  const { data: studios } = useQuery(() => store.studios.list(), [])
-  const { data: treatments } = useQuery(() => store.treatmentTypes.list(), [])
-  const { data: existing } = useQuery(async () => (id ? (await store.appointments.get(id)) ?? null : null), [id])
-
-  const [form, setForm] = useState<Partial<Appointment>>()
-  useEffect(() => {
-    if (form || !studios || !treatments || existing === undefined) return
-    if (existing) {
-      setForm(existing)
-      return
-    }
+  const [form, setForm] = useState<Partial<Appointment>>(() => {
+    if (existing) return existing
     const date = params.get('date') ?? today()
     const studioId = params.get('studio') ?? studiosForDate(studios, date)[0]?.id ?? studios[0]?.id ?? ''
     const t = treatments[0]
-    setForm({
+    return {
       date,
       time: params.get('time') ?? '09:00',
       studioId,
@@ -40,27 +95,37 @@ export function AppointmentForm() {
       treatmentTypeId: t?.id ?? '',
       durationMin: t?.durationMin ?? 45,
       status: 'previsto',
-    })
-  }, [studios, treatments, existing, form, params])
+    }
+  })
 
-  const { data: patient } = useQuery(async () => (form?.patientId ? store.patients.get(form.patientId) : undefined), [form?.patientId])
-  const { data: sameDay } = useQuery(async () => (form?.date ? store.appointments.range(form.date, form.date) : []), [form?.date])
+  const { data: patient } = useQuery(
+    async () => (form?.patientId ? store.patients.get(form.patientId) : undefined),
+    [form?.patientId],
+  )
+  const { data: sameDay } = useQuery(
+    async () => (form?.date ? store.appointments.range(form.date, form.date) : []),
+    [form?.date],
+  )
   const overlaps = useMemo(
-    () => (form?.date && form.time && form.durationMin ? findOverlaps({ id, date: form.date, time: form.time, durationMin: form.durationMin }, sameDay ?? []) : []),
-    [form?.date, form?.time, form?.durationMin, sameDay, id],
+    () =>
+      form?.date && form.time && form.durationMin
+        ? findOverlaps({ id, date: form.date, time: form.time, durationMin: form.durationMin }, sameDay ?? [])
+        : [],
+    [form, sameDay, id],
   )
 
   const save = useAsyncAction(async () => {
     if (!form?.patientId) throw new Error('Scegli il paziente.')
     if (!form.studioId) throw new Error('Scegli lo studio.')
     if (!form.treatmentTypeId) throw new Error('Scegli il tipo di seduta.')
+    if (patient?.id !== form.patientId) throw new Error('Verifica il paziente selezionato.')
     const saved = await store.appointments.save({
       ...(form as Appointment),
       durationMin: Number(form.durationMin) || 30,
       notes: form.notes?.trim() || undefined,
     })
     // Il paziente risulta seguito anche in questo studio.
-    if (patient && !patient.studioIds.includes(saved.studioId)) {
+    if (patient && patient.id === saved.patientId && !patient.studioIds.includes(saved.studioId)) {
       await store.patients.save({ ...patient, studioIds: [...patient.studioIds, saved.studioId] })
     }
     toast(isNew ? 'Appuntamento aggiunto' : 'Appuntamento aggiornato')
@@ -68,13 +133,16 @@ export function AppointmentForm() {
   })
 
   const remove = useAsyncAction(async () => {
-    if (!id || !confirm('Eliminare definitivamente questo appuntamento? Per tenerne traccia, usa invece “Annullato”.')) return
+    if (
+      !id ||
+      !confirm('Eliminare definitivamente questo appuntamento? Per tenerne traccia, usa invece “Annullato”.')
+    )
+      return
     await store.appointments.remove(id)
     toast('Appuntamento eliminato')
     navigate(-1)
   })
 
-  if (!form || !studios || !treatments) return <main className="page" aria-busy="true" />
   if (!studios.length || !treatments.length)
     return (
       <main className="page">
@@ -90,22 +158,36 @@ export function AppointmentForm() {
   const suggested = form.date ? studiosForDate(studios, form.date) : []
 
   return (
-    <main className="page">
+    <main className="page nc-appointment">
       <PageHeader
-        back={<button className="btn btn-ghost" onClick={() => navigate(-1)}><Icon name="back" size={18} /> Indietro</button>}
+        back={
+          <button className="btn btn-ghost" onClick={() => navigate(-1)}>
+            <Icon name="back" size={18} /> Indietro
+          </button>
+        }
         title={isNew ? 'Nuovo appuntamento' : 'Modifica appuntamento'}
       />
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); save.run() }}>
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault()
+          save.run()
+        }}
+      >
         <div className="field">
           <span>Paziente</span>
-          {patient ? (
-            <div className="card" style={{ alignItems: 'center' }}>
+          {patient && patient.id === form.patientId ? (
+            <div className="card nc-picked">
               <Avatar patient={patient} />
               <div className="grow">
                 <p className="strong">{fullName(patient)}</p>
-                <p className="muted">{birthLine(patient)}</p>
+                <p className="muted">
+                  {patient.birthDate ? patient.birthDate.split('-').reverse().join('/') : birthLine(patient)}
+                </p>
               </div>
-              <button type="button" className="btn" onClick={() => upd({ patientId: '' })}>Cambia</button>
+              <button type="button" className="btn" onClick={() => upd({ patientId: '' })}>
+                Cambia
+              </button>
             </div>
           ) : (
             <PatientPicker
@@ -118,24 +200,45 @@ export function AppointmentForm() {
         <div className="grid-2">
           <label className="field">
             <span>Giorno</span>
-            <NativeDateTime className="input" type="date" value={form.date} onChange={(e) => {
-              const date = e.target.value
-              const s = studiosForDate(studios, date)
-              upd({ date, ...(isNew && s.length === 1 ? { studioId: s[0].id } : {}) })
-            }} required />
+            <NativeDateTime
+              className="input"
+              type="date"
+              value={form.date}
+              onChange={(e) => {
+                const date = e.target.value
+                const s = studiosForDate(studios, date)
+                upd({ date, ...(isNew && s.length === 1 ? { studioId: s[0].id } : {}) })
+              }}
+              required
+            />
           </label>
           <label className="field">
             <span>Ora</span>
-            <NativeDateTime className="input" type="time" step={300} value={form.time} onChange={(e) => upd({ time: e.target.value })} required />
+            <NativeDateTime
+              className="input"
+              type="time"
+              step={300}
+              value={form.time}
+              onChange={(e) => upd({ time: e.target.value })}
+              required
+            />
           </label>
         </div>
 
         <label className="field">
-          <span>Studio</span>
-          <select className="input" value={form.studioId} onChange={(e) => upd({ studioId: e.target.value })} required>
+          <span className="row">
+            <StudioBadge studio={studios.find((s) => s.id === form.studioId)} size={18} /> Studio
+          </span>
+          <select
+            className="input"
+            value={form.studioId}
+            onChange={(e) => upd({ studioId: e.target.value })}
+            required
+          >
             {studios.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name}{suggested.some((x) => x.id === s.id) ? ' (giorno fisso)' : ''}
+                {s.name}
+                {suggested.some((x) => x.id === s.id) ? ' (giorno fisso)' : ''}
               </option>
             ))}
           </select>
@@ -144,23 +247,42 @@ export function AppointmentForm() {
         <div className="grid-2">
           <label className="field">
             <span>Tipo di seduta</span>
-            <select className="input" value={form.treatmentTypeId} onChange={(e) => {
-              const t = treatments.find((x) => x.id === e.target.value)
-              upd({ treatmentTypeId: e.target.value, ...(t ? { durationMin: t.durationMin } : {}) })
-            }}>
-              {treatments.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            <select
+              className="input"
+              value={form.treatmentTypeId}
+              onChange={(e) => {
+                const t = treatments.find((x) => x.id === e.target.value)
+                upd({ treatmentTypeId: e.target.value, ...(t ? { durationMin: t.durationMin } : {}) })
+              }}
+            >
+              {treatments.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
             </select>
           </label>
           <label className="field">
             <span>Durata (min)</span>
-            <input className="input" type="number" inputMode="numeric" min={5} max={480} step={5} value={form.durationMin ?? ''} onChange={(e) => upd({ durationMin: Number(e.target.value) })} required />
+            <input
+              className="input"
+              type="number"
+              inputMode="numeric"
+              min={5}
+              max={480}
+              step={5}
+              value={form.durationMin ?? ''}
+              onChange={(e) => upd({ durationMin: Number(e.target.value) })}
+              required
+            />
           </label>
         </div>
-        {form.time && form.durationMin ? <p className="muted">Finisce alle {addMinutes(form.time, form.durationMin)}</p> : null}
 
         {overlaps.length > 0 && (
           <div className="callout callout-danger" role="alert">
-            <p className="callout-title"><Icon name="attenzione" size={20} strokeWidth={2} /> Si sovrappone a un altro appuntamento</p>
+            <p className="callout-title">
+              <Icon name="attenzione" size={20} strokeWidth={2} /> Si sovrappone a un altro appuntamento
+            </p>
             <p className="small">{overlaps.map((o) => `${o.time} (${o.durationMin} min)`).join(', ')}</p>
           </div>
         )}
@@ -168,21 +290,54 @@ export function AppointmentForm() {
         {!isNew && (
           <label className="field">
             <span>Stato</span>
-            <select className="input" value={form.status} onChange={(e) => upd({ status: e.target.value as AppointmentStatus })}>
-              {APPOINTMENT_STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
+            <select
+              className="input"
+              value={form.status}
+              onChange={(e) => upd({ status: e.target.value as AppointmentStatus })}
+            >
+              {APPOINTMENT_STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {STATUS_LABEL[s]}
+                </option>
+              ))}
             </select>
           </label>
         )}
 
         <label className="field">
           <span>Note per l'appuntamento (facoltative)</span>
-          <textarea className="input" value={form.notes ?? ''} onChange={(e) => upd({ notes: e.target.value })} placeholder="Es. ha chiesto di finire entro le 10" />
+          <textarea
+            className="input"
+            value={form.notes ?? ''}
+            onChange={(e) => upd({ notes: e.target.value })}
+            placeholder="Es. ha chiesto di finire entro le 10"
+          />
         </label>
 
-        {save.error && <p className="error-text">{save.error}</p>}
+        {(save.error || remove.error) && (
+          <p role="alert" className="error-text">
+            {save.error || remove.error}
+          </p>
+        )}
         <div className="form-actions">
-          {!isNew && <button type="button" className="btn btn-danger" onClick={() => remove.run()}>Elimina</button>}
-          <button className="btn btn-primary" disabled={save.busy}>{isNew ? 'Aggiungi' : 'Salva'}</button>
+          {form.time && form.durationMin ? (
+            <span className="nc-end">
+              Finisce alle <strong>{addMinutes(form.time, form.durationMin)}</strong>
+            </span>
+          ) : null}
+          {!isNew && (
+            <button
+              type="button"
+              disabled={save.busy || remove.busy}
+              className="btn btn-danger"
+              onClick={() => remove.run()}
+            >
+              Elimina
+            </button>
+          )}
+          <button className="btn btn-primary" disabled={save.busy || remove.busy}>
+            {isNew ? 'Aggiungi' : 'Salva'}
+          </button>
         </div>
       </form>
     </main>
@@ -192,25 +347,55 @@ export function AppointmentForm() {
 export function PatientPicker({ onPick, newHref }: { onPick: (p: Patient) => void; newHref: string }) {
   const [q, setQ] = useState('')
   const { data: studios } = useQuery(() => store.studios.list({ includeArchived: true }), [])
-  const { data: results } = useQuery(() => (q.trim() ? store.patients.search(q, { limit: 8 }) : Promise.resolve([])), [q])
+  const { data: search, error } = useQuery(
+    async () => ({
+      q,
+      matches: q.trim() ? await store.patients.search(q, { limit: 8 }) : [],
+    }),
+    [q],
+  )
+  // Durante la nuova ricerca non si può scegliere un risultato della precedente.
+  const results = !error && search?.q === q ? search.matches : undefined
   const sMap = new Map((studios ?? []).map((s) => [s.id, s]))
   return (
     <div className="stack" style={{ gap: 8 }}>
-      <input className="input" type="search" placeholder="Cerca per nome, cognome o anno" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Cerca paziente" autoFocus />
+      <input
+        className="input"
+        type="search"
+        placeholder="Cerca per nome, cognome o anno"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        aria-label="Cerca paziente"
+        autoFocus
+      />
+      {!!error && <p role="alert">Ricerca non riuscita. Riprova.</p>}
       {results?.map((p) => (
-        <button key={p.id} type="button" className="card" style={{ alignItems: 'center', textAlign: 'left', cursor: 'pointer' }} onClick={() => onPick(p)}>
+        <button
+          key={p.id}
+          type="button"
+          className="card"
+          style={{ alignItems: 'center', textAlign: 'left', cursor: 'pointer' }}
+          onClick={() => onPick(p)}
+        >
           <Avatar patient={p} size={36} />
           <div className="grow">
             <p className="strong">{fullName(p)}</p>
             <p className="muted">
               {p.birthDate ? p.birthDate.split('-').reverse().join('/') : 'senza data di nascita'}
-              {p.studioIds.length ? ` · ${p.studioIds.map((id) => sMap.get(id)?.name).filter(Boolean).join(', ')}` : ''}
+              {p.studioIds.length
+                ? ` · ${p.studioIds
+                    .map((id) => sMap.get(id)?.name)
+                    .filter(Boolean)
+                    .join(', ')}`
+                : ''}
             </p>
           </div>
         </button>
       ))}
       {q.trim() && results?.length === 0 && <p className="muted">Nessun paziente trovato.</p>}
-      <Link className="btn" to={newHref}><Icon name="plus" size={18} /> Nuovo paziente</Link>
+      <Link className="btn" to={newHref}>
+        <Icon name="plus" size={18} /> Nuovo paziente
+      </Link>
     </div>
   )
 }

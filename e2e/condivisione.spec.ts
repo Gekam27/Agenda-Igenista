@@ -14,6 +14,8 @@ async function firma(page: Page) {
 
 test('consenso firmato, PDF della scheda e registro delle condivisioni', async ({ page }, info) => {
   const errors = watchErrors(page)
+  // Il test verifica i file scaricati anche se il browser dispone del foglio di condivisione nativo.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'canShare', { value: () => false }))
   await setUpVault(page)
   await loadDemo(page)
   await go(page, '#/pazienti')
