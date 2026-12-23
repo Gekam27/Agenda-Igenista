@@ -1409,7 +1409,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         return db.conflicts.where('status').equals('open').count()
       },
       async resolve(id, choice, seen) {
-        vault.key()
+        const guard = writeGuard()
         const row = await db.conflicts.get(id)
         // Già chiuso insieme a un altro (la scheda del suo paziente) o da un altro dispositivo.
         if (!row) return
@@ -1446,7 +1446,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         if (!(await db.conflicts.get(id))) return
         // Versione scartata di un dato di un paziente che non c'è più: niente riga "risolta" con il suo id.
         if (choice === 'keep-current' && c.patientId && (await patientGone(c.patientId))) {
-          await db.transaction('rw', db.conflicts, db.outbox, async () => {
+          await db.transaction('rw', db.conflicts, db.outbox, db.vault, async () => {
+            await guard()
             const cur = await db.conflicts.get(id)
             if (!cur) return
             await db.conflicts.delete(id)
