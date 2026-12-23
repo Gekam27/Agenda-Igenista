@@ -113,6 +113,16 @@ async function simulate(seed: number, steps: number) {
     const x = rand()
     const i = devs.indexOf(d)
     if (x < 0.1) return void (await write(d, 'patients', { firstName: 'P', lastName: String(n), studioIds: [] }, []))
+    if (x < 0.13) {
+      // Appuntamenti: creati, spostati o cancellati.
+      const a = pick(await d.store.appointments.range('0000-01-01', '9999-01-01'))
+      if (a && rand() < 0.3) return void (await d.store.appointments.remove(a.id))
+      const p = pick(await patients(d))
+      const time = `${10 + Math.floor(rand() * 9)}:00`
+      if (a && rand() < 0.6) await d.store.appointments.save({ ...a, time })
+      else if (p) await d.store.appointments.save({ patientId: p.id, date: '2026-12-01', time, durationMin: 30, studioId: 's', treatmentTypeId: 't', status: 'previsto' })
+      return
+    }
     if (x < 0.25) {
       const p = pick(await patients(d))
       if (p) await write(d, 'visits', { patientId: p.id, date: '2026-12-01', studioId: 's', treatmentTypeId: 't' } as never, [])
@@ -201,14 +211,15 @@ async function simulate(seed: number, steps: number) {
   const state = async (d: Dev) => ({
     patients: (await patients(d)).map((p) => `${p.id}:${p.medicalNotes}`).sort(),
     visits: (await visits(d)).map((v) => `${v.id}:${v.notes}`).sort(),
+    appointments: (await d.store.appointments.range('0000-01-01', '9999-01-01')).map((a) => `${a.id}:${a.time}`).sort(),
     conflicts: (await d.store.conflicts.list({ includeResolved: true })).map((c) => `${c.id}:${c.status}`).sort(),
   })
   const states = await Promise.all(devs.map(state))
   const ctx = `seme ${seed}\n${log.join('\n')}`
   expect(states[1], ctx).toEqual(states[0])
   expect(states[2], ctx).toEqual(states[0])
-  const alive = [...cloud.records.values()].filter((r) => !r.deleted && ['patients', 'visits', 'conflicts'].includes(r.tbl)).map((r) => r.id).sort()
-  expect(alive, ctx).toEqual([...states[0].patients, ...states[0].visits, ...states[0].conflicts].map((s) => s.slice(0, 36)).sort())
+  const alive = [...cloud.records.values()].filter((r) => !r.deleted && ['patients', 'visits', 'appointments', 'conflicts'].includes(r.tbl)).map((r) => r.id).sort()
+  expect(alive, ctx).toEqual([...states[0].patients, ...states[0].visits, ...states[0].appointments, ...states[0].conflicts].map((s) => s.slice(0, 36)).sort())
   for (const d of devs) expect(await d.engine.pendingCount(), ctx).toBe(0)
 
   const found = new Set<string>()
@@ -217,6 +228,16 @@ async function simulate(seed: number, steps: number) {
   for (const v of await visits(devs[0])) {
     found.add(v.notes)
     expect(ids.has(v.patientId), `seduta ${v.notes} senza paziente, ${ctx}`).toBe(true)
+  }
+  // Paziente cancellato: il suo id non resta in nessuna riga (GDPR). Unica eccezione voluta: una modifica della
+  // scheda fatta senza aver visto la cancellazione, finché l'utente non sceglie se ripristinarla.
+  for (const d of devs) {
+    for (const t of ['appointments', 'visits', 'conflicts'])
+      for (const row of await d.store.db.table(t).toArray()) {
+        const pid = row.patientId ?? (row.tbl === 'patients' ? row.recordId : undefined)
+        if (!pid || ids.has(pid) || (row.tbl === 'patients' && row.status === 'open')) continue
+        expect.fail(`resto di un paziente cancellato: ${t} ${row.tbl ?? ''} ${row.status ?? ''} ${row.id}, ${ctx}`)
+      }
   }
   for (const c of await devs[0].store.conflicts.list()) if (c.lost) found.add(tokenOf(c.lost as never, c.tbl))
   expect([...live].filter((t) => !found.has(t)), `testi spariti, ${ctx}`).toEqual([])
