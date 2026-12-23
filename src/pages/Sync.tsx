@@ -183,7 +183,8 @@ export function SyncSection() {
             Ultima sincronizzazione: {last ? last.toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'mai'}
             {st.pending ? ` · ${st.pending} modifiche da inviare` : ''}
           </p>
-          {st.error && <p role="alert" className="error-text">{st.error}</p>}
+          {/* Non è un role="alert": torna a ogni giro di sincronizzazione e verrebbe riletto di continuo. */}
+          {st.error && <p className="error-text">{st.error}</p>}
           {st.state === 'restore-pending' ? (
             <RestoreChoice />
           ) : st.state === 'needs-login' ? (

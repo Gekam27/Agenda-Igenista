@@ -701,7 +701,6 @@ function PhotoSection({
                 type="button"
                 role="radio"
                 aria-checked={kind === k}
-                aria-pressed={kind === k}
                 className={`btn ${kind === k ? 'btn-dark' : ''}`}
                 onClick={() => setKind(k)}
               >

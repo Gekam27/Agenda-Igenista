@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { StrictMode, useState } from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Sheet, ToastProvider, useToast } from './Feedback'
@@ -80,4 +80,32 @@ it('l’avviso compare in una zona annunciata già presente nella pagina', () =>
   expect(live).toBeEmptyDOMElement()
   fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
   expect(live).toHaveTextContent('Salvato')
+})
+
+it('se chi chiude il foglio sposta il fuoco altrove, il fuoco resta lì', () => {
+  function Dictate() {
+    const [open, setOpen] = useState(false)
+    return (
+      <>
+        <button onClick={() => setOpen(true)}>Apri</button>
+        <textarea aria-label="Note" />
+        {open && (
+          <Sheet title="Foglio" onClose={() => setOpen(false)}>
+            <button onClick={() => { setOpen(false); screen.getByLabelText('Note').focus() }}>Scrivi</button>
+          </Sheet>
+        )}
+      </>
+    )
+  }
+  render(<Dictate />)
+  screen.getByRole('button', { name: 'Apri' }).focus()
+  fireEvent.click(screen.getByRole('button', { name: 'Apri' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Scrivi' }))
+  expect(screen.getByLabelText('Note')).toHaveFocus()
+})
+
+it('anche con StrictMode il campo con autoFocus tiene il fuoco', () => {
+  render(<StrictMode><Page autoFocus /></StrictMode>)
+  openSheet()
+  expect(screen.getByLabelText('Campo')).toHaveFocus()
 })

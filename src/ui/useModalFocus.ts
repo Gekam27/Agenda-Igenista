@@ -32,7 +32,8 @@ export function useModalFocus<T extends HTMLElement>(onClose: () => void) {
       }
       if (e.key !== 'Tab') return
       const items = [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-        (x) => getComputedStyle(x).visibility !== 'hidden' && getComputedStyle(x).display !== 'none',
+        // checkVisibility manca nei browser vecchi: lì basta lo stile dell'elemento.
+        (x) => x.checkVisibility?.({ visibilityProperty: true }) ?? getComputedStyle(x).display !== 'none',
       )
       const active = document.activeElement
       const first = items[0] ?? el
@@ -50,6 +51,10 @@ export function useModalFocus<T extends HTMLElement>(onClose: () => void) {
     return () => {
       document.removeEventListener('keydown', onKey)
       stack.splice(stack.indexOf(el), 1)
+      // Finestra ancora nella pagina: è lo smontaggio di prova di StrictMode.
+      if (el.isConnected) return
+      // Se chi ha chiuso ha già spostato il fuoco altrove, non lo si riprende.
+      if (document.activeElement && document.activeElement !== document.body) return
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
     }
   }, [opener])

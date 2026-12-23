@@ -172,7 +172,7 @@ function RecallCard({
     toast(msg)
   }
   return (
-    <div className="card recall-card" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+    <div className="card" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
       <Link to={`/pazienti/${p.id}`} className="row" style={{ color: 'var(--color-text)' }}>
         <Avatar patient={p} />
         <div className="grow stack-sm" style={{ gap: 2, minWidth: 0 }}>

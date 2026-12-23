@@ -55,6 +55,14 @@ test('schermate principali: regole WCAG, nessuno sbordo a 320 px, titolo della p
     const extra = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
     expect(extra, `${path}: sbordo orizzontale`).toBe(0)
   }
+  // Un foglio con scelte: quello che chiede il tipo di foto.
+  await go(page, patient)
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  const attachments = page.getByRole('button', { name: /Allegati/ })
+  if (await attachments.count()) await attachments.first().click()
+  await page.locator('input[type=file][multiple]').first().setInputFiles({ name: 'prova.png', mimeType: 'image/png', buffer: png })
+  await expect(page.getByRole('dialog', { name: 'Che foto è?' })).toBeVisible()
+  expect(await violations(page), 'foglio foto').toEqual([])
   expect(errors).toEqual([])
 })
 

@@ -1893,11 +1893,8 @@ a.info-value::after {
   inset: -12px -6px;
 }
 /* Elenchi lunghi: il browser disegna solo le righe vicine allo schermo. */
-.recall-card {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 190px;
-}
 .np-results > .np-result {
   content-visibility: auto;
-  contain-intrinsic-size: auto 72px;
+  /* Altezza del solo contenuto: margini interni e bordo si aggiungono. */
+  contain-intrinsic-size: auto 45px;
 }
