@@ -1090,12 +1090,13 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       },
       save: (d) => saveIn<Patient>('patients', d),
       async remove(id, known) {
-        vault.key()
+        const guard = writeGuard()
         const range = (t: Table<Row, string> | Table<PhotoRow, string>) =>
           t.where('[patientId+date]').between([id, MIN], [id, MAX], true, true)
         const tables = PATIENT_CHILD_TABLES
         let chairGone: string[] = []
-        await db.transaction('rw', [db.patients, ...tables.map((t) => db[t]), db.outbox, db.conflicts, db.graves, db.recovery, db.recoveryRows, db.chairSessions, db.chairDrafts], async () => {
+        await db.transaction('rw', [db.patients, ...tables.map((t) => db[t]), db.outbox, db.conflicts, db.graves, db.recovery, db.recoveryRows, db.chairSessions, db.chairDrafts, db.vault], async () => {
+          await guard()
           if (known && !(await patientGone(id))) throw new Error('La scheda di questo paziente è appena cambiata, forse da un altro dispositivo: ricontrolla e scegli di nuovo.')
           // Sedute In poltrona e bozze del paziente (Fase 2): solo locali, si cancellano con lui.
           chairGone = await deletePatientChairIn(db, id)
@@ -1223,7 +1224,9 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       },
       async remove(id) {
         // Come removeIn, più la seduta In poltrona e le bozze della visita (Fase 2), nella stessa transazione.
-        await db.transaction('rw', db.visits, db.outbox, db.chairSessions, db.chairDrafts, async () => {
+        const guard = writeGuard()
+        await db.transaction('rw', db.visits, db.outbox, db.chairSessions, db.chairDrafts, db.vault, async () => {
+          await guard()
           const prev = await db.visits.get(id)
           await db.visits.delete(id)
           await track('visits', id, nextStamp(prev?.updatedAt), prev ? await lineIn('visits', id, prev) : undefined)

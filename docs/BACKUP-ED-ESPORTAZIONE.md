@@ -25,6 +25,7 @@ Fuori dal backup per scelta: sedute e bozze di In poltrona, copie di recupero, p
 - **Mai scrivere con la chiave di un'altra agenda.** Ogni scrittura cifrata chiama `writeGuard()` prima di
   cifrare e la funzione restituita come prima riga della transazione (che comprende `db.vault`). L'identità è
   `createdAt` della cassaforte. Una scheda rimasta indietro riceve `VaultReplacedError` e si blocca.
+  Vale anche per le cancellazioni (`patients.remove`, `visits.remove`, `removeIn`): niente lapidi isolate in coda.
 - **Del telefono, non dei dati:** iscrizione alla notifica ad app chiusa, blocco all'apertura, attesa dopo gli
   errori. Ripristini, annullamenti e collegamenti non li cambiano.
 - **File rovinati:** si decifra e si controlla tutto prima di toccare i dati.

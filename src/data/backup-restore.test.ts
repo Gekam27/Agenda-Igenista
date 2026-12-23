@@ -4,7 +4,7 @@
  * Solo dati inventati.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createDexieStore, type AgendaStore } from './dexieStore'
+import { createDexieStore, VaultReplacedError, type AgendaStore } from './dexieStore'
 import { freshStore } from '../test/helpers'
 import { eachBackupRow } from './backupFormat'
 import type { BackupFile } from './types'
@@ -117,6 +117,43 @@ describe('due schede aperte e dati sostituiti con quelli di un’altra agenda', 
     await expect(b.docs.save({ title: 'x', category: 'altro', file: img, fileName: 'x' } as never)).rejects.toThrow()
     expect(await a.db.photos.count()).toBe(0)
     expect(await a.db.docs.count()).toBe(0)
+    expect(await names(a)).toEqual(['Altra'])
+  })
+
+  it('nessuna cancellazione con la chiave vecchia: i dati nuovi restano e in coda non va nessuna lapide', async () => {
+    vi.stubGlobal('BroadcastChannel', undefined)
+    const { a, b } = await twoTabs()
+    vi.unstubAllGlobals()
+    const p = (await b.patients.list())[0]
+    const v = await b.visits.save({ patientId: p.id, date: '2026-12-14', studioId: 's', treatmentTypeId: 't', notes: 'nota' } as never)
+    // L'altra agenda ha gli stessi id (per esempio un ripristino della stessa cartella con una chiave nuova).
+    const rows = { patients: await a.db.patients.toArray(), visits: await a.db.visits.toArray() }
+    await a.backup.importAll(await otherAgenda(), { passphrase: 'frase segreta di prova' })
+    await a.db.patients.bulkPut(rows.patients)
+    await a.db.visits.bulkPut(rows.visits)
+    const queue = await a.db.outbox.toArray()
+    await expect(b.visits.remove(v.id)).rejects.toThrow(VaultReplacedError)
+    await until(() => !b.vault.unlocked)
+    await b.vault.unlock('frase segreta di prova')
+    // Sbloccata sull'agenda nuova la cancellazione vale; con la chiave vecchia no.
+    await b.visits.remove(v.id)
+    expect(await a.db.visits.get(v.id)).toBeUndefined()
+    expect(await a.db.patients.get(p.id)).toBeTruthy()
+    expect(await a.db.outbox.count()).toBe(queue.length + 1)
+  })
+
+  it('stessa cosa cancellando un paziente: niente lapide e niente tolto dalle copie di recupero', async () => {
+    vi.stubGlobal('BroadcastChannel', undefined)
+    const { a, b } = await twoTabs()
+    vi.unstubAllGlobals()
+    const p = (await b.patients.list())[0]
+    await a.backup.importAll(await otherAgenda(), { passphrase: 'frase segreta di prova' })
+    const queue = await a.db.outbox.toArray()
+    const kept = await a.db.recoveryRows.count()
+    expect(kept).toBeGreaterThan(0)
+    await expect(b.patients.remove(p.id)).rejects.toThrow(VaultReplacedError)
+    expect(await a.db.outbox.toArray()).toEqual(queue)
+    expect(await a.db.recoveryRows.count()).toBe(kept)
     expect(await names(a)).toEqual(['Altra'])
   })
 
