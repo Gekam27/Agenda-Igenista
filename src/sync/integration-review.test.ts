@@ -394,3 +394,45 @@ describe('trovati dalla revisione indipendente', () => {
     expect((await a.store.visits.get(v.id))!.approvedNote).toBeTruthy()
   })
 })
+
+describe('salvataggio in corso mentre i dati del telefono vengono sostituiti', () => {
+  const file = () => new Blob([new Uint8Array(2000)], { type: 'image/jpeg' })
+  const saves: Record<string, (s: AgendaStore, p: string) => Promise<unknown>> = {
+    studio: (s) => s.studios.save({ name: 'Studio in gara', color: '#112233', weekdays: [] }),
+    foto: (s, p) => s.photos.add({ patientId: p, kind: 'intraorale', date: '2026-12-19', image: file(), thumb: file() }),
+    documento: (s) => s.docs.save({ title: 'Polizza', category: 'altro', date: '2026-12-19', file: file() }),
+  }
+  it.each(Object.keys(saves))('V1: %s, altra agenda adottata: nessuna riga illeggibile', async (what) => {
+    const other = await setup()
+    for (let i = 0; i < 6; i++) {
+      const { store } = await freshStore()
+      const engine = createSyncEngine(store, { allowTestKdf: true })
+      const p = await store.patients.save({ firstName: 'Ada', lastName: 'Prova', studioIds: [] })
+      const adopting = engine.adoptRemoteVault(other.cloud.remote())
+      const saving = new Promise((r) => setTimeout(r, i)).then(() => saves[what](store, p.id)).catch(() => undefined)
+      await Promise.all([adopting, saving])
+      await store.vault.unlock(other.passphrase)
+      await expect(store.studios.list()).resolves.toEqual([])
+      await expect(store.photos.byPatient(p.id)).resolves.toEqual([])
+      await expect(store.docs.list()).resolves.toEqual([])
+    }
+  })
+
+  it('V2: "Cancella tutto" durante un salvataggio non lascia dati', async () => {
+    const { store } = await freshStore()
+    const saving = store.studios.save({ name: 'X', color: '#112233', weekdays: [] }).catch(() => undefined)
+    await Promise.all([store.backup.wipe(), saving])
+    expect(await store.db.studios.count()).toBe(0)
+  })
+
+  it('V3: un semplice blocco a metà salvataggio non perde il testo, neanche dopo il cambio frase', async () => {
+    const { store, passphrase } = await freshStore()
+    const p = await store.patients.save({ firstName: 'Ada', lastName: 'Prova', studioIds: [] })
+    await store.vault.changePassphrase(passphrase, 'una frase del tutto nuova')
+    const saving = store.visits.save({ ...VISIT, patientId: p.id, notes: 'ultime parole' } as never)
+    store.vault.lock()
+    const v = await saving
+    await store.vault.unlock('una frase del tutto nuova')
+    expect((await store.visits.get(v.id))!.notes).toBe('ultime parole')
+  })
+})
