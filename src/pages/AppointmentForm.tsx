@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { store } from '../data'
+import { store, vault } from '../data'
 import {
   APPOINTMENT_STATUSES,
   type Appointment,
@@ -10,6 +10,7 @@ import {
   type TreatmentType,
 } from '../data/types'
 import { AppointmentChangedError, appointmentPatch, saveAppointmentEdit } from '../domain/appointments'
+import { newId } from '../data/util'
 import { addMinutes, today } from '../domain/dates'
 import { findOverlaps, fullName, studiosForDate } from '../domain/patients'
 import { Avatar } from '../ui/Avatar'
@@ -20,6 +21,19 @@ import { birthLine, STATUS_LABEL } from '../ui/format'
 import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { NativeDateTime } from '../ui/NativeDateTime'
+
+/**
+ * Il modulo messo da parte mentre si crea un paziente nuovo: con la versione di partenza, così al ritorno
+ * una modifica arrivata da un altro dispositivo si riconosce ancora. Solo in memoria (le note non vanno
+ * nell'indirizzo) e cancellato al blocco.
+ */
+let parked: { token: string; base?: Appointment; form: Partial<Appointment> } | undefined
+vault.onChange(() => {
+  if (!vault.unlocked) parked = undefined
+})
+function unpark(params: URLSearchParams) {
+  return parked && parked.token === params.get('bozza') && params.get('patient') ? parked : undefined
+}
 
 export function AppointmentForm() {
   const { id } = useParams()
@@ -57,7 +71,7 @@ function AppointmentLoader({ id }: { id?: string }) {
     )
   return (
     <Editor
-      key={id ?? params.toString()}
+      key={`${id ?? ''}?${params}`}
       id={id}
       existing={existing}
       studios={studios.filter((s) => !s.archived || s.id === existing?.studioId)}
@@ -82,12 +96,15 @@ function Editor({
   const navigate = useNavigate()
   const toast = useToast()
   const isNew = !id
+  const [token] = useState(newId)
 
   // L'appuntamento com'era all'apertura: si salvano solo i campi cambiati rispetto a questo.
-  const [base, setBase] = useState(existing ?? undefined)
+  const [base, setBase] = useState(() => unpark(params)?.base ?? existing ?? undefined)
   const [form, setForm] = useState<Partial<Appointment>>(() => {
-    // Tornando da "Nuovo paziente" i valori scelti prima arrivano dall'indirizzo.
-    if (existing) return { ...existing, ...returned(params) }
+    // Ritorno da "Nuovo paziente": il modulo com'era, con il paziente appena creato.
+    const back = params.get('patient') ?? undefined
+    const draft = unpark(params)?.form ?? existing
+    if (draft) return back ? { ...draft, patientId: back } : draft
     const date = params.get('date') ?? today()
     const studioId = params.get('studio') ?? studiosForDate(studios, date)[0]?.id ?? studios[0]?.id ?? ''
     const t = treatments[0]
@@ -99,7 +116,6 @@ function Editor({
       treatmentTypeId: t?.id ?? '',
       durationMin: t?.durationMin ?? 45,
       status: 'previsto',
-      ...returned(params),
     }
   })
 
@@ -149,7 +165,9 @@ function Editor({
       return
     await store.appointments.remove(id)
     toast('Appuntamento eliminato')
-    navigate(-1)
+    // Dopo "Nuovo paziente" la pagina prima è ancora questo appuntamento, che non c'è più.
+    if (params.has('bozza')) navigate(`/giorno/${existing?.date ?? today()}`, { replace: true })
+    else navigate(-1)
   })
 
   if (!studios.length || !treatments.length)
@@ -202,8 +220,13 @@ function Editor({
             <PatientPicker
               onPick={(p) => upd({ patientId: p.id })}
               newHref={`/pazienti/nuovo?ritorno=${encodeURIComponent(
-                `/appuntamento/${id ?? 'nuovo'}?date=${form.date}&time=${form.time}&studio=${form.studioId}&tipo=${form.treatmentTypeId}&durata=${form.durationMin}`,
+                id
+                  ? `/appuntamento/${id}?bozza=${token}`
+                  : `/appuntamento/nuovo?date=${form.date}&time=${form.time}&studio=${form.studioId}&bozza=${token}`,
               )}`}
+              onNew={() => {
+                parked = { token, base, form }
+              }}
             />
           )}
         </div>
@@ -355,23 +378,15 @@ function Editor({
   )
 }
 
-/** Valori del modulo che tornano nell'indirizzo dopo aver creato un paziente nuovo. */
-function returned(params: URLSearchParams): Partial<Appointment> {
-  const out: Partial<Appointment> = {}
-  const set = (name: string, key: 'date' | 'time' | 'studioId' | 'patientId' | 'treatmentTypeId') => {
-    const v = params.get(name)
-    if (v) out[key] = v
-  }
-  set('date', 'date')
-  set('time', 'time')
-  set('studio', 'studioId')
-  set('patient', 'patientId')
-  set('tipo', 'treatmentTypeId')
-  if (Number(params.get('durata')) > 0) out.durationMin = Number(params.get('durata'))
-  return out
-}
-
-export function PatientPicker({ onPick, newHref }: { onPick: (p: Patient) => void; newHref: string }) {
+export function PatientPicker({
+  onPick,
+  newHref,
+  onNew,
+}: {
+  onPick: (p: Patient) => void
+  newHref: string
+  onNew?: () => void
+}) {
   const [q, setQ] = useState('')
   const { data: studios } = useQuery(() => store.studios.list({ includeArchived: true }), [])
   const { data: search, error } = useQuery(
@@ -420,7 +435,7 @@ export function PatientPicker({ onPick, newHref }: { onPick: (p: Patient) => voi
         </button>
       ))}
       {q.trim() && results?.length === 0 && <p className="muted">Nessun paziente trovato.</p>}
-      <Link className="btn" to={newHref}>
+      <Link className="btn" to={newHref} onClick={onNew}>
         <Icon name="plus" size={18} /> Nuovo paziente
       </Link>
     </div>

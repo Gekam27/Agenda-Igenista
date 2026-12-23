@@ -14,12 +14,27 @@ import { displayTime, formatLong } from './dates'
 const SLOT = ['date', 'time', 'durationMin', 'studioId'] as const
 const OTHER = ['patientId', 'treatmentTypeId', 'status', 'notes'] as const
 
+const STATUS: Record<Appointment['status'], string> = {
+  previsto: 'previsto',
+  fatto: 'fatto',
+  annullato: 'annullato',
+  non_presentato: 'non presentato',
+}
+
 /** L'appuntamento è cambiato altrove negli stessi campi: si mostra il messaggio e si riparte da `current`. */
 export class AppointmentChangedError extends Error {
   readonly current: Appointment
-  constructor(current: Appointment) {
+  /** `fields` = i campi cambiati sia qui sia altrove: il messaggio mostra il valore dell'altro. */
+  constructor(current: Appointment, fields: readonly (keyof Appointment)[]) {
+    const now: string[] = []
+    if (SLOT.some((k) => fields.includes(k)))
+      now.push(`è ${formatLong(current.date)} alle ${displayTime(current.time)} (${current.durationMin} min)`)
+    if (fields.includes('status')) now.push(`lo stato è “${STATUS[current.status]}”`)
+    if (fields.includes('notes')) now.push(current.notes?.trim() ? `le note sono “${current.notes.trim()}”` : 'le note sono state tolte')
+    if (fields.includes('patientId')) now.push('il paziente è un altro')
+    if (fields.includes('treatmentTypeId')) now.push('il tipo di seduta è un altro')
     super(
-      `Questo appuntamento è stato modificato nel frattempo, forse su un altro dispositivo: ora è ${formatLong(current.date)} alle ${displayTime(current.time)}. Controlla i dati e salva di nuovo per confermare i tuoi.`,
+      `Questo appuntamento è stato modificato nel frattempo, forse su un altro dispositivo. Adesso ${now.join('; ')}. Se salvi di nuovo valgono i dati scritti qui.`,
     )
     this.name = 'AppointmentChangedError'
     this.current = current
@@ -49,7 +64,8 @@ export async function saveAppointmentEdit(
       keys.some((k) => k in patch) &&
       keys.some((k) => (current[k] || undefined) !== (base[k] || undefined)) &&
       keys.some((k) => (current[k] || undefined) !== (patch[k] || undefined))
-    if (clash(SLOT) || OTHER.some((k) => clash([k]))) throw new AppointmentChangedError(current)
+    const fields = [...(clash(SLOT) ? SLOT : []), ...OTHER.filter((k) => clash([k]))]
+    if (fields.length) throw new AppointmentChangedError(current, fields)
     next = { ...current, ...patch }
     if (next.patientId !== current.patientId) {
       const visits = await store.visits.byPatient(current.patientId)

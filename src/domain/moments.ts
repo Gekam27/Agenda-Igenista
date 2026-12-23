@@ -139,7 +139,8 @@ export async function buildMoments(store: DataStore, date: ISODate, max = 4): Pr
     .filter((x) => x.since < from)
     .sort((a, b) => a.since.localeCompare(b.since))[0]
   if (loyal) {
-    const years = ageAt(loyal.since, to)
+    const seen = week.filter((a) => a.patientId === loyal.id).at(-1)!.date
+    const years = ageAt(loyal.since, seen)
     if (years >= 2) {
       const p = await store.patients.get(loyal.id)
       out.push({

@@ -6,7 +6,7 @@ import { PHOTO_KINDS, type Photo, type PhotoKind } from '../data/types'
 import { capitalize, formatDate, formatMonth, formatShort, fromISODate, today } from '../domain/dates'
 import { currentConsent } from '../domain/informativa'
 import { fullName } from '../domain/patients'
-import { lastSession, recallDue, recallMonthsFor } from '../domain/recalls'
+import { lastSession, recallDue, recallMonthsFor, telLink } from '../domain/recalls'
 import { Avatar } from '../ui/Avatar'
 import { PageHeader, Sheet, useToast } from '../ui/Feedback'
 import { STATUS_LABEL } from '../ui/format'
@@ -361,7 +361,7 @@ function RecordView({ id }: { id: string }) {
           <Info
             label="Telefono"
             value={patient.phone}
-            href={patient.phone ? 'tel:' + patient.phone.replace(/\s/g, '') : undefined}
+            href={telLink(patient.phone)}
           />
           <Info
             label="Prossimo richiamo"

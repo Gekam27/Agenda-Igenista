@@ -211,6 +211,7 @@ function RecallCard({
               </div>
             </div>
           )}
+          {p.phone && !tel && <p className="small muted">Il telefono in scheda non si riconosce (forse sono due numeri). <Link to={`/pazienti/${p.id}/modifica`}>Controllalo</Link></p>}
           {!p.phone && <p className="small muted">Nessun telefono in scheda. <Link to={`/pazienti/${p.id}/modifica`}>Aggiungilo</Link></p>}
           <div className="row wrap" style={{ gap: 8 }}>
             {tel && (

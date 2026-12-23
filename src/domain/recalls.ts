@@ -55,17 +55,19 @@ export function recallMonthsFor(p: Patient, s?: Pick<Settings, 'recallMonthsDefa
 
 /**
  * L'ultima seduta fino a `date`. Un appuntamento "fatto" più recente dell'ultima visita vale come
- * seduta: il "prossimo richiamo" scritto in una visita precedente non è più attuale.
+ * seduta: il "prossimo richiamo" scritto prima vale solo se è per un mese successivo a quella seduta.
  * Le visite con data futura (scritte male) non contano.
  */
 export function lastSession(visits: Visit[], appts: Appointment[], date: ISODate): LastSession | undefined {
   const newest = <T extends { date: ISODate }>(xs: T[]) =>
     xs.reduce<T | undefined>((best, x) => (x.date <= date && (!best || x.date > best.date) ? x : best), undefined)
   const visit = newest(visits)
-  const written = new Set(visits.map((v) => v.appointmentId).filter(Boolean))
+  const written = new Set(visits.filter((v) => v.date <= date).map((v) => v.appointmentId).filter(Boolean))
   const appt = newest(appts.filter((a) => a.status === 'fatto' && !written.has(a.id)))
   if (!appt || (visit && visit.date >= appt.date)) return visit
-  return { date: appt.date, treatmentTypeId: appt.treatmentTypeId, studioId: appt.studioId }
+  // Un richiamo scritto per un mese ancora successivo a questa seduta resta valido (es. parodontale ogni 3 mesi).
+  const nextRecall = visit?.nextRecall && visit.nextRecall > appt.date.slice(0, 7) ? visit.nextRecall : undefined
+  return { date: appt.date, nextRecall, treatmentTypeId: appt.treatmentTypeId, studioId: appt.studioId }
 }
 
 function monthsBetween(from: ISODate, to: ISODate): number {
@@ -82,30 +84,45 @@ export function recallState(p: Patient, due: string, hasFuture: boolean): Recall
   return p.recallContact?.due === due ? p.recallContact.status : 'da_contattare'
 }
 
+function byPatient<T extends { patientId: string }>(rows: T[]): Map<string, T[]> {
+  const map = new Map<string, T[]>()
+  for (const r of rows) {
+    const list = map.get(r.patientId)
+    if (list) list.push(r)
+    else map.set(r.patientId, [r])
+  }
+  return map
+}
+
 export async function buildRecallList(
   store: DataStore,
   date: ISODate,
   opts: { studioId?: string } = {},
 ): Promise<RecallItem[]> {
-  const [settings, patients] = await Promise.all([
+  // Una lettura sola per tabella: paziente per paziente, con migliaia di schede, servivano molti secondi.
+  const [settings, patients, allVisits, allAppts] = await Promise.all([
     store.settings.get(),
     store.patients.list({ studioId: opts.studioId }),
+    store.visits.range('0000-00-00', date),
+    store.appointments.range('0000-00-00', '9999-12-31'),
   ])
+  // Dalla più recente, come visits.byPatient.
+  const visitsOf = byPatient(allVisits.reverse())
+  const apptsOf = byPatient(allAppts)
   const month = date.slice(0, 7)
   const horizon = addDays(date, RECALL_LOOKAHEAD_DAYS).slice(0, 7)
-  const out: RecallItem[] = []
-  for (const p of patients) {
-    const appts = await store.appointments.byPatient(p.id)
-    const last = lastSession(await store.visits.byPatient(p.id), appts, date)
-    if (!last) continue
+  const items = patients.map((p): RecallItem | undefined => {
+    const appts = apptsOf.get(p.id) ?? []
+    const last = lastSession(visitsOf.get(p.id) ?? [], appts, date)
+    if (!last) return undefined
     const due = recallDue(p, last, settings)
-    if (due > horizon) continue
+    if (due > horizon) return undefined
     const next = appts
       .filter((a) => a.date >= date && a.status === 'previsto')
       .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))[0]
     // Già prenotato con un appuntamento dopo l'ultima seduta: non serve richiamarlo.
     const state = recallState(p, due, !!next)
-    out.push({
+    return {
       patient: p,
       due,
       overdue: due < month,
@@ -115,10 +132,10 @@ export async function buildRecallList(
       state,
       nextAppointment: next,
       contactedAt: p.recallContact?.due === due ? p.recallContact.at : undefined,
-    })
-  }
+    }
+  })
   const rank: Record<RecallState, number> = { da_contattare: 0, contattato: 1, prenotato: 2 }
-  return out.sort(
+  return items.filter((x) => x !== undefined).sort(
     (a, b) =>
       rank[a.state] - rank[b.state] ||
       a.due.localeCompare(b.due) ||
@@ -143,13 +160,20 @@ export async function setRecallContact(store: DataStore, patientId: string, due:
 
 /**
  * Il primo numero scritto nel campo: "333 1234567 / 02 7654321" sono due numeri, non uno solo.
- * "02/1234567" resta un numero (una parte da sola è troppo corta).
+ * I pezzi si uniscono da sinistra finché non fanno un numero intero: "02/12345678" e
+ * "(02) 12345678" sono un numero solo, con il suo prefisso.
  */
 function firstPhone(phone?: string): string | undefined {
   if (!phone) return undefined
-  const digits = (s: string) => s.replace(/\D/g, '').length
-  const first = phone.split(/[/,;|()\n]|[a-zà-ù]+/i).find((x) => digits(x) >= 8)
-  return first ?? phone
+  const digits = (x: string) => x.replace(/\D/g, '').length
+  // "+41 (0)79…": lo zero tra parentesi non si compone (in Italia, +39, invece sì).
+  const text = phone.replace(/^(\s*(?:\+|00)(?!39)\d{1,3}\s*)\(0\)/, '$1')
+  let out = ''
+  for (const part of text.split(/[/,;|()\n]|\s[-–]\s|[a-zà-ù]+/i)) {
+    out += part.replace(/[^\d+]/g, '')
+    if (digits(out) >= (/^(\+|00)/.test(out) ? 10 : 8)) break
+  }
+  return out || undefined
 }
 
 /** Riempie il modello del messaggio. */
@@ -178,8 +202,8 @@ export function fillRecallMessage(
  * Numeri italiani senza prefisso (cellulari 3xx, fissi 0xx) prendono il 39.
  */
 export function whatsappNumber(phone?: string): string | undefined {
-  if (!phone) return undefined
-  let d = firstPhone(phone)!.trim().replace(/[^\d+]/g, '')
+  let d = firstPhone(phone)
+  if (!d) return undefined
   if (d.startsWith('+')) d = d.slice(1)
   else if (d.startsWith('00')) d = d.slice(2)
   else if (/^[03]\d{5,10}$/.test(d)) d = `39${d}`
@@ -194,6 +218,6 @@ export function whatsappLink(phone: string | undefined, text: string): string | 
 }
 
 export function telLink(phone?: string): string | undefined {
-  const t = firstPhone(phone)?.replace(/[^\d+]/g, '')
+  const t = firstPhone(phone)
   return t && t.replace(/\D/g, '').length <= 15 ? `tel:${t}` : undefined
 }

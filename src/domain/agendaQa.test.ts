@@ -90,6 +90,33 @@ describe('richiami', () => {
     expect(contactedDay(new Date(2026, 11, 14, 23, 30).toISOString())).toBe('2026-12-14')
   })
 
+  it('un richiamo scritto per un mese successivo resta valido dopo una seduta senza note', async () => {
+    const { store, anna, appt } = await scenario()
+    await store.visits.save({ patientId: anna.id, date: '2026-09-01', notes: '', nextRecall: '2026-12' })
+    await appt({ date: '2026-09-08', status: 'fatto' })
+    expect((await buildRecallList(store, '2026-12-14'))[0]?.due).toBe('2026-12')
+  })
+
+  it('una seduta fatta con le note datate per errore nel futuro conta lo stesso', async () => {
+    const { store, anna, appt } = await scenario()
+    await store.visits.save({ patientId: anna.id, date: '2026-05-10', notes: '' })
+    const a = await appt({ date: '2026-12-10', status: 'fatto' })
+    await store.visits.save({ patientId: anna.id, appointmentId: a.id, date: '2062-12-10', notes: '' })
+    expect(await buildRecallList(store, '2026-12-14')).toEqual([])
+  })
+
+  it('il prefisso scritto a parte non si perde e due numeri non si mescolano', () => {
+    for (const [text, want] of [
+      ['02/12345678', '0212345678'], ['06 / 12345678', '0612345678'], ['(02) 12345678', '0212345678'],
+      ['+39 (02) 12345678', '+390212345678'], ['+39 02/12345678', '+390212345678'], ['+41 (0)79 123 45 67', '+41791234567'],
+      ['+39 (0)2 12345678', '+390212345678'], ['02/1234567 - 333/1234567', '021234567'], ['333/1234567 - 02/1234567', '3331234567'],
+      ['333/1234567, 347/7654321', '3331234567'], ['333-1234567', '3331234567'], ['0039 333 1234567', '00393331234567'],
+      ['tel 333 1234567 int 2', '3331234567'], ['333.123.45.67', '3331234567'],
+    ])
+      expect(telLink(text), text).toBe(`tel:${want}`)
+    expect(whatsappNumber('02/12345678')).toBe('390212345678')
+  })
+
   it('due numeri nello stesso campo: si usa il primo, non la fusione dei due', () => {
     expect(whatsappNumber('333 1234567 / 02 7654321')).toBe('393331234567')
     expect(whatsappNumber('333 1234567, 347 7654321')).toBe('393331234567')
@@ -125,6 +152,14 @@ describe('modifica di un appuntamento con più dispositivi', () => {
     await saveAppointmentEdit(store, (err as AppointmentChangedError).current, form)
     const a = await store.appointments.get(base.id)
     expect([a?.date, a?.time]).toEqual(['2026-12-14', '11:00'])
+  })
+
+  it('note cambiate altrove: il messaggio le mostra prima di sostituirle', async () => {
+    const { store, appt } = await scenario()
+    const base = await appt({ notes: 'a' })
+    await store.appointments.save({ ...base, notes: 'arriva in ritardo' })
+    await expect(saveAppointmentEdit(store, base, { ...base, notes: 'b' })).rejects.toThrow('arriva in ritardo')
+    await expect(saveAppointmentEdit(store, base, { ...base, status: 'fatto' })).resolves.toMatchObject({ notes: 'arriva in ritardo' })
   })
 
   it('stessa modifica fatta su due telefoni: nessun avviso', async () => {
@@ -213,9 +248,9 @@ describe('giornale', () => {
 
   it('"Con te da 2 anni" solo se due anni sono passati davvero', async () => {
     const { store, appt } = await scenario()
-    await appt({ date: '2025-12-20', status: 'fatto' })
-    await appt({ date: '2027-01-12', status: 'fatto' })
-    expect((await buildMoments(store, '2027-01-12', 10)).some((m) => m.kind === 'loyal')).toBe(false)
+    await appt({ date: '2024-12-19', status: 'fatto' })
+    await appt({ date: '2026-12-14', status: 'fatto' })
+    expect((await buildMoments(store, '2026-12-14', 10)).some((m) => m.kind === 'loyal')).toBe(false)
   })
 })
 
