@@ -19,8 +19,8 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   projects: [
-    { name: 'telefono-chiaro', testIgnore: /sync\.spec/, use: { ...phone, colorScheme: 'light' } },
-    { name: 'telefono-scuro', testIgnore: /sync\.spec/, use: { ...phone, colorScheme: 'dark' } },
+    { name: 'telefono-chiaro', testIgnore: /sync\.spec|poltrona-trasferimento/, use: { ...phone, colorScheme: 'light' } },
+    { name: 'telefono-scuro', testIgnore: /sync\.spec|poltrona-trasferimento/, use: { ...phone, colorScheme: 'dark' } },
     // build con il cloud configurato verso un Supabase finto (npm run build:e2e-sync)
     {
       name: 'sync',
@@ -31,7 +31,7 @@ export default defineConfig({
     ...(process.env.E2E_IPHONE
       ? [{
           name: 'iphone',
-          testIgnore: /sync\.spec|faceid\.spec|blocco\.spec/,
+          testIgnore: /sync\.spec|faceid\.spec|blocco\.spec|poltrona-trasferimento/,
           // I test del blocco usano orologio finto, ricarica e visibilità simulata: su WebKit
           // Playwright non li riproduce come un iPhone vero. Restano su Chrome; lo sblocco cambierà comunque.
           grepInvert: /frase sbagliata/,

@@ -70,11 +70,20 @@ const headers = (policy: string) => `/*
 
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+
+/pc.html
+  Cache-Control: no-store
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+/pc
+  Cache-Control: no-store
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
 `
 
 export default defineConfig(({ mode }) => (checkEnvironment(mode), {
   base: './',
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
+  // Secondo ingresso: pagina PC per ricevere la nota (In poltrona, Fase 4). Fuori dal service worker.
+  build: { rollupOptions: { input: { main: 'index.html', pc: 'pc.html' } } },
   plugins: [
     react(),
     {
@@ -95,7 +104,8 @@ export default defineConfig(({ mode }) => (checkEnvironment(mode), {
       filename: 'sw.ts',
       registerType: 'autoUpdate',
       injectRegister: false,
-      injectManifest: { globPatterns: ['**/*.{js,css,html,svg,png,woff2}'] },
+      // pc.html e i suoi file non vanno nella cache del service worker (pagina senza stato, sempre dalla rete).
+      injectManifest: { globPatterns: ['**/*.{js,css,html,svg,png,woff2}'], globIgnores: ['pc.html', 'assets/pc-*'] },
       manifest: {
         name: appName(mode),
         short_name: mode === 'prova' ? 'Agenda PROVA' : 'Agenda',
@@ -114,6 +124,17 @@ export default defineConfig(({ mode }) => (checkEnvironment(mode), {
       },
       devOptions: { enabled: false },
     }),
+    {
+      // Pagina PC (In poltrona, Fase 4): niente manifest (VitePWA lo aggiunge a ogni pagina HTML). Dopo VitePWA.
+      name: 'agenda-pc-isolata',
+      apply: 'build',
+      enforce: 'post',
+      transformIndexHtml: {
+        order: 'post',
+        handler: (html: string, ctx: { filename: string }) =>
+          /(^|[\\/])pc\.html$/.test(ctx.filename) ? html.replace(/\s*<link rel="manifest"[^>]*>/g, '') : html,
+      },
+    },
   ],
   test: {
     environment: 'jsdom',
