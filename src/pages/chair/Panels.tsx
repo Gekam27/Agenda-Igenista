@@ -5,6 +5,7 @@ import type { UnfinishedSession } from '../../domain/chair/manager'
 import { displayTime, formatDate, today } from '../../domain/dates'
 import { fullName } from '../../domain/patients'
 import { useQuery } from '../../ui/hooks'
+import { chairPath } from '../../ui/chairPath'
 import type { ChairTools } from './service'
 import { errorText, seatPath } from './text'
 
@@ -96,7 +97,7 @@ export function ResumeOthers({ list, go, fresh }: { list: UnfinishedSession[]; g
       {list.map((u) => {
         const v = visits?.get(u.visitId)
         return (
-          <button type="button" key={u.visitId} onClick={() => go(seatPath(u.patientId, u.visitId, v?.appointmentId))}>
+          <button type="button" key={u.visitId} onClick={() => go(seatPath(u.patientId, u.visitId))}>
             Riprendi {v ? formatDate(v.date) : 'seduta'} · {count(u.segmentCount)}{age(u)}
           </button>
         )
@@ -158,7 +159,7 @@ export function ChangePatient({ tools, current, go }: {
       <small>Gli appunti di questa seduta restano salvati.</small>
       <h3>Agenda di oggi</h3>
       {appts.map((a) => (
-        <button type="button" className="sc-option" key={a.id} onClick={() => go(seatPath(a.patientId, '', a.id))}>
+        <button type="button" className="sc-option" key={a.id} onClick={() => go(chairPath(a))}>
           <span>
             {displayTime(a.time)} · {name(a.patientId)}
             <small>{data.studios.get(a.studioId) ?? ''}</small>
@@ -171,7 +172,7 @@ export function ChangePatient({ tools, current, go }: {
         const v = data.visits.get(u.visitId)
         return (
           <div key={u.visitId} className="sc-line">
-            <button type="button" className="sc-option" onClick={() => go(seatPath(u.patientId, u.visitId, v?.appointmentId))}>
+            <button type="button" className="sc-option" onClick={() => go(seatPath(u.patientId, u.visitId))}>
               <span>
                 {name(u.patientId)}
                 <small>{v ? `${formatDate(v.date)} · ` : ''}{count(u.segmentCount)}{age(u)}</small>

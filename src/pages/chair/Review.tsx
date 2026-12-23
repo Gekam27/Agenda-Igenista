@@ -8,6 +8,7 @@ import { findSegment, segmentUsedServer, type ChairSession } from '../../domain/
 import { Icon } from '../../ui/Icon'
 import { Documents } from './Documents'
 import { contradicting, fieldLabel, fieldText, isInterrupted, isNegative, itemIssues, itemLabels, itemsToCheck, notesFromElsewhere, proposalKey, staleConfirmations } from './review'
+import { unsavedTexts } from './service'
 import { SeatSheet } from './Sheet'
 import { clockTime, errorText } from './text'
 
@@ -104,8 +105,59 @@ export function Review({ composer, session, visit, status, inVisit, confirmSegme
   )
 
   useEffect(() => {
-    void run(() => composer.compose(ref))
+    void run(async () => {
+      // Un dato confermato prima di uscire dalla revisione può essere cambiato nel diario: serve il confronto.
+      last.current ??= await composer.current(ref)
+      return composer.compose(ref)
+    })
   }, [run, composer, ref, session])
+
+  // Il testo in correzione entra nella bozza (annullabile) se l'app va in background, si blocca o si torna al diario.
+  const typing = useRef(editing)
+  useLayoutEffect(() => {
+    typing.current = editing
+  }, [editing])
+  const commitEdit = useCallback(async (): Promise<ChairDraft | undefined> => {
+    const e = typing.current
+    const head = last.current
+    const text = e?.text.trim()
+    if (!e || !head || !text) return undefined
+    if (e.id === '') {
+      const d = await composer.draft.addItem(ref, head.id, { section: e.section, text })
+      // Un secondo salvataggio corregge questa voce, non ne aggiunge un'altra.
+      const id = d.items.find((i) => !head.items.some((x) => x.id === i.id))!.id
+      typing.current = { ...e, id }
+      if (alive.current) {
+        setEditing((now) => now && { ...now, id })
+        setSelected(id)
+      }
+      return d
+    }
+    const before = head.items.find((i) => i.id === e.id)
+    if (!before) return undefined
+    let d = head
+    if (text !== itemLine(before)) d = await composer.draft.editItem(ref, d.id, e.id, text)
+    if (e.section !== before.section) d = await composer.draft.moveItem(ref, d.id, e.id, e.section)
+    return d
+  }, [composer, ref])
+  useEffect(() => {
+    const safe = (leaving: boolean) => {
+      const text = typing.current?.text.trim()
+      if (!text) return
+      void run(commitEdit).then((ok) => {
+        if (!ok && leaving) unsavedTexts.add({ id: crypto.randomUUID(), ...ref, text, visibility: 'clinico', code: 'errore-salvataggio' })
+      })
+    }
+    const hidden = () => document.visibilityState === 'hidden' && safe(false)
+    const hide = () => safe(false)
+    document.addEventListener('visibilitychange', hidden)
+    window.addEventListener('pagehide', hide)
+    return () => {
+      document.removeEventListener('visibilitychange', hidden)
+      window.removeEventListener('pagehide', hide)
+      safe(true)
+    }
+  }, [run, commitEdit, ref])
 
   const labels = useMemo(() => (draft ? itemLabels(draft) : new Map<string, string>()), [draft])
   const items = useMemo(
@@ -213,19 +265,10 @@ export function Review({ composer, session, visit, status, inVisit, confirmSegme
     setSelected(i.id)
     setEditing({ id: i.id, text: itemLine(i), section: i.section as ClinicalSection })
   }
-  const saveEdit = () => {
-    const e = editing!
-    void run(async () => {
-      if (e.id === '') return composer.draft.addItem(ref, draft.id, { section: e.section, text: e.text.trim() })
-      const before = draft.items.find((i) => i.id === e.id)!
-      let d = draft
-      if (e.text.trim() !== itemLine(before)) d = await composer.draft.editItem(ref, d.id, e.id, e.text.trim())
-      if (e.section !== before.section) d = await composer.draft.moveItem(ref, d.id, e.id, e.section)
-      return d
-    }).then((ok) => {
+  const saveEdit = () =>
+    void run(commitEdit).then((ok) => {
       if (ok && alive.current) setEditing(undefined)
     })
-  }
 
   const editor = editing && (
     <form

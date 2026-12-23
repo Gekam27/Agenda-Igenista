@@ -1,4 +1,3 @@
-import type { Appointment } from '../../data/types'
 import { chairPath } from '../../ui/chairPath'
 
 /** Messaggi per l'igienista, scelti dal codice stabile dei motori (i `message` dei motori sono tecnici). */
@@ -32,9 +31,26 @@ export function keptInMemory(e: unknown): boolean {
   return code === 'spazio-insufficiente' || code === 'errore-salvataggio'
 }
 
-/** Indirizzo di una seduta già iniziata: dall'appuntamento, se c'è, altrimenti dalla visita. */
-export function seatPath(patientId: string, visitId: string, appointmentId?: Appointment['id']): string {
-  return appointmentId ? chairPath({ id: appointmentId, patientId }) : `${chairPath(patientId)}?visita=${encodeURIComponent(visitId)}`
+/** Indirizzo di una seduta già iniziata. Dalla visita: l'appuntamento può essere stato spostato o cancellato. */
+export function seatPath(patientId: string, visitId: string): string {
+  return `${chairPath(patientId)}?visita=${encodeURIComponent(visitId)}`
+}
+
+/**
+ * Esegue tutti i comandi anche se uno resta solo in memoria (il motore lo ritenta): fermarsi al primo perderebbe i
+ * successivi senza dirlo. Alla fine rilancia quell'errore; ogni altro errore interrompe subito.
+ */
+export async function runAll(steps: (() => Promise<unknown>)[]): Promise<void> {
+  let kept: unknown
+  for (const step of steps) {
+    try {
+      await step()
+    } catch (e) {
+      if (!keptInMemory(e)) throw e
+      kept = e
+    }
+  }
+  if (kept) throw kept
 }
 
 export function clockTime(ms: number): string {

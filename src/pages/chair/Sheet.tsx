@@ -9,6 +9,8 @@ export function SeatSheet({ title, close, children }: { title: string; close: ()
     const before = document.activeElement
     if (typeof el.showModal === 'function') el.showModal()
     else el.setAttribute('open', '')
+    // showModal mette il fuoco sul primo pulsante (Chiudi): il campo da scrivere viene prima.
+    el.querySelector<HTMLElement>('[data-autofocus]')?.focus()
     return () => {
       if (typeof el.close === 'function') el.close()
       if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true })

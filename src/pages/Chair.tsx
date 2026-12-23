@@ -33,7 +33,7 @@ import { diaryFlags, notesFromElsewhere } from './chair/review'
 import { Review } from './chair/Review'
 import { deliver, openChair, unsavedTexts, type ChairTools } from './chair/service'
 import { SeatSheet } from './chair/Sheet'
-import { clockTime, errorText, keptInMemory } from './chair/text'
+import { clockTime, errorText, keptInMemory, runAll } from './chair/text'
 import './chair/chair.css'
 
 const ACK_KEY = 'dettatura-locale-avviso-letto'
@@ -110,6 +110,8 @@ export function Chair() {
     const own = appt?.patientId === patientId ? appt : undefined
     const wanted = apptId ? await store.visits.byAppointment(apptId) : visitParam ? await store.visits.get(visitParam) : undefined
     const visit = wanted?.patientId === patientId ? wanted : undefined
+    const byVisit = !apptId && visit?.appointmentId ? await store.appointments.get(visit.appointmentId) : undefined
+    const linked = byVisit?.patientId === patientId ? byVisit : undefined
     const session = visit ? await m.get(visit.id) : undefined
     const open = apptId || visitParam ? [] : (await m.unfinished()).filter((u) => u.patientId === patientId && u.segmentCount)
     const date = visit?.date ?? own?.date ?? today()
@@ -124,7 +126,7 @@ export function Chair() {
       visit,
       session: session?.patientId === patientId ? session : undefined,
       open,
-      appt: own,
+      appt: own ?? linked,
       date,
       last: before[0],
       lastPerio: before.find((v) => hasPerioData(v.perio)),
@@ -160,7 +162,7 @@ export function Chair() {
   const seat = keyOf({ patientId, apptId, visitParam })
   // Cambiando paziente `data` è ancora quello di prima finché la lettura non finisce: mai mostrarlo o scriverci.
   if (!data || keyOf(data.key) !== seat) return <main className="seat" aria-busy="true" />
-  if (!data.patient || (apptId && !data.appt)) {
+  if (!data.patient || (apptId && !data.appt && !data.visit)) {
     return (
       <main className="seat">
         <div className="sc-wrap">
@@ -421,8 +423,16 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
   const currentChart = chart ? chart.now : visit?.perio
 
   // ------------------------------------------------------------------ dettatura
+  const deliveries = useRef<Promise<unknown>>(Promise.resolve())
   const dict = useDictation(
-    useCallback((_text: string, result: DictationResult) => deliver(tools, ready, result), [tools, ready]),
+    useCallback(
+      (_text: string, result: DictationResult) => {
+        const done = deliver(tools, ready, result)
+        deliveries.current = Promise.all([deliveries.current, done]).catch(() => undefined)
+        return done
+      },
+      [tools, ready],
+    ),
     useCallback(() => m.beginDictationSync(seat.current.visitId, seat.current.patientId), [m]),
   )
   const active = dict.state === 'preparazione' || dict.state === 'ascolto' || dict.state === 'in-pausa'
@@ -442,7 +452,8 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
     return undefined
   })
   const [compose, setCompose] = useState<ComposeTarget>()
-  const [leftover, setLeftover] = useState<{ text: string; visibility: Visibility }>()
+  // Testi chiusi senza salvare, riproposti la prossima volta: uno per destinazione, mai mescolati.
+  const [leftover, setLeftover] = useState<Partial<Record<Visibility, string>>>({})
   const cancelCompose = useRef<() => string>(() => '')
   const [lost, setLost] = useState<string>()
   const [templates, setTemplates] = useState(settings.chairTemplates ?? DEFAULT_CHAIR_TEMPLATES)
@@ -471,14 +482,14 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
 
   const openCompose = (t: Partial<ComposeTarget> = {}) => {
     setMenu(undefined)
-    const visibility = t.segment?.visibility ?? t.visibility ?? leftover?.visibility ?? 'clinico'
-    const text = t.segment || (leftover && leftover.visibility !== visibility) ? undefined : leftover?.text
+    const visibility = t.segment?.visibility ?? t.visibility ?? 'clinico'
+    const text = t.segment ? undefined : leftover[visibility]
     // Il campo deve esistere e avere il focus dentro il tocco, perché iOS apra la tastiera.
     flushSync(() => setCompose({ ...t, visibility, text }))
   }
   const closeCompose = () => {
     const text = cancelCompose.current()
-    if (!compose?.segment) setLeftover(text ? { text, visibility: compose?.visibility ?? 'clinico' } : undefined)
+    if (compose && !compose.segment) setLeftover({ ...leftover, [compose.visibility]: text })
     setCompose(undefined)
   }
   const added = () => {
@@ -507,14 +518,21 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
     else if (next === 'keyboard') openCompose({ hint: KEYBOARD_HINT })
     else setMenu(next)
   }
+  /** Sospende l'ascolto. Se il microfono sta ancora partendo si ferma, o si accenderebbe senza nessuno che parla. */
+  const suspend = () => void (dict.state === 'preparazione' ? dict.stop() : dict.pause())
   const interruptPress = () => {
     const p = press.current
     press.current = undefined
-    if (p?.started) void dict.pause()
+    if (p?.started) suspend()
   }
 
-  const pauseSeat = async () => {
+  /** Ferma la voce e aspetta che anche l'ultima frase sia un appunto. */
+  const hush = async () => {
     await dict.stop()
+    await deliveries.current
+  }
+  const pauseSeat = async () => {
+    await hush()
     await savePerio().catch(() => undefined)
     if (session) await act((r) => m.pause(r))
   }
@@ -525,7 +543,7 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
   /** Esce solo quando tutto è su disco; altrimenti resta sulla pagina con l'avviso. */
   const [stuck, setStuck] = useState(false)
   const leave = async (to?: string) => {
-    await dict.stop()
+    await hush()
     try {
       await writes.current
       await savePerio()
@@ -535,24 +553,29 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
         if (failed.some((f) => f.visitId === seat.current.visitId)) throw failed[0]
       }
     } catch (e) {
-      setMenu(undefined)
       setStuck(true)
       setNotice(errorText(e))
+      setMenu('exit')
       return
     }
     go(to)
   }
   const finish = async (close: boolean) => {
-    await dict.stop()
+    await hush()
     try {
       await savePerio()
-      await ready()
-      if (close && clinical.length) {
-        // La nota può essere cambiata un attimo fa in revisione: si chiude solo se è quella approvata.
+      await starting.current
+      // Riletti adesso: l'ultima frase può essere arrivata mentre la dettatura si fermava.
+      const now = await m.get(seat.current.visitId)
+      const notes = now ? activeSegments(now) : []
+      if (unsavedTexts.get().some((t) => t.visitId === seat.current.visitId)) throw Object.assign(new Error('testo'), { code: 'errore-salvataggio' })
+      if (notes.some(isClinical)) {
         const s = await tools.composer.approvalStatus(seat.current)
-        close = s.state === 'approvata' && !s.draftChanged
+        close &&= s.state === 'approvata' && !s.draftChanged
       }
-      await act((r) => (close ? m.close(r) : m.pause(r)))
+      // Senza appunti non c'è niente da chiudere: la seduta deve potersi ancora scrivere.
+      if (notes.length && now?.status !== 'chiusa') await act((r) => (close ? m.close(r) : m.pause(r)))
+      else close = true
       if (appt) await store.appointments.setStatus(appt.id, 'fatto')
     } catch (e) {
       setMenu(undefined)
@@ -563,9 +586,17 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
     go()
   }
   const tryExit = () => {
-    if (active) void dict.pause()
+    if (active) suspend()
     setView('diary')
-    if (closed || (!active && !segments.length && !rejected.length)) void leave()
+    let left = rejected.length
+    for (const visibility of ['clinico', 'personale'] as const) {
+      if (!leftover[visibility]) continue
+      unsavedTexts.add({ id: crypto.randomUUID(), ...seat.current, text: leftover[visibility], visibility, code: 'errore-salvataggio' })
+      left += 1
+    }
+    setLeftover({})
+    if (left || stuck) setMenu('exit')
+    else if (closed || (!active && !segments.length)) void leave()
     else setMenu('exit')
   }
 
@@ -713,7 +744,7 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
             done={() => {
               setCompose(undefined)
               if (!compose.segment) {
-                setLeftover(undefined)
+                setLeftover({ ...leftover, [compose.visibility]: '' })
                 added()
               }
             }}
@@ -801,13 +832,16 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
           )}
           {menu === 'exit' && (
             <>
+              {notice && <p className="sc-warn" role="alert">{notice}</p>}
               <p>
-                {clinical.length && !canClose
+                {rejected.length
+                  ? 'C’è un testo non salvato. Torna al diario e scegli se salvarlo o scartarlo.'
+                  : clinical.length && !canClose
                   ? 'Gli appunti sono al sicuro su questo dispositivo, ma non sono ancora in cartella: ci entrano quando approvi la nota.'
                   : 'Tutto ciò che hai registrato è salvato.'}
               </p>
               <button type="button" className="sc-main" onClick={() => setMenu(undefined)}>Continua seduta</button>
-              {canClose ? (
+              {rejected.length || closed ? null : canClose ? (
                 <button type="button" onClick={() => void finish(true)}>Fine seduta</button>
               ) : (
                 <button type="button" onClick={() => void finish(false)}>Fine seduta, rivedo la nota dopo</button>
@@ -817,15 +851,15 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
                 onClick={() =>
                   quiet(
                     (async () => {
-                      if (segments.length) await pauseSeat()
+                      if (segments.length && !closed) await pauseSeat()
                       await leave()
                     })(),
                   )
                 }
               >
-                {segments.length ? 'Conserva in pausa' : 'Esci'}
+                {segments.length && !closed ? 'Conserva in pausa' : 'Esci'}
               </button>
-              {segments.length > 0 && <button type="button" className="sc-delete" onClick={() => setMenu('discard')}>Scarta ed esci</button>}
+              {segments.length > 0 && !closed && <button type="button" className="sc-delete" onClick={() => setMenu('discard')}>Scarta ed esci</button>}
               {stuck && <button type="button" onClick={() => go()}>Esci lo stesso, riprovo dopo</button>}
             </>
           )}
@@ -899,9 +933,7 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
                   const f = new FormData(e.currentTarget)
                   const values = ['Placca', 'Sanguinamento'].filter((k) => f.get(k) !== '').map((k) => `${k} ${Number(f.get(k))}%`)
                   if (!values.length) return
-                  quiet(act(async (r) => {
-                    for (const text of values) await m.segments.add(r, { text, source: 'tastiera' })
-                  }))
+                  quiet(act((r) => runAll(values.map((text) => () => m.segments.add(r, { text, source: 'tastiera' })))))
                   added()
                 }}
               >
@@ -958,9 +990,7 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
               <button type="button" className="sc-main" onClick={() => {
                 const lines = elsewhere
                 setMenu(undefined)
-                quiet(act(async (r) => {
-                  for (const text of lines) await m.segments.add(r, { text, source: 'tastiera' })
-                }))
+                quiet(act((r) => runAll(lines.map((text) => () => m.segments.add(r, { text, source: 'tastiera' })))))
               }}>
                 Aggiungi agli appunti
               </button>
@@ -1242,7 +1272,8 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
                         }
                         const b = e.currentTarget.getBoundingClientRect()
                         const outside = e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom
-                        void (outside ? dict.pause() : dict.stop())
+                        if (outside) suspend()
+                        else void dict.stop()
                       }}
                       onClick={(e) => {
                         if (!hold || !e.detail) talk() // da tastiera resta avvio/arresto

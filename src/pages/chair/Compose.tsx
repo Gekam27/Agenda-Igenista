@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ChairSegment } from '../../domain/chair/session'
 import type { Visibility } from '../../domain/chair/types'
-import { clockTime, errorText, keptInMemory } from './text'
+import { clockTime, errorText, keptInMemory, runAll } from './text'
 
 /** Salvataggio di sicurezza mentre si scrive: ben prima del blocco per inattività (20 minuti). */
 const IDLE_SAVE_MS = 30_000
@@ -69,11 +69,10 @@ export function Compose({ target, who, actions, done, cancelRef, removed }: {
         if (!c.exists) await actions.add(c.id, next.text, next.visibility)
         else {
           // Il testo personale non diventa mai clinico, nemmeno per un attimo: prima si chiude, per ultimo si apre.
-          const visible = next.visibility !== c.saved.visibility
-          if (visible && next.visibility === 'personale') await actions.setVisibility(c.id, 'personale')
+          const flip = next.visibility !== c.saved.visibility && (() => actions.setVisibility(c.id, next.visibility))
           // Salvare un appunto interrotto senza cambiarlo vale come conferma (regola del motore).
-          if (next.text !== c.saved.text || confirm) await actions.update(c.id, next.text)
-          if (visible && next.visibility === 'clinico') await actions.setVisibility(c.id, 'clinico')
+          const text = (next.text !== c.saved.text || confirm) && (() => actions.update(c.id, next.text))
+          await runAll((next.visibility === 'personale' ? [flip, text] : [text, flip]).filter((f) => !!f))
         }
       } catch (e) {
         if (keptInMemory(e)) {
@@ -132,8 +131,9 @@ export function Compose({ target, who, actions, done, cancelRef, removed }: {
           if (c.exists) await actions.remove(c.id)
           return
         }
-        if (c.saved.text !== segment.text) await actions.update(c.id, segment.text)
-        if (c.saved.visibility !== segment.visibility) await actions.setVisibility(c.id, segment.visibility)
+        const flip = c.saved.visibility !== segment.visibility && (() => actions.setVisibility(c.id, segment.visibility))
+        const text = c.saved.text !== segment.text && (() => actions.update(c.id, segment.text))
+        await runAll((segment.visibility === 'personale' ? [flip, text] : [text, flip]).filter((f) => !!f))
       }).catch(() => undefined)
       return segment ? '' : c.now.text.trim()
     }
@@ -184,6 +184,7 @@ export function Compose({ target, who, actions, done, cancelRef, removed }: {
         Appunto
         <textarea
           ref={area}
+          data-autofocus
           rows={quick ? 3 : 4}
           value={text}
           onChange={(e) => setText(e.target.value)}
