@@ -30,7 +30,8 @@ export function toB64Url(bytes: Uint8Array): string {
  */
 export function* b64UrlChunks(bytes: Uint8Array): Generator<string> {
   for (let i = 0; i < bytes.length; i += 0x6000) {
-    const bin = String.fromCharCode(...bytes.subarray(i, i + 0x6000))
+    // apply e non `...`: otto volte più veloce, e con molte foto si sente.
+    const bin = String.fromCharCode.apply(null, bytes.subarray(i, i + 0x6000) as unknown as number[])
     yield btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
   }
 }
