@@ -31,5 +31,5 @@ telefoni con la versione vecchia resterebbero fermati, ma senza perdere dati.
 - Un rifiuto consuma comunque un numero di `rev` (buchi innocui).
 
 ## Per Mario
-La migrazione `0014` va eseguita a mano nel SQL Editor dopo l'unione. È solo un'aggiunta e oggi non
+La migrazione `0014`, come tutte, la applica la pipeline (`docs/database/PIPELINE.md`), mai il SQL Editor. È solo un'aggiunta e oggi non
 ferma nessuno (minimo = 1).

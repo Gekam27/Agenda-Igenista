@@ -94,7 +94,7 @@ giornale di oggi è pronto»: nessun nome, nessun orario di appuntamento.
 1. **Chiavi VAPID** (servono a firmare le notifiche). Su un computer con Node:
    `npx web-push generate-vapid-keys`. Escono una *Public Key* e una *Private Key*.
    La privata non va mai nel repo né in chat.
-2. **SQL Editor** › esegui `migrations/0005_notifica_mattino.sql`.
+2. La `0005_notifica_mattino.sql` la applica GitHub (progetto nuovo: **SQL Editor**).
 3. **Edge Functions › Deploy a new function › Via editor**: nome
    `giornale-mattino`, incolla il contenuto di `functions/giornale-mattino/index.ts`,
    pubblica. Poi nei dettagli della funzione spegni **Verify JWT** (l'accesso è
@@ -109,7 +109,7 @@ giornale di oggi è pronto»: nessun nome, nessun orario di appuntamento.
    select vault.create_secret('https://<progetto>.supabase.co', 'agenda_url');
    select vault.create_secret('<lo stesso CRON_SECRET del passo 4>', 'agenda_cron_secret');
    ```
-6. **SQL Editor** › esegui `migrations/0006_cron_mattino.sql`: ogni 5 minuti
+6. Attiva la `0006_cron_mattino.sql` (come: `docs/database/PIPELINE.md`; progetto nuovo: **SQL Editor**): ogni 5 minuti
    il database sveglia la funzione, che manda la notifica a chi tocca.
 7. Nel repo, in `.env.production`, aggiungi `VITE_VAPID_PUBLIC_KEY=<chiave pubblica>`
    (è pubblica per natura) e fai ripartire la pubblicazione dell'app.

@@ -2,10 +2,10 @@
 // (il nome non è *.test.mjs perché le prove dell'app, con vitest, non devono raccoglierle)
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { candidate, classifica, conteggiCalati, connessione, controllaFile, controllaSql, controlloPrima, istruzioni, piano, ripulisci, stessaLista, toccaDati, varianti } from './logica.mjs'
+import { ambienteProtetto, avvisi, candidate, classifica, connessione, controllaFile, controllaSql, controllaVerifica, controlloPrima, controlloStato, errorePubblico, istruzioni, piano, righeCalate, ripulisci, stessaLista, toccaDati, varianti } from './logica.mjs'
 
 const config = { primaControllata: '0003', rinviate: { '0002': 'x' }, numeriRiservati: { '0005': 'x' }, fuoriOrdine: ['0005'], maiApplicate: {} }
-const ok = (file, extra = {}) => controllaFile({ file, base: null, verifiche: [], config, ...extra })
+const ok = (file, extra = {}) => controllaFile({ file, base: null, verifiche: {}, config, ...extra })
 const catena = { '0001_a.sql': 'select 1', '0002_b.sql': 'select 1', '0003_c.sql': 'create table t(i int);' }
 
 test('istruzioni: commenti, stringhe e corpi non sono comandi', () => {
@@ -21,13 +21,17 @@ test('istruzioni: commenti, stringhe e corpi non sono comandi', () => {
 test('SQL vietato e distruttivo', () => {
   for (const s of ['begin; select 1; commit;', 'ROLLBACK', 'create index concurrently i on t(a)', 'vacuum t', 'alter system set a = 1', 'set role anon', 'copy t from stdin', '\\i altro.sql', 'delete from supabase_migrations.schema_migrations', 'create /* x */ index /* y */ concurrently i on t(a)', '', '-- solo commento'])
     assert.ok(controllaSql(s).length, s)
-  const distruttive = ['drop table a', 'DROP  TABLE if exists a', 'drop schema a cascade', 'truncate a', 'delete from a', 'alter table a drop column b', 'alter table a drop b', 'alter table a add c int, drop if exists b', 'alter table a alter column b type text', 'alter table a alter b set data type text', 'alter table a rename to b', 'alter table a disable row level security', 'do $$ begin drop table a; end $$', 'drop function f() cascade']
+  const distruttive = ['drop table a', 'DROP  TABLE if exists a', 'drop schema a cascade', 'truncate a', 'delete from a', 'alter table a drop column b', 'alter table a drop b', 'alter table a add c int, drop if exists b', 'alter table a alter column b type text', 'alter table a alter b set data type text', 'alter table a rename to b', 'with x as (delete from a returning *) insert into b select * from x', 'merge into a using b on true when matched then delete', 'drop owned by postgres', 'do $$ begin if true then drop table a; end if; end $$', "do $$ begin execute 'drop table a'; end $$", 'do $$ begin drop table a; end $$', 'drop function f() cascade']
   for (const s of distruttive) {
     assert.ok(controllaSql(s).length, s)
     assert.deepEqual(controllaSql(`-- DISTRUTTIVA: colonna mai usata, copia fatta\n${s}`), [], s)
     assert.ok(controllaSql(`-- DISTRUTTIVA:\n${s}`).length, `senza motivo: ${s}`)
   }
-  for (const s of ['alter table a drop constraint if exists c', 'alter table a alter b drop default', 'drop policy if exists p on a', 'create function f() returns void language plpgsql as $$ begin delete from a; truncate b; end $$', 'set local lock_timeout = 1', "comment on table a is 'drop table a; begin;'", 'alter table a enable row level security'])
+  for (const s of ['alter table a disable row level security', 'alter table a no force row level security', 'alter role anon bypassrls', 'grant select on a to anon', 'grant select (x) on table a to authenticated, public', 'grant all on all tables in schema public to anon', 'grant service_role to anon', 'drop policy if exists p on a', 'drop policy p on a; create policy q on a using (true)', 'do $$ begin alter table a disable row level security; end $$']) {
+    assert.match(controllaSql(s).join(), /SICUREZZA/, s)
+    assert.deepEqual(controllaSql(`-- SICUREZZA: tabella pubblica di proposito\n${s}`), [], s)
+  }
+  for (const s of ['grant execute on function f() to anon', 'revoke truncate on a from anon', 'drop policy if exists p on public.a; create policy p on a using (true)', 'grant select on a to authenticated', 'create policy p on a for delete to authenticated using (true)', "do $$ begin execute 'select cron.schedule(''x'', ''* * * * *'', ''delete from a'')'; end $$", 'alter table a drop constraint if exists c', 'alter table a alter b drop default', 'create function f() returns void language plpgsql as $$ begin delete from a; truncate b; end $$', 'set local lock_timeout = 1', "comment on table a is 'drop table a; begin;'", 'alter table a enable row level security'])
     assert.deepEqual(controllaSql(s), [], s)
 })
 
@@ -51,7 +55,8 @@ test('file: nomi, numeri, modifiche a quelli già su main', () => {
   assert.deepEqual(ok({ ...sei, '0005_e.sql': 'create table e(i int)' }, { base: sei, numeriBase: ['0006'] }), [])
   assert.match(ok(sei, { ...base, numeriBase: ['0003', '0007'] }).join(), /più basso/)
   assert.match(ok({ ...catena, '0004_d.sql': 'insert into t values (1)' }).join(), /verifiche\/0004/)
-  assert.deepEqual(ok({ ...catena, '0004_d.sql': 'insert into t values (1)' }, { verifiche: ['0004'] }), [])
+  assert.deepEqual(ok({ ...catena, '0004_d.sql': 'insert into t values (1)' }, { verifiche: { '0004': 'select 1' } }), [])
+  assert.match(ok({ ...catena, '0004_d.sql': 'insert into t values (1)' }, { verifiche: { '0004': '-- niente' } }).join(), /è vuota/)
 })
 
 const S0 = {}, S1 = { a: '1' }, S2 = { a: '1', b: '1' }, S3 = { a: '2', b: '1' }
@@ -64,7 +69,7 @@ test('riconciliazione: chi è presente, superato, assente, parziale', () => {
   assert.deepEqual(stati(S0), ['assente', 'assente', 'vuota', 'assente'])
   assert.deepEqual(stati({ a: 'x', b: '1' }), ['assente', 'presente', 'vuota', 'assente'])
   const due = [{ file: '0001_a.sql', prima: {}, dopo: { a: '1', b: '1' } }]
-  assert.deepEqual(classifica(due, { a: '1' })[0], { file: '0001_a.sql', stato: 'parziale', mancanti: ['b'] })
+  assert.deepEqual(classifica(due, { a: '1' })[0], { file: '0001_a.sql', stato: 'parziale', mancanti: ['b'], delta: ['a', 'b'] })
   assert.deepEqual(candidate(classifica(passi, S3), () => true).V, ['0001_a.sql', '0002_b.sql', '0003_v.sql', '0004_c.sql'])
   assert.deepEqual(candidate(classifica(passi, S3), () => false).V, ['0001_a.sql', '0002_b.sql', '0004_c.sql'])
   assert.deepEqual(candidate(classifica(passi, S2), () => true).V, ['0001_a.sql', '0002_b.sql'], 'una vuota dopo l’ultima presente non si dà per fatta')
@@ -77,9 +82,8 @@ test('piano: storico, rinviate, fuori ordine', () => {
   assert.match(p([]).blocco, /riconciliazione/)
   assert.deepEqual(p([], false).P, f.filter((x) => x !== '0002_b.sql'))
   assert.match(p(h('0001', '0099')).blocco, /0099/)
-  assert.equal(piano({ file: f, storico: h('0001'), tabelleEsistono: true, config: { ...config, maiApplicate: { '0001': 'x' } } }).daVerificare, true)
   assert.match(p([{ version: '0001', name: 'altro' }]).blocco, /altro/)
-  assert.deepEqual(p(h('0001', '0003')), { H: ['0001_a.sql', '0003_c.sql'], P: ['0004_d.sql', '0005_e.sql', '0006_f.sql'], rinviate: ['0002_b.sql'], includeAll: false, daVerificare: false })
+  assert.deepEqual(p(h('0001', '0003')), { H: ['0001_a.sql', '0003_c.sql'], P: ['0004_d.sql', '0005_e.sql', '0006_f.sql'], rinviate: ['0002_b.sql'], includeAll: false })
   assert.deepEqual(p(h('0001', '0002', '0003')).rinviate, [])
   assert.equal(p(h('0001', '0003', '0004', '0006')).includeAll, true)
   assert.match(p(h('0001', '0004')).blocco, /fuori ordine.*0003/)
@@ -88,16 +92,45 @@ test('piano: storico, rinviate, fuori ordine', () => {
 test('prima di applicare: cambi a mano, oggetti già presenti, estranei', () => {
   const v = { z: '0' }, H = { z: '0', 'tabella:public.a': '1' }, HP = { ...H, 'tabella:public.b': '1' }
   const c = (reale) => controlloPrima({ vergine: v, attesoH: H, attesoHP: HP, reale })
-  assert.deepEqual(c({ ...H, z: 'altra versione di Supabase', 'tabella:public.mia': '1' }), {})
+  assert.deepEqual(c({ ...H, z: 'altra versione di Supabase', 'tabella:public.mia': '1' }).blocco, '')
   assert.match(c(HP).blocco, /già presenti/)
   assert.match(c({ z: '0', 'tabella:public.a': '2' }).blocco, /fuori dalle migrazioni/)
   assert.match(c({ z: '0' }).blocco, /fuori dalle migrazioni/)
   assert.deepEqual(c({ ...H, 'regola:public.a.aperta': '1' }).diff, [{ chiave: 'regola:public.a.aperta', tipo: 'estraneo' }])
 })
 
-test('elenchi e conteggi', () => {
+test('facoltative, estensioni accese a mano, controlli di sempre', () => {
+  const v = { 'ruolo:anon': 'membro di=nessuno' }, atteso = { ...v, 'tabella:public.a': '1', 'sveglia:s': 'x' }
+  const c = (reale) => controlloStato({ vergine: v, atteso, reale, facoltative: { 'sveglia:s': 'motivo' }, altre: ['estensione:e'] })
+  assert.equal(c(atteso).blocco, '')
+  const senza = c({ ...v, 'tabella:public.a': '1', 'estensione:e': 'extensions' })
+  assert.equal(senza.blocco, '')
+  assert.equal(senza.facoltative.length, 2)
+  assert.ok(c({ ...atteso, 'sveglia:s': 'diversa' }).blocco)
+  assert.ok(c({ ...atteso, 'ruolo:anon': 'SALTA LA RLS; membro di=nessuno' }).blocco)
+  assert.ok(c({ ...atteso, 'riscrittura:public.a.spia': '1' }).blocco)
+  assert.deepEqual(avvisi(v, { ...v, 'vista:public.b': '1' }, new Set()).map((x) => x.chiave), ['vista:public.b'])
+  const p = [{ file: '0001_a.sql', prima: {}, dopo: { 'estensione:e': 'x', 'tabella:public.a': '1', 'sveglia:s': 'x' } }]
+  assert.equal(classifica(p, { 'estensione:e': 'x' }, {})[0].stato, 'assente')
+  assert.equal(classifica(p, { 'estensione:e': 'x', 'tabella:public.a': '1' }, { 'sveglia:s': '' })[0].stato, 'presente')
+})
+
+test('elenchi, righe calate, verifiche, ambiente GitHub', () => {
   assert.ok(stessaLista(['b', 'a'], ['a', 'b']) && !stessaLista(['a'], ['a', 'b']) && !stessaLista(['a', 'c'], ['a', 'b']))
-  assert.deepEqual(conteggiCalati({ a: 2, b: 2, c: 1, d: 5 }, { a: 2, b: 1, d: 1 }, ['d']), ['b', 'c'])
+  assert.deepEqual(righeCalate({ a: 100, b: 1, c: 1, d: 5, e: 300, f: 100, g: 7 }, { a: 95, b: 0, d: 1, e: 280, f: 89, g: 9 }, ['d']), { gravi: ['b', 'c', 'e', 'f'], lievi: ['a'] })
+  assert.equal(controllaVerifica('select 1 where false'), '')
+  for (const s of ['', '-- niente', 'delete from a', 'with x as (delete from a returning 1) select * from x']) assert.ok(controllaVerifica(s), s)
+  const amb = (protected_branches, custom_branch_policies) => ({ deployment_branch_policy: { protected_branches, custom_branch_policies } })
+  assert.equal(ambienteProtetto(amb(false, true), { branch_policies: [{ name: 'main', type: 'branch' }] }), '')
+  for (const [a, r] of [[{ deployment_branch_policy: null }, null], [amb(true, false), null], [amb(false, true), { branch_policies: [] }], [amb(false, true), { branch_policies: [{ name: 'main' }, { name: '*' }] }], [amb(false, true), { branch_policies: [{ name: 'main', type: 'tag' }] }]]) assert.ok(ambienteProtetto(a, r))
+})
+
+test('errori SQL del database vero: solo frasi fisse', () => {
+  const e = (t) => errorePubblico(t, 2)
+  assert.equal(e('ERROR: relation "a" already exists (SQLSTATE 42P07)\nAt statement: 3\ncreate table a'), 'errore SQL 42P07 · relation "a" already exists · istruzione 2 del file')
+  assert.match(e('ERROR: canceling statement due to lock timeout (SQLSTATE 55P03)'), /lock timeout/)
+  for (const t of ['ERROR: caso Mario Rossi (SQLSTATE P0001)', 'ERROR: invalid input syntax for type json (SQLSTATE 22P02)\nToken "Mario" is invalid.', 'ERROR: malformed array literal: "Mario" (SQLSTATE 22P02)', 'ERROR: syntax error at or near "Mario" (SQLSTATE 42601)', 'ERROR: duplicate key value violates unique constraint "x" (SQLSTATE 23505)\nKey (name)=(Mario) already exists.'])
+    assert.ok(!e(t).includes('Mario'), e(t))
 })
 
 test('connessione: solo il progetto giusto, solo con TLS', () => {

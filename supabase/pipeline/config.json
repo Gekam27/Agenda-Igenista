@@ -8,5 +8,9 @@
   },
   "maiApplicate": {},
   "fuoriOrdine": ["0005", "0015"],
-  "tabelleSenzaConteggio": ["poltrona_sessions", "poltrona_transfers", "poltrona_usage", "push_subscriptions"]
+  "senzaEffettoProprio": ["0008"],
+  "facoltative": {
+    "sveglia:poltrona-pulizia": "la 0015 la crea solo se pg_cron è già attivo; senza, la pulizia avviene a ogni nuovo abbinamento"
+  },
+  "tabelleSenzaConteggio": ["shared_cards", "poltrona_sessions", "poltrona_transfers", "poltrona_usage", "push_subscriptions"]
 }

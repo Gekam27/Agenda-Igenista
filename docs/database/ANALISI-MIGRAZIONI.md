@@ -76,7 +76,8 @@ più basso delle altre: eseguita per ultima dà lo stesso risultato. Va applicat
 quattro i casi (0015 da sola o dopo la 0016, permessi storici o nuovi) passano le 89 prove di `18_poltrona.sql`.
 
 La 0015 crea la pulizia automatica `poltrona-pulizia` **solo se pg_cron c'è già**. Se la 0006 arriva dopo,
-quella pulizia non nasce: resta solo quella fatta a ogni nuovo abbinamento. In quel caso serve una piccola migrazione nuova.
+quella pulizia non nasce: resta solo quella fatta a ogni nuovo abbinamento. È dichiarata in
+`config.json` › `facoltative`: se manca è solo un avviso. Per averla comunque basta una piccola migrazione nuova.
 
 ### File cambiati dopo la prima versione
 
