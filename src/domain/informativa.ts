@@ -27,7 +27,11 @@ export const CHOICE_LABEL: Record<keyof Consent['choices'], string> = {
   promemoria: 'Promemoria dei richiami via telefono o WhatsApp',
 }
 
-/** Consenso valido più recente (non revocato), se c'è. */
+/**
+ * Il consenso in vigore: l'ultimo firmato, se non è stato revocato. Quelli precedenti sono solo storico:
+ * revocare l'ultimo non fa tornare validi i permessi dati prima.
+ */
 export function currentConsent(list: Consent[]): Consent | undefined {
-  return [...list].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)).find((c) => !c.revokedAt)
+  const last = [...list].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt))[0]
+  return last?.revokedAt ? undefined : last
 }
