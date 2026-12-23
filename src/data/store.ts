@@ -165,8 +165,10 @@ export interface DataStore {
      * - 'keep-current': si tiene la versione attuale, il conflitto si chiude;
      * - 'apply-lost': per `edit` la versione persa diventa la nuova versione attuale;
      *   per `deleted-here`/`deleted-elsewhere` si conferma la cancellazione.
+     * `seen`: l'updatedAt della versione attuale mostrata a chi sceglie (null = non c'era). Se intanto è
+     * cambiata non si fa niente e si dà un errore: la scelta riguardava un'altra versione.
      */
-    resolve(id: string, choice: 'keep-current' | 'apply-lost'): Promise<void>
+    resolve(id: string, choice: 'keep-current' | 'apply-lost', seen?: string | null): Promise<void>
   }
   settings: {
     get(): Promise<Settings>
