@@ -40,6 +40,11 @@ function useWakeLock() {
   }, [])
 }
 
+/** Aggiunge un risultato della dettatura in coda alle note (con uno spazio se serve). */
+function appendDictated(notes: string, text: string): string {
+  return notes && !/[\s\n]$/.test(notes) ? `${notes} ${text}` : notes + text
+}
+
 /** Aggiunge una frase alle note, su una riga nuova. */
 function appendLine(notes: string, line: string): string {
   const t = notes.trimEnd()
@@ -126,10 +131,21 @@ export function Chair() {
 
   // I salvataggi vanno in fila: così il primo crea la visita e i successivi la aggiornano.
   const queue = useRef<Promise<unknown>>(Promise.resolve())
+  // Modifiche già messe in fila per il salvataggio, e pagina ancora aperta (per il salvataggio allo smontaggio).
+  const queuedEdits = useRef(0)
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
   const persist = useCallback((f: Partial<Visit>) => {
+    queuedEdits.current = edits.current
     const run = queue.current.catch(() => {}).then(async () => {
       const v = await store.visits.save({ ...(f as Visit), id: savedId.current ?? f.id, notes: f.notes ?? '', perio: hasPerioData(f.perio) ? f.perio : undefined })
-      if (!savedId.current && !apptId) setParams({ visita: v.id }, { replace: true })
+      // Smontata la pagina (salvataggio allo smontaggio) l'indirizzo non va più toccato: è già un'altra pagina.
+      if (!savedId.current && !apptId && alive.current) setParams({ visita: v.id }, { replace: true })
       savedId.current = v.id
       setSaved(true)
       return v
@@ -144,8 +160,12 @@ export function Chair() {
   useEffect(() => {
     latest.current = { form, dirty }
   }, [form, dirty])
+  // Revisione finale #3: prima di salvare, le ultime parole della dettatura (anche l'intermedio, come
+  // incompleto) vanno nelle note in modo sincrono; il ref è assegnato dopo useDictation, più sotto.
+  const flushDictation = useRef<() => void>(() => {})
   useEffect(() => {
     const flush = (e: Event) => {
+      if (e.type === 'pagehide' || document.visibilityState === 'hidden') flushDictation.current()
       const { form: f, dirty: d } = latest.current
       if ((e.type === 'pagehide' || document.visibilityState === 'hidden') && f && d) {
         const at = edits.current
@@ -170,25 +190,46 @@ export function Chair() {
     return () => window.clearTimeout(t)
   }, [form, dirty, persist])
 
-  const dict = useDictation(useCallback((text: string) => setForm((f) => {
+  const dict = useDictation(useCallback((text: string) => {
     edits.current++
+    // Subito anche in `latest`: i salvataggi che non aspettano il prossimo disegno (pagehide, app in background,
+    // smontaggio) devono già vedere queste parole (C9, revisione finale #3/#7).
+    const cur = latest.current
+    if (cur.form) latest.current = { form: { ...cur.form, notes: appendDictated(cur.form.notes ?? '', text) }, dirty: true }
+    setForm((f) => ({ ...f, notes: appendDictated(f?.notes ?? '', text) }))
     setDirty(true)
-    const notes = f?.notes ?? ''
-    return { ...f, notes: notes && !/[\s\n]$/.test(notes) ? `${notes} ${text}` : notes + text }
-  }), []))
+  }, []))
+  useEffect(() => {
+    flushDictation.current = dict.flushNow
+  }, [dict.flushNow])
+
+  // Smontaggio senza "Esci" (gesto indietro del telefono): la pulizia di useDictation, che viene prima di questa,
+  // ha già consegnato le ultime parole; qui si salva ciò che non è ancora in fila per il salvataggio.
+  const persistRef = useRef(persist)
+  useEffect(() => {
+    persistRef.current = persist
+  }, [persist])
+  useEffect(
+    () => () => {
+      const { form: f, dirty: d } = latest.current
+      if (f && d && edits.current !== queuedEdits.current) void persistRef.current(f).catch(() => {})
+    },
+    [],
+  )
 
   const finish = useAsyncAction(async () => {
     if (!form) return
-    dict.stop()
-    await persist(form)
+    await dict.stop() // C9: gli ultimi risultati della dettatura arrivano nelle note prima di salvare
+    await persist(latest.current.form ?? form)
     if (form.appointmentId) await store.appointments.setStatus(form.appointmentId, 'fatto')
     toast('Seduta salvata')
     navigate(-1)
   })
 
   const exit = async () => {
-    dict.stop()
-    if (form && dirty) await persist(form)
+    await dict.stop() // C9: come sopra
+    const { form: f, dirty: d } = latest.current
+    if (f && d) await persist(f)
     navigate(-1)
   }
 

@@ -28,11 +28,11 @@ export const SECTION_TITLES: Record<NoteSection, string> = {
 
 const ORDER: NoteSection[] = ['quadro', 'trattamento', 'consigli', 'prossima', 'altro']
 
-const FUTURE = /\b(prossim[aoie]|richiam|rivaluta|ricontroll|rivedere|da rivedere|controllo tra|tra \d+ (mesi|settimane|giorni)|appuntamento|fissat[oa]|programmat[oa])/
+export const FUTURE = /\b(prossim[aoie]|richiam|rivaluta|ricontroll|rivedere|da rivedere|controllo tra|tra \d+ (mesi|settimane|giorni)|appuntamento|fissat[oa]|programmat[oa])/
 
 /** Trattamento non fatto, rimandato o rifiutato (C4): mai in "Trattamento eseguito". */
 const NOT_DONE_AUX = "(?:ho|hai|ha|abbiamo|hanno|e|sono|siamo|si|ci|viene|vengono|stat[oaie]|mai|ancora|l'|lo|la|li|le|gli|il|i)"
-const NOT_DONE = new RegExp(
+export const NOT_DONE = new RegExp(
   '(?<![a-z])(?:' +
     // "non ho fatto", "non si è fatta la levigatura", "non è stato applicato", "air flow non tollerato"
     `non (?:${NOT_DONE_AUX} ){0,3}(?:fatt|eseguit|effettuat|applicat|somministrat|completat|terminat|tollerat)` +
@@ -97,7 +97,7 @@ const UNIT_MM = new RegExp(`${NOT_AFTER_LONE_DIGIT}(\\d+(?:[.,]\\d+)?)\\s*(?:mil
 const UNIT_PCT = new RegExp(`${NOT_AFTER_LONE_DIGIT}(\\d+(?:[.,]\\d+)?)\\s*(?:per ?cento)(?![\\p{L}])`, 'giu')
 
 /** Sistema parole dettate in una riga: numeri in lettere e unità di misura. */
-function normalizeLine(line: string): string {
+export function normalizeLine(line: string): string {
   return spokenNumbers(line).replace(/(?<![ \t])[ \t]+([.,;:])/g, '$1').replace(UNIT_MM, '$1 mm').replace(UNIT_PCT, '$1%')
 }
 
@@ -107,7 +107,7 @@ function normalizeLine(line: string): string {
 const FILLER = /^(ehm+|ehi|allora|dunque|quindi|ok(ay)?|va bene|vabbè|vabbe|poi|e poi|inoltre|e|ecco|insomma)(?![\p{L}])[\s,:]*/iu
 
 /** Toglie i riempitivi iniziali ("ehm allora …"), come fa la pulizia della riga. */
-function stripFillers(s: string): string {
+export function stripFillers(s: string): string {
   let t = s.replace(/^[\s,;:.]+/, '')
   for (let i = 0; i < 3; i++) t = t.replace(FILLER, '').replace(/^[\s,;:.]+/, '')
   return t
@@ -127,7 +127,7 @@ const GUARD_WORDS =
   /(?<![\p{L}])(?:non|nessun|nessuna|nessuno|senza|assente|assenti|assenza|nega|negativ\p{L}*|mai|né|no|niente|forse|sembra|sembrerebbe|probabil\p{L}*|possibil\p{L}*|sospett\p{L}*|dubbi\p{L}*|da confermare|da valutare|da verificare|anzi|aspetta|cioè|cioe|correggo|volevo dire)(?![\p{L}])/iu
 
 const GUARD_SCUSA = new RegExp(`(?<![\\p{L}])${SCUSA}`, 'iu')
-const GUARD = { test: (s: string) => GUARD_WORDS.test(s) || GUARD_SCUSA.test(s) }
+export const GUARD = { test: (s: string) => GUARD_WORDS.test(s) || GUARD_SCUSA.test(s) }
 
 /** Una correzione detta ("anzi 4", "no aspetta, il 46") resta sulla riga del valore che corregge. */
 const CORRECTION_START = new RegExp(`^[\\s,;:.]*(?:(?:anzi|no,?\\s+aspetta|aspetta|cioè|cioe|correggo|volevo dire)(?![\\p{L}])|${SCUSA})`, 'iu')
@@ -135,7 +135,7 @@ const CORRECTION_START = new RegExp(`^[\\s,;:.]*(?:(?:anzi|no,?\\s+aspetta|aspet
 /** "ultrasuoni eseguiti, …": il participio dopo il nome si riferisce a quel nome, non apre una frase. */
 const TRAILING_PARTICIPLE = /^\s*(?:eseguit|effettuat|applicat|consigliat|raccomandat|fatt)\p{L}*\s*(?:[,.;:]|$)/iu
 
-function startsWithCorrection(s: string): boolean {
+export function startsWithCorrection(s: string): boolean {
   return CORRECTION_START.test(s) || CORRECTION_START.test(stripFillers(s))
 }
 
@@ -167,7 +167,7 @@ type Cut = { start: number; end: number; connector: boolean }
  * dopo una negazione/incertezza/correzione nella stessa frase (C2, C5), prima di una correzione,
  * prima di una negazione ellittica ("e poi non sul 26"), fra "poi" e un numero.
  */
-function splitClause(s: string): string[] {
+export function splitClause(s: string): string[] {
   const cuts: Cut[] = []
   for (const [re, connector] of [[CONNECTOR_SPLIT, true], [CUE_SPLIT, false], [SOFT_SPLIT, false]] as const) {
     for (const m of s.matchAll(re)) {
@@ -210,9 +210,9 @@ const LIST_NUMBER = /^\s*\d{1,3}[.)]$/
 /** Risposta breve dopo una domanda o un termine ("dolore? no", "allergia? da verificare", "sanguinamento: sì"). */
 const ANSWER =
   '(?:no(?![\\p{L}])(?!\\s*,?\\s*aspetta)|sì(?![\\p{L}])|si(?=\\s*(?:[.,;:!?]|$))|assent[ei](?![\\p{L}])|present[ei](?![\\p{L}])|negativ\\p{L}*|positiv\\p{L}*|da (?:verificare|confermare|valutare)(?![\\p{L}]))'
-const ANSWER_START = new RegExp(`^\\s*${ANSWER}`, 'iu')
+export const ANSWER_START = new RegExp(`^\\s*${ANSWER}`, 'iu')
 /** Un pezzo fatto solo di una risposta ("No.", "Assente"): non sta in piedi da solo, va con la frase prima. */
-const ANSWER_ONLY = new RegExp(`^[\\s,;:.?!]*${ANSWER}[\\s.,;:!?]*$`, 'iu')
+export const ANSWER_ONLY = new RegExp(`^[\\s,;:.?!]*${ANSWER}[\\s.,;:!?]*$`, 'iu')
 
 /** Dopo una risposta breve senza virgola, una frase nuova: un verbo o una parola che apre di solito una frase. */
 const CLAUSE_AFTER_ANSWER =

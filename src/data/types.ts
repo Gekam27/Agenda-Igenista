@@ -116,16 +116,101 @@ export interface Visit extends BaseRecord {
    * Sta nel payload cifrato come `notes`: non esce mai dall'app (PDF, link, export per l'AI, giornale, MCP).
    */
   notesHistory?: NotesHistoryEntry[]
+  /**
+   * In poltrona v2, Fase 3: l'ultima nota APPROVATA dall'igienista (src/domain/chair/organize/). Solo sezioni
+   * cliniche, MAI i promemoria personali. `notes` contiene il suo `text`. Sta nel payload cifrato come `notes`
+   * e si sincronizza con la visita. Assente = nessuna approvazione (note scritte come prima).
+   */
+  approvedNote?: ApprovedNote
 }
 
 export interface NotesHistoryEntry {
-  /** Le note prima del riordino, esattamente come erano. */
+  /** Le note prima del riordino (o dell'approvazione), esattamente come erano. */
   text: string
-  /** Quando è stato applicato il riordino (ISO). */
+  /** Quando è stato applicato il riordino o l'approvazione (ISO). */
   at: string
-  reason: 'prima-del-riordino'
+  /** 'prima-dell-approvazione': testo sostituito da una nota approvata In poltrona (Fase 3). */
+  reason: 'prima-del-riordino' | 'prima-dell-approvazione'
   /** Impronta delle note subito dopo il riordino: "Annulla" vale solo se le note sono ancora quelle. */
   afterHash?: string
+}
+
+/**
+ * Sezioni CLINICHE di una nota approvata (In poltrona v2, Fase 3). I promemoria personali non ci sono mai.
+ * Ordine e titoli: src/domain/chair/organize/types.ts (SECTION_ORDER, SECTION_TITLES).
+ */
+export type ClinicalSection =
+  | 'prestazioni'
+  | 'osservazioni'
+  | 'riferito'
+  | 'indici'
+  | 'domiciliari'
+  | 'monitorare'
+  | 'richiamo'
+  | 'da_classificare'
+
+/** Campi strutturati della visita che una nota può proporre (applicati solo con conferma esplicita). */
+export type ProposableField = 'plaqueIndex' | 'bleedingIndex' | 'nextRecall' | 'nextTime'
+
+/** Un campo strutturato applicato alla visita da una nota approvata. */
+export interface AppliedField {
+  field: ProposableField
+  value: string | number
+  /** ISO. */
+  at: string
+}
+
+/** Gli appunti CLINICI (id + versione) da cui viene una sezione: servono a capire se la nota va riapprovata. */
+export interface ApprovedNoteSources {
+  section: ClinicalSection
+  segments: { segmentId: string; segmentVersion: number }[]
+}
+
+/** Riga approvata in forma normalizzata e la sua forma dettata ("Indice di placca 18%" ← "indice di placca diciotto per cento"). */
+export interface ApprovedLineOriginal {
+  section: ClinicalSection
+  /** La riga come compare in `sections[].lines`. */
+  line: string
+  /** Il testo dettato (o scritto) da cui viene, prima della normalizzazione. */
+  original: string
+}
+
+/**
+ * Nota approvata (architettura §5.3, contratto Fasi 2–3 punto 6). Immutabile: una rettifica è una nuova
+ * versione con `amends`. Contiene SOLO testo clinico approvato; nessun appunto personale, nessuna cronologia.
+ */
+export interface ApprovedNote {
+  /** 1, poi +1 a ogni nuova approvazione o rettifica. */
+  version: number
+  /** Testo approvato (markdown minimo **Titolo** / - voce, compatibile con parseNotes): = Visit.notes. */
+  text: string
+  /** Righe approvate per sezione, nell'ordine delle sezioni. Solo sezioni cliniche non vuote. */
+  sections: { section: ClinicalSection; lines: string[] }[]
+  /** ISO. */
+  approvedAt: string
+  fromDraftId: string
+  fromDraftVersion: number
+  /** Impronta (SHA-256) degli appunti clinici attivi, in ordine, con versione e testo, usati per l'approvazione. */
+  sourceFingerprint: string
+  /** Fonti per sezione (solo appunti clinici). */
+  sources: ApprovedNoteSources[]
+  /** Id degli appunti clinici attivi, in ordine, al momento dell'approvazione. */
+  segmentOrder: string[]
+  /** Campi strutturati confermati e scritti nella visita. */
+  appliedFields: AppliedField[]
+  /**
+   * Forma originale delle righe normalizzate (solo quelle che differiscono dal dettato). Decisione di Mario
+   * (2026-12-22): l'originale si conserva sempre. Assente nelle note senza normalizzazioni.
+   */
+  originals?: ApprovedLineOriginal[]
+  /** Versione rettificata da questa. */
+  amends?: number
+  /** Hash della nota rettificata: identifica la precedente anche se due dispositivi hanno usato lo stesso numero. */
+  amendsHash?: string
+  amendReason?: string
+  engine: { level: 'L1'; name: string; version: string }
+  /** SHA-256 (hex) di text + sections. */
+  hash: string
 }
 
 /**
