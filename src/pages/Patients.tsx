@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { store } from '../data'
-import { ChangedElsewhereError, savePatientEdit } from '../data/rebase'
+import { ChangedElsewhereError, onlyEdits, savePatientEdit } from '../data/rebase'
 import type { Patient, Studio } from '../data/types'
 import { findPossibleDuplicates, fullName } from '../domain/patients'
 import { Avatar } from '../ui/Avatar'
@@ -125,7 +125,7 @@ function PatientEditor({
     }
     let saved: Patient
     try {
-      saved = base ? await savePatientEdit(store, draft, base) : await store.patients.save(draft)
+      saved = base ? await savePatientEdit(store, onlyEdits(form as Patient, draft, base), base) : await store.patients.save(draft)
     } catch (e) {
       if (e instanceof ChangedElsewhereError) {
         const { fields, current, merged } = e as unknown as ChangedElsewhereError<Patient>
@@ -140,7 +140,12 @@ function PatientEditor({
     setForm(saved)
     if (picture) {
       const ph = await store.photos.add({ patientId: saved.id, kind: 'profilo', date: today(), ...picture })
-      saved = await savePatientEdit(store, { ...saved, profilePhotoId: ph.id }, saved)
+      try {
+        saved = await savePatientEdit(store, { ...saved, profilePhotoId: ph.id }, saved)
+      } catch (e) {
+        await store.photos.remove(ph.id) // riprovando se ne aggiungerebbe un'altra
+        throw e
+      }
     }
     toast(isNew ? 'Paziente creato' : 'Scheda aggiornata')
     const back = params.get('ritorno')

@@ -1,6 +1,6 @@
 /** VisitForm con lo store vero (IndexedDB finto) e dati sintetici: interruzioni, modifiche concorrenti, omonimi. */
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgendaStore } from '../data/dexieStore'
 
@@ -18,7 +18,10 @@ const { ToastProvider } = await import('../ui/Feedback')
 const { freshStore } = await import('../test/helpers')
 
 const S = () => h.store as AgendaStore
+let jump: (to: string) => void = () => {}
 function Where() {
+  const nav = useNavigate()
+  jump = (to) => void nav(to)
   const l = useLocation()
   return <output data-testid="where">{l.pathname + l.search}</output>
 }
@@ -44,6 +47,7 @@ const pressSave = () => fireEvent.click(screen.getByRole('button', { name: /^Sal
 
 let pid = ''
 beforeEach(async () => {
+  sessionStorage.clear()
   h.store = (await freshStore()).store
   pid = (await S().patients.save({ firstName: 'Mario', lastName: 'Prova', birthDate: '1970-01-02', studioIds: [] })).id
 })
@@ -138,6 +142,84 @@ describe('modifiche da un altro dispositivo', () => {
     await background()
     await settle()
     expect(await S().visits.byPatient(pid)).toEqual([])
+  })
+})
+
+describe('difetti trovati dalla revisione indipendente', () => {
+  it("appuntamento passato all'omonimo mentre si scrive: le note non finiscono nella sua visita", async () => {
+    const a = await appt()
+    open(`/pazienti/${pid}/visita?appt=${a.id}`)
+    await write('nota di A')
+    const b = await S().patients.save({ firstName: 'Mario', lastName: 'Prova', studioIds: [] })
+    await S().appointments.save({ ...a, patientId: b.id })
+    await S().visits.save({ patientId: b.id, appointmentId: a.id, date: a.date, notes: '' })
+    await background()
+    await waitFor(async () => expect(await S().visits.byPatient(pid)).toMatchObject([{ notes: 'nota di A' }]))
+    expect(await S().visits.byPatient(b.id)).toMatchObject([{ notes: '' }])
+  })
+
+  it("avviso arrivato in background, poi l'app si blocca: il testo torna, cifrato nel frattempo", async () => {
+    const v = await S().visits.save({ patientId: pid, date: '2026-12-01', notes: 'base' })
+    open(`/pazienti/${pid}/visita/${v.id}`)
+    await write('testo lungo scritto qui')
+    await S().visits.save({ ...v, notes: 'dal tablet' })
+    await background()
+    await screen.findByText('dal tablet')
+    await waitFor(() => expect(sessionStorage.length).toBe(1))
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain('testo lungo')
+    cleanup()
+    open(`/pazienti/${pid}/visita/${v.id}`)
+    await waitFor(async () => expect(((await notes()) as HTMLTextAreaElement).value).toBe('testo lungo scritto qui'))
+    expect(screen.getByText('dal tablet')).toBeInTheDocument()
+    expect((await S().visits.get(v.id))?.notes).toBe('dal tablet')
+    pressSave()
+    await screen.findByText('prima')
+    expect((await S().visits.get(v.id))?.notes).toBe('testo lungo scritto qui')
+    expect(sessionStorage.length).toBe(0)
+  })
+
+  it('note altrui arrivate con il salvataggio mentre si scrivono le proprie: avviso, niente sovrascrittura', async () => {
+    const v = await S().visits.save({ patientId: pid, date: '2026-12-01', notes: 'base' })
+    open(`/pazienti/${pid}/visita/${v.id}`)
+    await waitFor(async () => expect(((await notes()) as HTMLTextAreaElement).value).toBe('base'))
+    await S().visits.save({ ...v, notes: 'dal tablet' })
+    fireEvent.change(screen.getByLabelText('Indice di placca (%)'), { target: { value: '30' } })
+    let go = () => {}
+    const real = S().visits.save
+    vi.spyOn(S().visits, 'save').mockImplementationOnce(async (d) => {
+      await new Promise<void>((r) => (go = r))
+      return real(d)
+    })
+    await background()
+    await settle()
+    await write('mie, mentre salvava')
+    await act(async () => go())
+    expect(await screen.findByText('dal tablet')).toBeInTheDocument()
+    await background()
+    await settle()
+    expect(await S().visits.get(v.id)).toMatchObject({ notes: 'dal tablet', plaqueIndex: 30 })
+    expect(((await notes()) as HTMLTextAreaElement).value).toBe('mie, mentre salvava')
+  })
+
+  it('uno spazio finale nelle note salvate non è una modifica', async () => {
+    const v = await S().visits.save({ patientId: pid, date: '2026-12-01', notes: 'dettate ' })
+    open(`/pazienti/${pid}/visita/${v.id}`)
+    await notes()
+    await S().visits.save({ ...v, notes: 'dal tablet' })
+    fireEvent.change(screen.getByLabelText('Indice di placca (%)'), { target: { value: '30' } })
+    pressSave()
+    await screen.findByText('prima')
+    expect(await S().visits.get(v.id)).toMatchObject({ notes: 'dal tablet', plaqueIndex: 30 })
+  })
+
+  it("dalla visita di A a quella di B senza passare da altre pagine: il modulo è quello di B", async () => {
+    const b = await S().patients.save({ firstName: 'Bea', lastName: 'Prova', studioIds: [] })
+    const va = await S().visits.save({ patientId: pid, date: '2026-12-01', notes: 'di A' })
+    const vb = await S().visits.save({ patientId: b.id, date: '2026-12-01', notes: 'di B' })
+    open(`/pazienti/${pid}/visita/${va.id}`)
+    await waitFor(async () => expect(((await notes()) as HTMLTextAreaElement).value).toBe('di A'))
+    act(() => jump(`/pazienti/${b.id}/visita/${vb.id}`))
+    await waitFor(async () => expect(((await notes()) as HTMLTextAreaElement).value).toBe('di B'))
   })
 })
 

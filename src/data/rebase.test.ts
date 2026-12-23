@@ -101,6 +101,15 @@ describe('salvare un modulo aperto su una versione superata', () => {
     expect(await store.visits.get(base.id)).toMatchObject({ notes: 'corrette a mano', approvedNote: { version: 1 } })
   })
 
+  it('visita: riordino qui e note cambiate altrove, il testo originale del riordino resta', async () => {
+    const { store, base: p } = await patient()
+    const base = await store.visits.save({ patientId: p.id, date: '2026-12-01', notes: 'grezze' })
+    await store.visits.save({ ...base, notes: 'altre' })
+    const notesHistory = [{ text: 'grezze', at: '2026-12-01T10:00:00.000Z', reason: 'prima-del-riordino' as const }]
+    const err = await saveVisitEdit(store, { ...base, notes: 'ordinate', notesHistory }, base).catch((e) => e)
+    expect(err.merged).toMatchObject({ notes: 'ordinate', notesHistory })
+  })
+
   it('visita eliminata altrove, o paziente cancellato: non ricompare da sola', async () => {
     const { store, base: p } = await patient()
     const base = await store.visits.save({ patientId: p.id, date: '2026-12-01', notes: 'x' })

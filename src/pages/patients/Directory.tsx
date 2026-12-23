@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { store } from '../../data'
-import { normalize } from '../../data/util'
-import { fullName, matchesPatient } from '../../domain/patients'
+import { fullName, matchesPatient, nameKey } from '../../domain/patients'
 import { useQuery } from '../../ui/hooks'
 import { StudioBadge } from '../../ui/studio'
 import { Icon } from '../../ui/Icon'
@@ -42,7 +41,7 @@ export function Directory({ selected }: { selected?: string }) {
       : undefined
   const counts = new Map<string, number>()
   for (const p of all ?? []) {
-    const key = normalize(fullName(p))
+    const key = nameKey(fullName(p))
     counts.set(key, (counts.get(key) ?? 0) + 1)
   }
   const byId = new Map(studios?.map((s) => [s.id, s]))
@@ -135,7 +134,7 @@ export function Directory({ selected }: { selected?: string }) {
                   <b>
                     {p.lastName} {p.firstName}
                   </b>
-                  {(counts.get(normalize(fullName(p))) ?? 0) > 1 && <small>Omonimo</small>}
+                  {(counts.get(nameKey(fullName(p))) ?? 0) > 1 && <small>Omonimo</small>}
                 </div>
                 <div className="np-meta">
                   {p.birthDate?.split('-').reverse().join('/') || 'Nascita non registrata'}

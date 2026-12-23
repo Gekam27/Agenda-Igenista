@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { store } from '../data'
-import { ChangedElsewhereError, GoneElsewhereError, rebase, same, saveVisitEdit, VISIT_GROUPS } from '../data/rebase'
+import { store, vault } from '../data'
+import { dropForm, readForm, stashForm } from '../ui/formDraft'
+import { ChangedElsewhereError, GoneElsewhereError, onlyEdits, rebase, same, saveVisitEdit, VISIT_GROUPS } from '../data/rebase'
 import type { Visit } from '../data/types'
 import { capitalize, formatDate, today } from '../domain/dates'
 import { nameAndBirth } from '../domain/patients'
@@ -52,6 +53,26 @@ function tidyForm(form: Partial<Visit>): Partial<Visit> {
   }
 }
 
+/** Un modulo per ogni cartella, visita e appuntamento: passando da uno all'altro non resta il testo di prima. */
+export function VisitForm() {
+  const { id, visitId } = useParams()
+  const [params] = useSearchParams()
+  const name = [id, visitId ?? '', params.get('appt') ?? ''].join('/')
+  return <VisitEditor key={name} draftName={name} />
+}
+
+interface Clash {
+  fields: string[]
+  other: Visit
+}
+/** Ciò che serve per riprendere un modulo rimasto in sospeso. */
+interface Unsaved {
+  form: Partial<Visit>
+  base: Partial<Visit>
+  clash?: Clash
+  gone?: boolean
+}
+
 /**
  * Note di una seduta. Se arriva da un appuntamento (?appt=), salvando
  * l'appuntamento diventa "fatto" e la visita resta collegata.
@@ -59,7 +80,7 @@ function tidyForm(form: Partial<Visit>): Partial<Visit> {
  * Le modifiche si salvano da sole quando l'app va in background e dopo una pausa, come in poltrona: un blocco
  * automatico o una telefonata non cancellano le note. L'appuntamento diventa "fatto" solo con il pulsante.
  */
-export function VisitForm() {
+function VisitEditor({ draftName }: { draftName: string }) {
   const { id: patientId = '', visitId: routeVisitId } = useParams()
   const [params, setParams] = useSearchParams()
   // Visita nuova già salvata da sola: il suo id va nell'indirizzo, così una ricarica riapre quella.
@@ -83,7 +104,9 @@ export function VisitForm() {
     const refDate = existing?.date ?? appt?.date ?? today()
     const last = await store.visits.lastBefore(patientId, refDate)
     const lastPerio = (await store.visits.byPatient(patientId)).find((v) => v.date < refDate && v.id !== existing?.id && hasPerioData(v.perio))
-    return { patient, treatments, studios, appt, existing, last, lastPerio }
+    if (!patient) dropForm(draftName)
+    const unsaved = patient ? await readForm<Unsaved>(vault, draftName) : undefined
+    return { patient, treatments, studios, appt, existing, last, lastPerio, unsaved }
   }, [patientId, visitId, apptId])
 
   const [form, setForm] = useState<Partial<Visit>>()
@@ -92,7 +115,7 @@ export function VisitForm() {
   const [autosaveError, setAutosaveError] = useState<string>()
   const [autosaved, setAutosaved] = useState(false)
   /** Stessi campi cambiati altrove: si mostra l'altra versione prima di sovrascriverla. */
-  const [clash, setClash] = useState<{ fields: string[]; other: Visit }>()
+  const [clash, setClash] = useState<Clash>()
   /** Visita eliminata altrove: non si ricrea da sola. */
   const [gone, setGone] = useState(false)
   /** La versione da cui parte il modulo (senza id se la visita è nuova). */
@@ -113,7 +136,14 @@ export function VisitForm() {
 
   useEffect(() => {
     if (!data || form) return
-    const { existing, appt, patient } = data
+    const { existing, appt, patient, unsaved } = data
+    if (patient && unsaved) {
+      base.current = unsaved.base
+      setClash(unsaved.clash)
+      setGone(!!unsaved.gone)
+      setDirty(true)
+      return put(unsaved.form)
+    }
     if (!patient || (visitId && !existing)) return
     base.current = existing ?? {
       patientId,
@@ -133,19 +163,29 @@ export function VisitForm() {
       const at = edits.current
       const sent = formRef.current!
       try {
-        const tidy = tidyForm(sent)
+        const tidy = onlyEdits(sent, tidyForm(sent), base.current)
         const saved = await saveVisitEdit(store, tidy as Visit, base.current)
         // Quello che si è scritto durante il salvataggio resta; il resto segue la versione salvata.
         const now = formRef.current as Visit
-        const next: Record<string, unknown> = { ...rebase(sent as Visit, now, saved, VISIT_GROUPS).merged }
+        const after = rebase(sent as Visit, now, saved, VISIT_GROUPS)
+        const next: Record<string, unknown> = { ...after.merged }
         // Salvato così com'è scritto: nel campo restano anche spazi e a capo finali, si sta ancora scrivendo.
         for (const k of Object.keys(now) as (keyof Visit)[]) if (k !== 'updatedAt' && same(tidy[k], saved[k])) next[k] = now[k]
         base.current = saved
         put(next as Partial<Visit>)
+        // Il salvataggio ha portato qui una modifica altrui a un campo che intanto si stava scrivendo.
+        const taken = after.fields.filter((k) => !same(tidy[k as keyof Visit], saved[k as keyof Visit]))
+        if (taken.length) {
+          setClash({ fields: taken, other: saved })
+          throw new ChangedElsewhereError(taken, saved, next as unknown as Visit)
+        }
         if (edits.current === at) setDirty(false)
+        setClash(undefined)
+        setGone(false)
+        dropForm(draftName)
         return saved
       } catch (e) {
-        if (e instanceof ChangedElsewhereError) {
+        if (e instanceof ChangedElsewhereError && (e.current as unknown as Visit) !== base.current) {
           const { fields, current, merged } = e as unknown as ChangedElsewhereError<Visit>
           const { merged: next } = rebase(sent as Visit, formRef.current as Visit, merged, VISIT_GROUPS)
           base.current = current
@@ -163,7 +203,7 @@ export function VisitForm() {
     })
     queue.current = run
     return run
-  }, [put])
+  }, [put, draftName])
 
   const autosave = useCallback(() => {
     const isNew = !base.current.id
@@ -177,13 +217,22 @@ export function VisitForm() {
       (e) => setAutosaveError(e instanceof Error ? e.message : String(e)), // L'avviso resta a schermo; si riprova alla prossima modifica o con il pulsante.
     )
   }, [persist, routeVisitId, setParams])
-  // Con un avviso aperto niente salvataggi automatici: decide chi scrive, con il pulsante.
-  const canAutosave = dirty && !clash && !gone && !!form?.date
+  // Con un avviso aperto la visita non si tocca (decide chi scrive, con il pulsante): si conserva solo il modulo.
+  const waiting = !!clash || gone
+  const stash = useCallback(() => {
+    const unsaved: Unsaved = { form: formRef.current!, base: base.current, clash, gone }
+    stashForm(vault, draftName, unsaved).catch(() => {})
+  }, [clash, gone, draftName])
+  useEffect(() => {
+    if (waiting) stash()
+  }, [waiting, stash])
+  const canAutosave = dirty && (waiting || !!form?.date)
   useEffect(() => {
     if (!canAutosave) return
-    const t = window.setTimeout(autosave, AUTOSAVE_MS)
+    const keep = waiting ? stash : autosave
+    const t = window.setTimeout(keep, AUTOSAVE_MS)
     const flush = (e: Event) => {
-      if (e.type === 'pagehide' || document.visibilityState === 'hidden') autosave()
+      if (e.type === 'pagehide' || document.visibilityState === 'hidden') keep()
     }
     document.addEventListener('visibilitychange', flush)
     window.addEventListener('pagehide', flush)
@@ -192,11 +241,10 @@ export function VisitForm() {
       document.removeEventListener('visibilitychange', flush)
       window.removeEventListener('pagehide', flush)
     }
-  }, [canAutosave, form, autosave])
+  }, [canAutosave, form, autosave, waiting, stash])
 
   const save = useAsyncAction(async () => {
     if (!form) return
-    setClash(undefined)
     setAutosaveError(undefined)
     const saved = await persist()
     // Solo se l'appuntamento è ancora di questo paziente.
@@ -230,6 +278,7 @@ export function VisitForm() {
   }
   const back = () => {
     if (dirty && !confirm('Uscire senza salvare le ultime modifiche?')) return
+    dropForm(draftName)
     navigate(-1)
   }
   const shown = (v: unknown, field: string) =>

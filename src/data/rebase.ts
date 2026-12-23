@@ -12,6 +12,7 @@
  *
  * La finestra tra rilettura e scrittura è coperta dal livello dati, che riceve nella bozza l'updatedAt riletto.
  */
+import { mergeHistory } from '../domain/approvedNoteMerge'
 import type { DataStore, Draft } from './store'
 import type { BaseRecord, Patient, Visit } from './types'
 
@@ -83,6 +84,16 @@ export function rebase<T extends BaseRecord>(
   return { merged: merged as unknown as T, fields }
 }
 
+/**
+ * La bozza ripulita (spazi tolti, maiuscole), ma con i campi non toccati identici alla versione di partenza:
+ * togliere uno spazio finale non è una modifica dell'utente e non deve sembrare un conflitto.
+ */
+export function onlyEdits<T extends object>(form: T, tidy: T, base: Partial<T>): T {
+  const out = { ...tidy }
+  for (const k of Object.keys(base) as (keyof T)[]) if (same(form[k], base[k])) out[k] = base[k] as T[keyof T]
+  return out
+}
+
 /** Salva la scheda di un paziente già esistente, partita dalla versione `base`. */
 export async function savePatientEdit(store: Pick<DataStore, 'patients'>, draft: Patient, base: Patient): Promise<Patient> {
   const current = await store.patients.get(base.id)
@@ -106,17 +117,20 @@ export async function saveVisitEdit(
 ): Promise<Visit> {
   if (!(await store.patients.get(draft.patientId)))
     throw new GoneElsewhereError('patient', 'Questo paziente è stato cancellato: la visita non si può salvare.')
-  const current = base?.id
+  const found = base?.id
     ? await store.visits.get(base.id)
     : draft.appointmentId
       ? await store.visits.byAppointment(draft.appointmentId)
       : undefined
+  // L'appuntamento può essere passato a un omonimo mentre si scriveva: mai dentro la visita dell'altro.
+  const current = found?.patientId === draft.patientId ? found : undefined
   if (!base?.id && (!base || !current)) return store.visits.save(draft)
   if (!current) throw new GoneElsewhereError('visit', 'Questa visita è stata eliminata mentre la modificavi. Salva di nuovo solo se vuoi ricrearla.')
   const { merged, fields } = rebase(base as Visit, draft as Visit, current, VISIT_GROUPS)
   if (fields.length) {
-    // La nota approvata salvata resta la nota approvata: del modulo si tiene il testo.
-    const kept = fields.includes('notes') ? { ...merged, notesHistory: current.notesHistory, approvedNote: current.approvedNote } : merged
+    // La nota approvata salvata resta la nota approvata: del modulo si tengono il testo e gli originali dei riordini.
+    const history = mergeHistory(current.notesHistory, draft.notesHistory)
+    const kept = fields.includes('notes') ? { ...merged, notesHistory: history.length ? history : undefined, approvedNote: current.approvedNote } : merged
     throw new ChangedElsewhereError(fields, current, kept)
   }
   return store.visits.save(merged)

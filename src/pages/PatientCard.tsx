@@ -562,7 +562,12 @@ function ProfilePhoto({ patientId }: { patientId: string }) {
     try {
       const { image, thumb } = await prepareImage(f)
       const ph = await store.photos.add({ patientId, kind: 'profilo', date: today(), image, thumb })
-      await savePatientEdit(store, { ...patient, profilePhotoId: ph.id }, patient)
+      try {
+        await savePatientEdit(store, { ...patient, profilePhotoId: ph.id }, patient)
+      } catch (e) {
+        await store.photos.remove(ph.id)
+        throw e
+      }
       toast('Foto profilo aggiornata')
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Errore con la foto')

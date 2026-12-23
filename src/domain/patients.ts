@@ -19,7 +19,7 @@ export function initials(p: Pick<Patient, 'firstName' | 'lastName'>): string {
 const joined = (s: string) => normalize(s.replace(/['’‘`´]/g, ''))
 
 /** Nome per il confronto degli omonimi: l'ordine di nome e cognome non conta. */
-const nameKey = (s: string) => joined(s).split(' ').sort().join(' ')
+export const nameKey = (s: string) => joined(s).split(' ').sort().join(' ')
 
 /**
  * true se il paziente corrisponde alla ricerca: ogni parola deve comparire in nome, cognome, codice fiscale,
