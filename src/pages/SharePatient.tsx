@@ -4,7 +4,7 @@ import { store } from '../data'
 import { RECIPIENT_ROLES, SHARE_FIELDS, type Photo, type RecipientRole, type ShareField, type ShareRecord } from '../data/types'
 import { formatDate, formatShort, today } from '../domain/dates'
 import { currentConsent } from '../domain/informativa'
-import { fullName } from '../domain/patients'
+import { fullName, nameAndBirth } from '../domain/patients'
 import { buildPatientPdf, DEFAULT_FIELDS, FIELD_LABEL, pdfFileName } from '../share/patientPdf'
 import { deliverPdf } from '../share/deliver'
 import { createShareLink, LINK_DAYS, LINK_MAX_OPENS, LINK_OPEN_CHOICES, linkStats, newPin, revokeShareLink, type LinkStat } from '../share/link'
@@ -67,7 +67,9 @@ export function SharePatient() {
       const chosen: { photo: Photo; jpeg: Uint8Array }[] = []
       for (const ph of shareable.filter((p) => photoIds.includes(p.id))) {
         const blob = await store.photos.image(ph.id)
-        if (blob && blob.type === 'image/jpeg') chosen.push({ photo: ph, jpeg: new Uint8Array(await blob.arrayBuffer()) })
+        // Una foto scelta che manca (non ancora arrivata su questo dispositivo) non si salta in silenzio.
+        if (blob?.type !== 'image/jpeg') throw new Error(`La foto del ${formatDate(ph.date)} non è disponibile su questo dispositivo: toglila o riprova dopo la sincronizzazione.`)
+        chosen.push({ photo: ph, jpeg: new Uint8Array(await blob.arrayBuffer()) })
       }
       const recipientLine = `${to.trim()} (${ROLE_LABEL[role].toLowerCase()})`
       const bytes = buildPatientPdf({
@@ -120,7 +122,7 @@ export function SharePatient() {
   return (
     <main className="page">
       <PageHeader
-        eyebrow={fullName(patient)}
+        eyebrow={nameAndBirth(patient)}
         title="Condividi la scheda"
         back={<button className="btn btn-ghost" onClick={() => navigate(-1)}><Icon name="back" size={18} /> Indietro</button>}
       />

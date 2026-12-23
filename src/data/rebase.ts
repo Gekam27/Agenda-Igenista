@@ -34,16 +34,19 @@ export class ChangedElsewhereError<T = Record<string, unknown>> extends Error {
 
 /** Il record è stato cancellato mentre il modulo era aperto. Niente è stato scritto. */
 export class GoneElsewhereError extends Error {
-  constructor(message: string) {
+  /** Che cosa non c'è più. */
+  readonly what: 'patient' | 'visit'
+  constructor(what: 'patient' | 'visit', message: string) {
     super(message)
     this.name = 'GoneElsewhereError'
+    this.what = what
   }
 }
 
 const META = ['id', 'createdAt', 'updatedAt']
 
 /** Uguaglianza per valori JSON; assente, undefined e chiavi in ordine diverso non contano. */
-function same(a: unknown, b: unknown): boolean {
+export function same(a: unknown, b: unknown): boolean {
   if (a === b) return true
   if (a == null || b == null) return a == null && b == null
   if (typeof a !== 'object' || typeof b !== 'object') return false
@@ -83,27 +86,34 @@ export function rebase<T extends BaseRecord>(
 /** Salva la scheda di un paziente già esistente, partita dalla versione `base`. */
 export async function savePatientEdit(store: Pick<DataStore, 'patients'>, draft: Patient, base: Patient): Promise<Patient> {
   const current = await store.patients.get(base.id)
-  if (!current) throw new GoneElsewhereError('Questo paziente è stato cancellato mentre lo modificavi: niente è stato salvato.')
+  if (!current) throw new GoneElsewhereError('patient', 'Questo paziente è stato cancellato mentre lo modificavi: niente è stato salvato.')
   const { merged, fields } = rebase(base, draft, current)
   if (fields.length) throw new ChangedElsewhereError(fields, current, merged)
   return store.patients.save(merged)
 }
 
 /** Note, cronologia dei riordini e nota approvata descrivono lo stesso testo: mai mescolate tra versioni diverse. */
-const VISIT_GROUPS = [['notes', 'notesHistory', 'approvedNote']] as const
+export const VISIT_GROUPS = [['notes', 'notesHistory', 'approvedNote']] as const
 
-/** Salva una visita. Senza `base` è una visita nuova. */
+/**
+ * Salva una visita. `base` senza id = visita nuova, con i valori proposti all'apertura: se nel frattempo lo stesso
+ * appuntamento ha già una visita (in poltrona, un'altra scheda), si aggiorna quella e non se ne crea una seconda.
+ */
 export async function saveVisitEdit(
   store: Pick<DataStore, 'patients' | 'visits'>,
   draft: Draft<Visit>,
-  base?: Visit,
+  base?: Partial<Visit>,
 ): Promise<Visit> {
   if (!(await store.patients.get(draft.patientId)))
-    throw new GoneElsewhereError('Questo paziente è stato cancellato: la visita non si può salvare.')
-  if (!base) return store.visits.save(draft)
-  const current = await store.visits.get(base.id)
-  if (!current) throw new GoneElsewhereError('Questa visita è stata eliminata mentre la modificavi.')
-  const { merged, fields } = rebase(base, draft as Visit, current, VISIT_GROUPS)
+    throw new GoneElsewhereError('patient', 'Questo paziente è stato cancellato: la visita non si può salvare.')
+  const current = base?.id
+    ? await store.visits.get(base.id)
+    : draft.appointmentId
+      ? await store.visits.byAppointment(draft.appointmentId)
+      : undefined
+  if (!base?.id && (!base || !current)) return store.visits.save(draft)
+  if (!current) throw new GoneElsewhereError('visit', 'Questa visita è stata eliminata mentre la modificavi. Salva di nuovo solo se vuoi ricrearla.')
+  const { merged, fields } = rebase(base as Visit, draft as Visit, current, VISIT_GROUPS)
   if (fields.length) {
     // La nota approvata salvata resta la nota approvata: del modulo si tiene il testo.
     const kept = fields.includes('notes') ? { ...merged, notesHistory: current.notesHistory, approvedNote: current.approvedNote } : merged

@@ -6,6 +6,11 @@ export function fullName(p: Pick<Patient, 'firstName' | 'lastName'>): string {
   return `${p.firstName} ${p.lastName}`.trim()
 }
 
+/** Nome e data di nascita: dove si scrive, si firma o si cancella, il solo nome non distingue gli omonimi. */
+export function nameAndBirth(p: Pick<Patient, 'firstName' | 'lastName' | 'birthDate'>): string {
+  return p.birthDate ? `${fullName(p)} · ${p.birthDate.split('-').reverse().join('/')}` : fullName(p)
+}
+
 export function initials(p: Pick<Patient, 'firstName' | 'lastName'>): string {
   return `${p.firstName.charAt(0)}${p.lastName.charAt(0)}`.toUpperCase()
 }

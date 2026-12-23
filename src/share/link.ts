@@ -116,9 +116,12 @@ export async function createShareLink(
 }
 
 export async function revokeShareLink(id: string): Promise<void> {
+  // Senza accesso completo il server non dà errore: aggiorna zero righe e il link resterebbe aperto.
+  if (!(await currentSession())) throw new Error('Per revocare il link accedi di nuovo al cloud nelle impostazioni.')
   const sb = await client()
-  const { error } = await sb.from('shared_cards').update({ revoked: true, ciphertext: '' }).eq('id', id)
+  const { data, error } = await sb.from('shared_cards').update({ revoked: true, ciphertext: '' }).eq('id', id).select('id')
   if (error) throw new Error(error.message)
+  if (!data?.length) throw new Error('Il link non è stato revocato: risulta creato con un altro accesso al cloud.')
 }
 
 export interface LinkStat {

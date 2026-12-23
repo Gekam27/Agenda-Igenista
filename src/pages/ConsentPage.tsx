@@ -4,7 +4,7 @@ import { store } from '../data'
 import { SIGNER_ROLES, type Consent, type SignerRole } from '../data/types'
 import { formatDate, today } from '../domain/dates'
 import { CHOICE_LABEL, currentConsent, INFORMATIVA_VERSION, informativaText } from '../domain/informativa'
-import { fullName } from '../domain/patients'
+import { fullName, nameAndBirth } from '../domain/patients'
 import { buildConsentPdf } from '../share/consentPdf'
 import { deliverPdf } from '../share/deliver'
 import { PageHeader, useToast } from '../ui/Feedback'
@@ -58,6 +58,8 @@ export function ConsentPage() {
       })
       toast('Consenso salvato')
       navigate(`/pazienti/${id}`)
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Consenso non salvato: riprova')
     } finally {
       setBusy(false)
     }
@@ -66,7 +68,7 @@ export function ConsentPage() {
   return (
     <main className="page">
       <PageHeader
-        eyebrow={fullName(patient)}
+        eyebrow={nameAndBirth(patient)}
         title="Informativa e consenso"
         back={<button className="btn btn-ghost" onClick={() => navigate(-1)}><Icon name="back" size={18} /> Indietro</button>}
       />
