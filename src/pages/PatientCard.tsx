@@ -1,3 +1,4 @@
+import { chairPath } from '../ui/chairPath'
 import { useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { store } from '../data'
@@ -8,12 +9,16 @@ import { fullName } from '../domain/patients'
 import { recallDue, recallMonthsFor } from '../domain/recalls'
 import { Avatar } from '../ui/Avatar'
 import { PageHeader, Sheet, useToast } from '../ui/Feedback'
-import { birthLine } from '../ui/format'
-import { StudioBadge, StudioChip } from '../ui/studio'
+import { STATUS_LABEL } from '../ui/format'
+import { Directory } from './patients/Directory'
+import { ageAt, displayTime } from '../domain/dates'
+import { indexTrend } from '../domain/progress'
+import './patients/patients.css'
+import { StudioBadge } from '../ui/studio'
 import { useObjectUrl, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { prepareImage } from '../ui/images'
-import { TreatmentChip } from '../ui/TreatmentChip'
+
 import { hasPerioData, perioSummary } from '../domain/perio'
 import { PerioChart, PerioLegend, type ChartMode } from '../ui/perio/PerioChart'
 import { PerioSummary } from '../ui/perio/PerioEditor'
@@ -34,9 +39,30 @@ const KIND_LABEL: Record<PhotoKind, string> = {
 }
 
 export function PatientCard() {
-  const { id = '' } = useParams()
-  const navigate = useNavigate()
-  const { data } = useQuery(async () => {
+  const { id } = useParams()
+  return (
+    <main className={'np-workspace' + (id ? ' np-open' : '')}>
+      <Directory selected={id} />
+      {id ? (
+        <RecordView key={id} id={id} />
+      ) : (
+        <div className="np-prompt">
+          <section>
+            <h2>Seleziona un paziente</h2>
+            <p>Verifica la data di nascita e lo studio prima di aprire la cartella.</p>
+          </section>
+        </div>
+      )}
+    </main>
+  )
+}
+
+// La chiave sul componente separa anche query, foto e pannelli della scheda precedente.
+function RecordView({ id }: { id: string }) {
+  const [dialog, setDialog] = useState<'tools' | 'chair' | 'appointments' | 'indices'>()
+  const photosRef = useRef<HTMLDivElement>(null)
+  const close = () => setDialog(undefined)
+  const { data, error } = useQuery(async () => {
     const [patient, visits, appts, photos, studios, treatments] = await Promise.all([
       store.patients.get(id),
       store.visits.byPatient(id),
@@ -58,156 +84,386 @@ export function PatientCard() {
   }, [id])
   const [showAll, setShowAll] = useState(false)
 
-  if (!data) return <main className="page" aria-busy="true" />
+  if (error) return <p role="alert">Cartella non disponibile. Riprova.</p>
+  if (!data) return <section aria-busy="true" />
   const { patient, visits, appts, photos, studios, treatments, settings } = data
   if (!patient)
     return (
-      <main className="page">
+      <section className="page">
         <PageHeader title="Paziente non trovato" />
         <Link to="/pazienti">Torna all'elenco</Link>
-      </main>
+      </section>
     )
 
-  const upcoming = appts.filter((a) => a.date >= today() && a.status === 'previsto')
-  const firstYear = [...visits.map((v) => v.date), ...appts.filter((a) => a.status === 'fatto').map((a) => a.date)].sort()[0]
+  const date = today()
+  const upcoming = appts.filter((a) => a.date >= date && a.status === 'previsto')
+  const firstYear = [
+    ...visits.map((v) => v.date),
+    ...appts.filter((a) => a.status === 'fatto').map((a) => a.date),
+  ].sort()[0]
   const recall = visits[0] ? recallDue(patient, visits[0], settings) : undefined
   const shownVisits = showAll ? visits : visits.slice(0, 4)
 
+  const next = upcoming[0]
+  const todays = upcoming.filter((a) => a.date === date)
+  const photoCount = photos.filter((p) => p.id !== patient.profilePhotoId).length
+  const indices = [indexTrend(visits, 'plaqueIndex'), indexTrend(visits, 'bleedingIndex')]
+  const appointment = (a: (typeof appts)[number], compact = false) => (
+    <Link key={a.id} className="np-entry" to={'/appuntamento/' + a.id}>
+      <div>
+        {a.date === date ? 'Oggi' : formatShort(a.date)}
+        {a.date !== date && <small>{a.date.slice(0, 4)}</small>}
+        <strong>{displayTime(a.time)}</strong>
+      </div>
+      <div>
+        <b>{treatments.get(a.treatmentTypeId)?.name || 'Appuntamento'}</b>
+        <p className="np-meta">
+          {a.durationMin} min · {studios.get(a.studioId)?.name} {!compact && ' · ' + STATUS_LABEL[a.status]}
+        </p>
+      </div>
+      <Icon name="next" size={16} />
+    </Link>
+  )
   return (
-    <main className="page">
-      {/* Pulsanti compatti: con il font di iPhone i tre in riga uscivano dallo schermo */}
-      <div className="row-between" style={{ gap: 8 }}>
-        <button className="btn btn-ghost" style={{ paddingInline: 4 }} onClick={() => navigate(-1)}><Icon name="back" size={18} /> Indietro</button>
-        <div className="row" style={{ gap: 8 }}>
-          <Link className="btn" style={{ paddingInline: 12 }} to={`/pazienti/${id}/vista`} aria-label="Mostra al paziente"><Icon name="mostra" size={18} /> Mostra</Link>
-          <Link className="btn" style={{ paddingInline: 12 }} to={`/pazienti/${id}/modifica`}><Icon name="edit" size={18} /> Modifica</Link>
+    <article className="np-record">
+      <div className="np-toolbar">
+        <Link to="/pazienti" className="np-link">
+          <Icon name="back" size={16} /> Pazienti
+        </Link>
+        <Link className="np-link" to={`/pazienti/${id}/vista`} aria-label="Mostra al paziente">
+          Mostra
+        </Link>
+        <Link className="np-link" to={`/pazienti/${id}/modifica`}>
+          <Icon name="edit" size={16} /> Modifica
+        </Link>
+        <button className="np-link" aria-label="Altre azioni" onClick={() => setDialog('tools')}>
+          <Icon name="altro" size={18} />
+        </button>
+      </div>
+      <header className="np-id">
+        <div className="np-identity">
+          {patient.profilePhotoId && <ProfilePhoto patientId={id} />}
+          <div>
+            <h1>{fullName(patient)}</h1>
+            <div className="np-meta">
+              {patient.birthDate
+                ? patient.birthDate.split('-').reverse().join('/') +
+                  ' · ' +
+                  ageAt(patient.birthDate, today()) +
+                  ' anni'
+                : 'Nascita non registrata'}
+              {patient.studioIds
+                .map((sid) => studios.get(sid))
+                .map(
+                  (s) =>
+                    s && (
+                      <span key={s.id}>
+                        <StudioBadge studio={s} size={18} />
+                        {s.name}
+                      </span>
+                    ),
+                )}
+              {patient.archived && <b>Archiviato</b>}
+            </div>
+          </div>
         </div>
-      </div>
-
-      <div className="row" style={{ gap: 16 }}>
-        <ProfilePhoto patientId={id} />
-        <div className="stack-sm" style={{ minWidth: 0 }}>
-          <h1 className="title">{fullName(patient)}</h1>
-          <p className="muted">{birthLine(patient)}</p>
-          {patient.taxCode && <p className="muted">CF {patient.taxCode}</p>}
+        {(patient.allergies || patient.medicalNotes) && (
+          <section aria-label="Avvertenze" className="np-warning">
+            <Icon name="attenzione" size={18} />
+            <div>
+              {patient.allergies && <b>Allergie · {patient.allergies}</b>}
+              {patient.medicalNotes && <span className="pre-line">{patient.medicalNotes}</span>}
+            </div>
+          </section>
+        )}
+        <div className="np-start">
+          {todays.length ? (
+            <button className="btn btn-primary" onClick={() => setDialog('chair')}>
+              In poltrona <Icon name="next" size={17} />
+            </button>
+          ) : (
+            <Link className="btn btn-primary" to={chairPath(id)}>
+              In poltrona <Icon name="next" size={17} />
+            </Link>
+          )}
+          <button
+            className="np-link"
+            onClick={() => {
+              photosRef.current?.focus()
+              photosRef.current?.scrollIntoView({ block: 'start' })
+            }}
+          >
+            Allegati · {photoCount}
+          </button>
         </div>
-      </div>
-
-      <div className="row wrap" style={{ gap: 8 }}>
-        {patient.studioIds.map((sid) => studios.get(sid)).filter(Boolean).map((s) => (
-          <StudioChip key={s!.id} studio={s!} />
-        ))}
-        {firstYear && <span className="chip">Paziente dal {fromISODate(firstYear).getFullYear()}</span>}
-        {patient.archived && <span className="chip">Archiviato</span>}
-      </div>
-
-      {(patient.allergies || patient.medicalNotes) && (
-        <section className="callout callout-danger" aria-label="Avvertenze">
-          <p className="callout-title"><Icon name="attenzione" size={20} strokeWidth={2} /> Attenzione</p>
-          {patient.allergies && <p className="small"><span className="strong">Allergie:</span> {patient.allergies}</p>}
-          {patient.medicalNotes && <p className="small pre-line">{patient.medicalNotes}</p>}
-        </section>
-      )}
-
-      <section className="box">
-        <p className="eyebrow">Riferimenti</p>
-        <div className="grid-2">
-          <Info label="Telefono" value={patient.phone} href={patient.phone ? `tel:${patient.phone.replace(/\s/g, '')}` : undefined} />
-          <Info label="Prossimo richiamo" value={recall ? capitalize(formatMonth(recall)) : undefined} note={recall ? `ogni ${recallMonthsFor(patient, settings)} mesi` : undefined} />
+      </header>
+      <div className="np-columns">
+        <div>
+          <div className="row-between">
+            <h2>
+              <button className="np-link" onClick={() => setDialog('appointments')}>
+                Appuntamenti <Icon name="next" size={16} />
+              </button>
+            </h2>
+            <Link className="np-link" to={`/appuntamento/nuovo?patient=${id}`}>
+              <Icon name="plus" size={16} /> Fissa
+            </Link>
+          </div>
+          {next ? appointment(next, true) : <p className="muted">Nessun appuntamento in programma.</p>}
+          {visits[0]?.nextTime && (
+            <div className="np-plan">
+              <b>
+                Dalla visita del {formatShort(visits[0].date)} {visits[0].date.slice(0, 4)}
+              </b>
+              <p className="pre-line">{visits[0].nextTime}</p>
+            </div>
+          )}
+          <div className="row-between np-section">
+            <h2>
+              Visite <small>{visits.length}</small>
+            </h2>
+            <Link className="np-link" to={`/pazienti/${id}/visita`}>
+              <Icon name="plus" size={16} /> Nuova visita
+            </Link>
+          </div>
+          {visits.length === 0 && <p className="muted">Ancora nessuna visita registrata.</p>}
+          <div>
+            {shownVisits.map((v, i) => {
+              const t = v.treatmentTypeId ? treatments.get(v.treatmentTypeId) : undefined
+              return (
+                <Link key={v.id} to={`/pazienti/${id}/visita/${v.id}`} className="np-entry">
+                  <div>
+                    {formatShort(v.date)}
+                    <small>{v.date.slice(0, 4)}</small>
+                  </div>
+                  <div className="np-visit">
+                    <b>{t?.name || 'Visita'}</b>
+                    {v.studioId && <div className="np-meta">{studios.get(v.studioId)?.name}</div>}
+                    {v.notes &&
+                      (looksTidy(v.notes) ? (
+                        <NotesText text={v.notes} className="quote" />
+                      ) : (
+                        <p className="quote pre-line">“{v.notes}”</p>
+                      ))}
+                    {(v.plaqueIndex != null || v.bleedingIndex != null) && (
+                      <p className="muted">
+                        {v.plaqueIndex != null && `Placca ${v.plaqueIndex}%`}
+                        {v.plaqueIndex != null && v.bleedingIndex != null && ' · '}
+                        {v.bleedingIndex != null && `Sanguinamento ${v.bleedingIndex}%`}
+                      </p>
+                    )}
+                    {hasPerioData(v.perio) && <p className="muted">Sondaggio: {perioSummary(v.perio)}</p>}
+                    {v.probing && (
+                      <p className="muted pre-line">
+                        {hasPerioData(v.perio) ? 'Note sondaggio' : 'Sondaggio'}: {v.probing}
+                      </p>
+                    )}
+                    {i > 0 && v.nextTime && (
+                      <p className="small" style={{ color: 'var(--color-warning-text)' }}>
+                        Prossima volta: {lcFirst(v.nextTime)}
+                      </p>
+                    )}
+                  </div>
+                  <Icon name="next" size={16} />
+                </Link>
+              )
+            })}
+          </div>
+          {visits.length > 4 && (
+            <button
+              className="btn btn-ghost small"
+              style={{ alignSelf: 'flex-start' }}
+              onClick={() => setShowAll((x) => !x)}
+            >
+              {showAll ? 'Mostra meno' : `Mostra tutte le ${visits.length} visite`}
+            </button>
+          )}
+          {appts.some((a) => a.status === 'non_presentato') && (
+            <div className="row wrap" style={{ gap: 6 }}>
+              {appts
+                .filter((a) => a.status === 'non_presentato')
+                .map((a) => (
+                  <span key={a.id} className="chip chip-critical">
+                    <Icon name="non-presentato" size={14} strokeWidth={2} /> Non presentato ·{' '}
+                    {formatShort(a.date)}
+                  </span>
+                ))}
+            </div>
+          )}
+        </div>
+        <aside className="np-facts">
+          <h2>Indici clinici</h2>
+          <div className="np-pair" title="Andamento delle ultime sei misure disponibili">
+            {indices.map(({ key, last, points }) => {
+              const series = points.slice(-6)
+              return (
+                <div key={key}>
+                  {key === 'plaqueIndex' ? 'Placca' : 'Sanguinamento'}
+                  {last ? (
+                    <>
+                      <div className="row">
+                        <b>{last.value}%</b>
+                        {series.length > 1 && (
+                          <svg aria-hidden="true" viewBox="0 0 64 32" width={64}>
+                            <polyline
+                              stroke="currentColor"
+                              fill="none"
+                              points={series
+                                .map((p, i) =>
+                                  [2 + (i * 60) / (series.length - 1), 30 - p.value * 0.28].join(','),
+                                )
+                                .join(' ')}
+                            />
+                            {series.map((p, i) => (
+                              <circle
+                                key={i}
+                                cx={2 + (i * 60) / (series.length - 1)}
+                                cy={30 - p.value * 0.28}
+                                r={1.8}
+                                fill="currentColor"
+                              />
+                            ))}
+                          </svg>
+                        )}
+                      </div>
+                      {formatShort(last.date)} {last.date.slice(0, 4)}
+                    </>
+                  ) : (
+                    <p>Non rilevato</p>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+          {indices.some((x) => x.last) && (
+            <button className="np-link" onClick={() => setDialog('indices')}>
+              Confronta le visite
+              <Icon name="next" size={16} />
+            </button>
+          )}
+          {visits.some((v) => hasPerioData(v.perio)) && (
+            <button className="np-link" onClick={() => document.getElementById('np-perio')?.focus()}>
+              Sondaggio parodontale
+              <Icon name="next" size={16} />
+            </button>
+          )}
+          <h2>Archivio</h2>
+          <button className="np-link" onClick={() => photosRef.current?.focus()}>
+            Foto e documenti · {photoCount}
+            <Icon name="next" size={16} />
+          </button>
+          <button className="np-link" onClick={() => document.getElementById('np-privacy')?.focus()}>
+            Consenso e privacy
+            <Icon name="next" size={16} />
+          </button>
+          <h2>Riferimenti</h2>
+          <Info
+            label="Telefono"
+            value={patient.phone}
+            href={patient.phone ? 'tel:' + patient.phone.replace(/\s/g, '') : undefined}
+          />
+          <Info
+            label="Prossimo richiamo"
+            value={recall ? capitalize(formatMonth(recall)) : undefined}
+            note={recall ? `ogni ${recallMonthsFor(patient, settings)} mesi` : undefined}
+          />
           <Info label="Dentista" value={patient.dentist} />
           <Info label="Ortodontista" value={patient.orthodontist} />
-        </div>
-      </section>
-
-      <section className="box">
-        <div className="row-between">
-          <p className="eyebrow">Prossimi appuntamenti</p>
-          <Link className="btn btn-ghost small" to={`/appuntamento/nuovo?patient=${id}`}><Icon name="plus" size={18} /> Fissa</Link>
-        </div>
-        {upcoming.length ? (
-          upcoming.slice(0, 3).map((a) => (
-            <Link key={a.id} to={`/appuntamento/${a.id}`} className="row" style={{ color: 'var(--color-text)', alignItems: 'flex-start' }} aria-label={`${capitalize(formatDate(a.date))}, ${a.time}, ${studios.get(a.studioId)?.name ?? ''}`}>
-              <StudioBadge studio={studios.get(a.studioId)} />
-              <span className="small">
-                {capitalize(formatDate(a.date))}, <span className="nowrap">{a.time}</span> · {treatments.get(a.treatmentTypeId)?.name}
-              </span>
-            </Link>
-          ))
-        ) : (
-          <p className="muted">Nessun appuntamento in programma.</p>
-        )}
-      </section>
-
-      <LatestPerio visits={visits} />
-
-      <Link to={`/esporta-ai?paziente=${id}`} className="sunken-link">
-        <span className="small"><span className="strong">Per la tua AI:</span> esporta la scheda per Claude, ChatGPT…</span>
-        <Icon name="avanti" size={20} />
-      </Link>
-
-      <section className="box">
-        <div className="row-between">
-          <p className="eyebrow">Storico visite</p>
-          <Link className="btn btn-ghost small" to={`/pazienti/${id}/visita`}><Icon name="plus" size={18} /> Nuova visita</Link>
-        </div>
-        {visits.length === 0 && <p className="muted">Ancora nessuna visita registrata.</p>}
-        <div>
-          {shownVisits.map((v, i) => {
-            const t = v.treatmentTypeId ? treatments.get(v.treatmentTypeId) : undefined
-            return (
-              <Link key={v.id} to={`/pazienti/${id}/visita/${v.id}`} className="timeline-item" style={{ color: 'var(--color-text)' }}>
-                <div className="timeline-rail">
-                  <div className={`timeline-dot${i === 0 ? ' current' : ''}`} />
-                  {i < shownVisits.length - 1 && <div className="timeline-line" />}
-                </div>
-                <div className="timeline-body">
-                  <p className="visit-date">{capitalize(formatDate(v.date))}</p>
-                  {(t || v.studioId) && (
-                    <div className="row wrap" style={{ gap: 8 }}>
-                      {t && <TreatmentChip treatment={t} />}
-                      {v.studioId && studios.get(v.studioId) && (
-                        <span className="row visit-studio" style={{ gap: 5 }}>
-                          <StudioBadge studio={studios.get(v.studioId)} size={16} /> {studios.get(v.studioId)!.name}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                  {v.notes && (looksTidy(v.notes) ? <NotesText text={v.notes} className="quote" /> : <p className="quote pre-line">“{v.notes}”</p>)}
-                  {(v.plaqueIndex != null || v.bleedingIndex != null) && (
-                    <p className="muted">
-                      {v.plaqueIndex != null && `Placca ${v.plaqueIndex}%`}
-                      {v.plaqueIndex != null && v.bleedingIndex != null && ' · '}
-                      {v.bleedingIndex != null && `Sanguinamento ${v.bleedingIndex}%`}
-                    </p>
-                  )}
-                  {hasPerioData(v.perio) && <p className="muted">Sondaggio: {perioSummary(v.perio)}</p>}
-                  {v.probing && <p className="muted pre-line">{hasPerioData(v.perio) ? 'Note sondaggio' : 'Sondaggio'}: {v.probing}</p>}
-                  {v.nextTime && <p className="small" style={{ color: 'var(--color-warning-text)' }}>Prossima volta: {lcFirst(v.nextTime)}</p>}
-                </div>
+          {firstYear && <Info label="Paziente dal" value={String(fromISODate(firstYear).getFullYear())} />}
+          {patient.taxCode && <Info label="Codice fiscale" value={patient.taxCode} />}
+          {patient.email && <Info label="Email" value={patient.email} />}
+        </aside>
+      </div>
+      <div tabIndex={-1} id="np-perio">
+        <LatestPerio visits={visits} />
+      </div>
+      <div tabIndex={-1} ref={photosRef}>
+        <PhotoSection patientId={id} photos={photos} profilePhotoId={patient.profilePhotoId} />
+      </div>
+      <div tabIndex={-1} id="np-privacy">
+        <PrivacySection patientId={id} name={fullName(patient)} />
+      </div>
+      {dialog && (
+        <Sheet
+          title={
+            {
+              chair: 'In poltrona',
+              appointments: 'Appuntamenti',
+              indices: 'Indici clinici',
+              tools: 'Altre azioni',
+            }[dialog]
+          }
+          onClose={close}
+        >
+          <p>
+            {fullName(patient)} ·{' '}
+            {patient.birthDate?.split('-').reverse().join('/') || 'Nascita non registrata'}
+          </p>
+          {dialog === 'appointments' && (
+            <>
+              <Link className="btn btn-primary" to={`/appuntamento/nuovo?patient=${id}`}>
+                Fissa appuntamento
               </Link>
-            )
-          })}
-        </div>
-        {visits.length > 4 && (
-          <button className="btn btn-ghost small" style={{ alignSelf: 'flex-start' }} onClick={() => setShowAll((x) => !x)}>
-            {showAll ? 'Mostra meno' : `Mostra tutte le ${visits.length} visite`}
-          </button>
-        )}
-        {appts.some((a) => a.status === 'non_presentato') && (
-          <div className="row wrap" style={{ gap: 6 }}>
-            {appts.filter((a) => a.status === 'non_presentato').map((a) => (
-              <span key={a.id} className="chip chip-critical">
-                <Icon name="non-presentato" size={14} strokeWidth={2} /> Non presentato · {formatShort(a.date)}
-              </span>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <PhotoSection patientId={id} photos={photos} profilePhotoId={patient.profilePhotoId} />
-
-      <PrivacySection patientId={id} name={fullName(patient)} />
-    </main>
+              {appts.length === 0 && <p>Nessun appuntamento</p>}
+              {appts.map((a) => appointment(a))}
+            </>
+          )}
+          {dialog === 'indices' && (
+            <table className="np-index">
+              <thead>
+                <tr>
+                  <th>Visita</th>
+                  <th>Placca</th>
+                  <th>Sanguinamento</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visits.map((v) => (
+                  <tr key={v.id}>
+                    <td>
+                      {formatShort(v.date)} {v.date.slice(0, 4)}
+                    </td>
+                    <td>{v.plaqueIndex == null ? '—' : v.plaqueIndex + '%'}</td>
+                    <td>{v.bleedingIndex == null ? '—' : v.bleedingIndex + '%'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {dialog === 'chair' && (
+            <>
+              <p>Scegli l’appuntamento di oggi</p>
+              {todays.map((a) => (
+                <Link className="btn" key={a.id} to={chairPath(a)}>
+                  {displayTime(a.time)} · {studios.get(a.studioId)?.name} ·{' '}
+                  {treatments.get(a.treatmentTypeId)?.name}
+                </Link>
+              ))}
+              <Link className="btn btn-ghost" to={chairPath(id)}>
+                Senza appuntamento
+              </Link>
+            </>
+          )}
+          {dialog === 'tools' && (
+            <>
+              <div className="row">
+                <ProfilePhoto patientId={id} />
+                Foto profilo
+              </div>
+              <Link className="np-link" to={`/pazienti/${id}/condividi`}>
+                Condividi la scheda (PDF)
+              </Link>
+              <Link className="np-link" to={`/pazienti/${id}/consenso`}>
+                Consenso e privacy
+              </Link>
+              <Link className="np-link" to={`/esporta-ai?paziente=${id}`}>
+                Esporta la scheda per AI
+              </Link>
+            </>
+          )}
+        </Sheet>
+      )}
+    </article>
   )
 }
 
@@ -215,7 +471,10 @@ function PrivacySection({ patientId, name }: { patientId: string; name: string }
   const navigate = useNavigate()
   const toast = useToast()
   const { data } = useQuery(async () => {
-    const [consents, shares] = await Promise.all([store.consents.byPatient(patientId), store.shares.byPatient(patientId)])
+    const [consents, shares] = await Promise.all([
+      store.consents.byPatient(patientId),
+      store.shares.byPatient(patientId),
+    ])
     return { consent: currentConsent(consents), shares }
   }, [patientId])
   if (!data) return null
@@ -226,7 +485,11 @@ function PrivacySection({ patientId, name }: { patientId: string; name: string }
       <Link className="btn btn-primary btn-block" to={`/pazienti/${patientId}/condividi`}>
         <Icon name="condividi" size={18} /> Condividi la scheda (PDF)
       </Link>
-      <Link className="row-between" to={`/pazienti/${patientId}/consenso`} style={{ color: 'var(--color-text)', minHeight: 44 }}>
+      <Link
+        className="row-between"
+        to={`/pazienti/${patientId}/consenso`}
+        style={{ color: 'var(--color-text)', minHeight: 44 }}
+      >
         <span className="small">
           {consent
             ? `Consenso firmato il ${formatShort(consent.date)} ${consent.date.slice(0, 4)}${consent.choices.condivisione ? '' : ' · niente condivisione'}`
@@ -237,15 +500,25 @@ function PrivacySection({ patientId, name }: { patientId: string; name: string }
       </Link>
       {shares.length > 0 && (
         <p className="muted small">
-          Condivisa {shares.length === 1 ? '1 volta' : `${shares.length} volte`}, l’ultima il {formatShort(shares[0].date)} con {shares[0].recipient}.
+          Condivisa {shares.length === 1 ? '1 volta' : `${shares.length} volte`}, l’ultima il{' '}
+          {formatShort(shares[0].date)} con {shares[0].recipient}.
         </p>
       )}
-      <button className="btn btn-ghost small" style={{ alignSelf: 'flex-start', color: 'var(--color-danger-text)' }} onClick={async () => {
-        if (!confirm(`Cancellare per sempre la scheda di ${name}? Visite, foto, consensi e registro spariscono e non si possono recuperare.`)) return
-        await store.patients.remove(patientId)
-        toast('Scheda cancellata')
-        navigate('/pazienti', { replace: true })
-      }}>
+      <button
+        className="btn btn-ghost small"
+        style={{ alignSelf: 'flex-start', color: 'var(--color-danger-text)' }}
+        onClick={async () => {
+          if (
+            !confirm(
+              `Cancellare per sempre la scheda di ${name}? Visite, foto, consensi e registro spariscono e non si possono recuperare.`,
+            )
+          )
+            return
+          await store.patients.remove(patientId)
+          toast('Scheda cancellata')
+          navigate('/pazienti', { replace: true })
+        }}
+      >
         <Icon name="trash" size={16} /> Cancella scheda
       </button>
     </section>
@@ -255,9 +528,21 @@ function PrivacySection({ patientId, name }: { patientId: string; name: string }
 function Info({ label, value, href, note }: { label: string; value?: string; href?: string; note?: string }) {
   return (
     <div>
-      <p className="muted" style={{ fontSize: 12 }}>{label}</p>
-      {href ? <a href={href} className="info-value">{value}</a> : <p className="info-value nowrap">{value || '—'}</p>}
-      {note && <p className="muted" style={{ fontSize: 12 }}>{note}</p>}
+      <p className="muted" style={{ fontSize: 14 }}>
+        {label}
+      </p>
+      {href ? (
+        <a href={href} className="info-value">
+          {value}
+        </a>
+      ) : (
+        <p className="info-value nowrap">{value || '—'}</p>
+      )}
+      {note && (
+        <p className="muted" style={{ fontSize: 14 }}>
+          {note}
+        </p>
+      )}
     </div>
   )
 }
@@ -275,19 +560,51 @@ function ProfilePhoto({ patientId }: { patientId: string }) {
   }
   return (
     <>
-      <button type="button" onClick={() => input.current?.click()} style={{ border: 0, padding: 0, background: 'none', cursor: 'pointer', position: 'relative' }} aria-label="Cambia foto profilo">
-        <Avatar patient={patient} size={84} />
-        <span className="avatar" style={{ position: 'absolute', right: -2, bottom: -2, width: 28, height: 28, background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
+      <button
+        type="button"
+        onClick={() => input.current?.click()}
+        style={{ border: 0, padding: 0, background: 'none', cursor: 'pointer', position: 'relative' }}
+        aria-label="Cambia foto profilo"
+      >
+        <Avatar patient={patient} size={56} />
+        <span
+          className="avatar"
+          style={{
+            position: 'absolute',
+            right: -2,
+            bottom: -2,
+            width: 23,
+            height: 23,
+            background: 'var(--color-surface)',
+            border: '1px solid var(--color-border)',
+          }}
+        >
           <Icon name="camera" size={16} />
         </span>
       </button>
-      <input ref={input} type="file" accept="image/*" capture="user" hidden onChange={(e) => onFile(e.target.files?.[0])} />
+      <input
+        ref={input}
+        type="file"
+        accept="image/*"
+        capture="user"
+        hidden
+        onChange={(e) => onFile(e.target.files?.[0])}
+      />
     </>
   )
 }
 
-function PhotoSection({ patientId, photos, profilePhotoId }: { patientId: string; photos: Photo[]; profilePhotoId?: string }) {
+function PhotoSection({
+  patientId,
+  photos,
+  profilePhotoId,
+}: {
+  patientId: string
+  photos: Photo[]
+  profilePhotoId?: string
+}) {
   const input = useRef<HTMLInputElement>(null)
+  const [filter, setFilter] = useState('')
   const [kind, setKind] = useState<PhotoKind>('intraorale')
   const [pending, setPending] = useState<File[]>()
   const [busy, setBusy] = useState(false)
@@ -317,7 +634,9 @@ function PhotoSection({ patientId, photos, profilePhotoId }: { patientId: string
       <div className="row-between">
         <p className="eyebrow">Foto e documenti</p>
         {list.length > 0 && (
-          <button type="button" className="btn btn-ghost small" onClick={pick}><Icon name="plus" size={18} /> Aggiungi</button>
+          <button type="button" className="btn btn-ghost small" onClick={pick}>
+            <Icon name="plus" size={18} /> Aggiungi
+          </button>
         )}
       </div>
       <input
@@ -333,22 +652,57 @@ function PhotoSection({ patientId, photos, profilePhotoId }: { patientId: string
         }}
       />
       {list.length > 0 ? (
-        <div className="grid-3">
-          {list.map((p) => <PhotoTile key={p.id} photo={p} onOpen={() => setOpen(p)} />)}
-        </div>
+        <>
+          <select
+            className="input"
+            aria-label="Filtra gli allegati"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          >
+            <option value="">Tutti gli allegati · {list.length}</option>
+            {PHOTO_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {KIND_LABEL[k]} · {list.filter((x) => x.kind === k).length}
+              </option>
+            ))}
+          </select>
+          <div className="grid-3">
+            {list
+              .filter((x) => !filter || filter === x.kind)
+              .map((p) => (
+                <PhotoTile key={p.id} photo={p} onOpen={() => setOpen(p)} />
+              ))}
+          </div>
+        </>
       ) : (
         <div className="empty-state">
-          <span className="empty-icon"><Icon name="foto" size={24} /></span>
+          <span className="empty-icon">
+            <Icon name="foto" size={24} />
+          </span>
           <p className="strong">Ancora nessuna foto</p>
-          <p className="muted">Foto intraorali, radiografie e documenti restano cifrati su questo telefono.</p>
-          <button type="button" className="btn" onClick={pick}><Icon name="camera" size={18} /> Aggiungi foto</button>
+          <p className="muted">
+            Foto intraorali, radiografie e documenti restano cifrati su questo telefono.
+          </p>
+          <button type="button" className="btn" onClick={pick}>
+            <Icon name="camera" size={18} /> Aggiungi foto
+          </button>
         </div>
       )}
       {pending && (
-        <Sheet title={pending.length === 1 ? 'Che foto è?' : `Che foto sono? (${pending.length})`} onClose={() => !busy && setPending(undefined)}>
+        <Sheet
+          title={pending.length === 1 ? 'Che foto è?' : `Che foto sono? (${pending.length})`}
+          onClose={() => !busy && setPending(undefined)}
+        >
           <div className="segmented" role="radiogroup" aria-label="Tipo di foto">
             {PHOTO_KINDS.filter((k) => k !== 'profilo').map((k) => (
-              <button key={k} type="button" role="radio" aria-checked={kind === k} className={`btn ${kind === k ? 'btn-dark' : ''}`} onClick={() => setKind(k)}>
+              <button
+                key={k}
+                type="button"
+                role="radio"
+                aria-checked={kind === k}
+                className={`btn ${kind === k ? 'btn-dark' : ''}`}
+                onClick={() => setKind(k)}
+              >
                 {KIND_LABEL[k]}
               </button>
             ))}
@@ -366,7 +720,12 @@ function PhotoSection({ patientId, photos, profilePhotoId }: { patientId: string
 function PhotoTile({ photo, onOpen }: { photo: Photo; onOpen: () => void }) {
   const url = useObjectUrl(() => store.photos.thumb(photo.id), [photo.id])
   return (
-    <button type="button" className="photo-tile" onClick={onOpen} aria-label={`${KIND_LABEL[photo.kind]} del ${formatShort(photo.date)}`}>
+    <button
+      type="button"
+      className="photo-tile"
+      onClick={onOpen}
+      aria-label={`${KIND_LABEL[photo.kind]} del ${formatShort(photo.date)}`}
+    >
       {url && <img src={url} alt="" />}
       <span className="photo-caption">
         {photo.caption || KIND_LABEL[photo.kind]}
@@ -386,36 +745,61 @@ function PhotoViewer({ photo, onClose }: { photo: Photo; onClose: () => void }) 
   return (
     <div className="viewer" role="dialog" aria-modal="true" aria-label="Foto">
       <div className="viewer-bar">
-        <button className="btn on-hero" onClick={onClose}><Icon name="close" size={18} /> Chiudi</button>
-        <span className="small">{photo.caption || KIND_LABEL[photo.kind]} · {formatShort(photo.date)}</span>
-        <button className="btn on-hero" onClick={() => setEdit(true)}><Icon name="edit" size={18} /></button>
+        <button className="btn on-hero" onClick={onClose}>
+          <Icon name="close" size={18} /> Chiudi
+        </button>
+        <span className="small">
+          {photo.caption || KIND_LABEL[photo.kind]} · {formatShort(photo.date)}
+        </span>
+        <button className="btn on-hero" aria-label="Modifica foto" onClick={() => setEdit(true)}>
+          <Icon name="edit" size={18} />
+        </button>
       </div>
       {url && <img src={url} alt={photo.caption || KIND_LABEL[photo.kind]} />}
       {edit && (
         <Sheet title="Modifica foto" onClose={() => setEdit(false)}>
           <label className="field">
             <span>Didascalia</span>
-            <input className="input" value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="Es. zona 36-37" />
+            <input
+              className="input"
+              value={caption}
+              onChange={(e) => setCaption(e.target.value)}
+              placeholder="Es. zona 36-37"
+            />
           </label>
           <label className="field">
             <span>Tipo</span>
             <select className="input" value={kind} onChange={(e) => setKind(e.target.value as PhotoKind)}>
-              {PHOTO_KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+              {PHOTO_KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {KIND_LABEL[k]}
+                </option>
+              ))}
             </select>
           </label>
           <div className="form-actions">
-            <button className="btn btn-danger" onClick={async () => {
-              if (!confirm('Eliminare questa foto?')) return
-              await store.photos.remove(photo.id)
-              toast('Foto eliminata')
-              onClose()
-            }}><Icon name="trash" size={18} /> Elimina</button>
-            <button className="btn btn-primary" onClick={async () => {
-              await store.photos.update({ ...photo, caption: caption.trim() || undefined, kind })
-              toast('Foto aggiornata')
-              setEdit(false)
-              onClose()
-            }}>Salva</button>
+            <button
+              className="btn btn-danger"
+              onClick={async () => {
+                if (!confirm('Eliminare questa foto?')) return
+                await store.photos.remove(photo.id)
+                toast('Foto eliminata')
+                onClose()
+              }}
+            >
+              <Icon name="trash" size={18} /> Elimina
+            </button>
+            <button
+              className="btn btn-primary"
+              onClick={async () => {
+                await store.photos.update({ ...photo, caption: caption.trim() || undefined, kind })
+                toast('Foto aggiornata')
+                setEdit(false)
+                onClose()
+              }}
+            >
+              Salva
+            </button>
           </div>
         </Sheet>
       )}
@@ -432,9 +816,16 @@ function LatestPerio({ visits }: { visits: Visit[] }) {
   return (
     <section className="box stack-sm">
       <div className="row-between">
-        <p className="eyebrow">Sondaggio · {formatDate(now.date)}{before && mode === 'compare' ? ` vs ${formatDate(before.date)}` : ''}</p>
+        <p className="eyebrow">
+          Sondaggio · {formatDate(now.date)}
+          {before && mode === 'compare' ? ` vs ${formatDate(before.date)}` : ''}
+        </p>
         {before && (
-          <button type="button" className="btn btn-ghost small" onClick={() => setMode(mode === 'depth' ? 'compare' : 'depth')}>
+          <button
+            type="button"
+            className="btn btn-ghost small"
+            onClick={() => setMode(mode === 'depth' ? 'compare' : 'depth')}
+          >
             {mode === 'depth' ? 'Confronta' : 'Profondità'}
           </button>
         )}
