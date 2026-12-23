@@ -7,7 +7,7 @@ import type { Appointment, ISODate, Patient, Visit } from '../../src/data/types'
 import { addDays, ageAt, formatDate, formatLong, formatMonth, startOfWeek, today } from '../../src/domain/dates'
 import { buildPrepare } from '../../src/domain/giornale'
 import { comparePerio, hasPerioData, perioSummary } from '../../src/domain/perio'
-import { RECALL_LOOKAHEAD_DAYS, addMonths, recallDue, recallMonthsFor, recallState } from '../../src/domain/recalls'
+import { RECALL_LOOKAHEAD_DAYS, addMonths, lastSession, recallDue, recallMonthsFor, recallState, type LastSession } from '../../src/domain/recalls'
 import { notesAsText } from '../../src/domain/tidyNotes'
 import type { Dataset } from './backup'
 import { Privacy, patientCode } from './privacy'
@@ -222,8 +222,9 @@ export class Views {
     if (p.allergies?.trim()) out.push(`- ⚠️ Allergie: ${this.p.text(p.allergies.trim())}`)
     if (p.medicalNotes?.trim()) out.push(`- Anamnesi e avvertenze: ${this.p.text(p.medicalNotes.trim())}`)
     out.push(`- Sedute registrate: ${visits.length}`)
-    if (visits[0]) {
-      const due = recallDue(p, visits[0], this.d.settings)
+    const last = lastSession(visits, this.d.appointments.filter((a) => a.patientId === p.id), t)
+    if (last) {
+      const due = recallDue(p, last, this.d.settings)
       out.push(`- Richiamo: ogni ${recallMonthsFor(p, this.d.settings)} mesi, prossimo ${formatMonth(due)}`)
     }
     const next = this.nextAppointment(p.id, t)
@@ -268,11 +269,11 @@ export class Views {
     const inStudio = this.studioFilter(studioName)
     const month = date.slice(0, 7)
     const horizon = addDays(date, RECALL_LOOKAHEAD_DAYS).slice(0, 7)
-    const rows: { p: Patient; due: string; state: string; last: Visit; next?: Appointment }[] = []
+    const rows: { p: Patient; due: string; state: string; last: LastSession; next?: Appointment }[] = []
     for (const p of this.d.patients) {
       if (p.archived) continue
       if (inStudio && !p.studioIds.some((id) => inStudio(id))) continue
-      const last = this.visitsByPatient.get(p.id)?.[0]
+      const last = lastSession(this.visitsByPatient.get(p.id) ?? [], this.d.appointments.filter((a) => a.patientId === p.id), date)
       if (!last) continue
       const due = recallDue(p, last, this.d.settings)
       if (due > horizon) continue
