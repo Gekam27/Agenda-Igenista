@@ -118,8 +118,10 @@ export interface UseDictation {
 /**
  * Hook della dettatura. `onText(text, result)` riceve ogni risultato già passato da tidyDictation; `result`
  * dice motore, trattamento (`processing`) e se è un intermedio salvato all'uscita (`incomplete`).
+ * `beginRun` (facoltativo) dà il `runId` di ogni nuova corsa, dentro il tocco: "In poltrona" passa
+ * `beginDictationSync` del ChairSessionManager, così ogni risultato resta legato alla seduta in cui è partito.
  */
-export function useDictation(onText: (text: string, result: DictationResult) => unknown): UseDictation {
+export function useDictation(onText: (text: string, result: DictationResult) => unknown, beginRun?: () => string): UseDictation {
   const [ctrl] = useState(() => browserController())
   // Consegna a React. Durante l'arresto la pagina (Chair) aspetta stop() e poi salva: il testo deve essere
   // già nello stato, quindi flushSync. Smontata la pagina, l'ultimo onText riceve comunque i risultati.
@@ -171,13 +173,18 @@ export function useDictation(onText: (text: string, result: DictationResult) => 
     envRef.current = env
   }, [env])
 
+  const beginRunRef = useRef(beginRun)
+  useEffect(() => {
+    beginRunRef.current = beginRun
+  }, [beginRun])
+
   const start = useCallback((): Promise<boolean> => {
     const caps = capsOf({ ...envRef.current, consentOnline: onlineDictationAllowed() })
     // Doppio tocco su "Detta": stessa corsa, così il controller lo tratta come doppia pressione (nessun effetto)
     // e non come una corsa nuova (che chiuderebbe e riaprirebbe l'ascolto).
     const cur = ctrl.getSnapshot()
     const busy = cur.state === 'preparazione' || cur.state === 'ascolto' || cur.state === 'in-pausa'
-    const runId = busy && cur.runId !== undefined ? cur.runId : newRunId()
+    const runId = busy && cur.runId !== undefined ? cur.runId : (beginRunRef.current ?? newRunId)()
     // Safari online solo col consenso (mai automatico): parte subito, senza attese, perché Safari vuole
     // start() dentro il tocco.
     if (caps.engines['safari-online'].available) return ctrl.start({ runId, engine: 'safari-online' })
