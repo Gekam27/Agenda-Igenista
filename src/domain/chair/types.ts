@@ -17,8 +17,8 @@ export type SegmentSource = 'voce-locale' | 'voce-online' | 'tastiera' | 'frase-
  * - 'clinico': appunto clinico, può finire nella documentazione per lo studio e per il paziente;
  * - 'personale': "Solo personale" — promemoria dell'igienista. NON deve MAI comparire nella documentazione
  *   destinata allo studio o al paziente (Visit.notes, riepilogo paziente, PDF/stampa, esportazioni AI, MCP,
- *   trasferimento telefono-PC, link condivisi). Resta solo nella seduta locale (e in futuro in
- *   "Promemoria personali", mai esportati).
+ *   trasferimento telefono-PC, link condivisi). Resta nella seduta e nella sua copia cifrata, che va
+ *   solo nel backup e sui dispositivi dell'igienista (copy.ts).
  * La regola vale nel DOMINIO: ogni uscita verso terzi passa da `forThirdParties` (session.ts).
  * Qualunque valore diverso da 'clinico' è trattato come 'personale' (si sbaglia dalla parte della riservatezza).
  */

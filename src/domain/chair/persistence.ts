@@ -9,6 +9,7 @@
  * - {@link openChairPersistence}: il punto d'ingresso per la UI. Lega manager e bozze alla cassaforte attuale
  *   (owner), pulisce le righe di altri owner / di pazienti cancellati altrove, e collega le cancellazioni fatte dallo
  *   store (paziente, visita, "Cancella tutto", ripristini) al manager, che scarta gli stati in sospeso.
+ *   Riceve anche gli appunti arrivati da backup e altri dispositivi (docs/in-poltrona/BOZZE-PROTETTE.md).
  *
  * Gli errori dell'archivio diventano `ChairError`: spazio pieno → `spazio-insufficiente`; paziente o visita
  * cancellati, dati di un'altra agenda → `seduta-inesistente`. Cassaforte bloccata → `LockedError` (invariato:

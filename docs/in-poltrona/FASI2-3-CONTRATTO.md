@@ -8,6 +8,10 @@ Decisione di Mario: gli appunti "Solo personale" sono SEMPRE esclusi da tutto ci
 
 ## Fase 2 — persistenza reale delle sedute (branch claude/in-poltrona-fase2)
 
+> **Aggiornamento (Dexie v10).** Le due tabelle restano solo locali, ma di ogni seduta esiste ora una copia cifrata
+> (`chairNotes`) nel backup, nelle istantanee e nella sincronizzazione. Dove qui sotto si legge che sedute e bozze non
+> vengono inviate, ricevute, salvate nel backup o riportate da un annullamento, vale `BOZZE-PROTETTE.md`.
+
 1. **Dexie v8** (dopo la v7 della PR 44), due tabelle SOLO LOCALI:
    - `chairSessions`: una riga per seduta (`id = visitId`), indici in chiaro minimi (`id, patientId, status, updatedAt, owner`), tutto il resto (la `ChairSession` intera con appunti, cronologia, pile di annullamento) nel `payload` cifrato con la stessa cifratura per riga delle altre tabelle (AES-256-GCM, AAD `tabella:id:v1`, DEK del vault).
    - `chairDrafts`: versioni delle bozze (una riga per versione: `id, visitId, patientId, version, status, owner`), payload cifrato opaco per la Fase 2 (la Fase 3 ne definisce il contenuto: `ChairDraft`). La Fase 2 fornisce salvataggio, elenco per seduta, ultima versione, versione precedente/successiva (annulla/ripristina tra versioni), cancellazione.

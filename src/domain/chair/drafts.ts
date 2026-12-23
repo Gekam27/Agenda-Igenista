@@ -20,7 +20,8 @@
  * 3. Una versione salvata non cambia più, tranne `status` (con {@link ChairDraftRepository.setStatus}).
  * 4. "Annulla/ripristina tra versioni" = spostare la TESTA (`head`/`setHead`) su `previous`/`next`, senza creare
  *    né cancellare versioni. `save` sposta sempre la testa sulla nuova versione.
- * 5. Le bozze restano SOLO su questo dispositivo: mai sincronizzate, mai nei backup né nelle istantanee.
+ * 5. Le versioni restano su questo dispositivo. Verso backup e sincronizzazione va solo la corrente, dentro la copia
+ *    cifrata della seduta (copy.ts). Una bozza arrivata da un altro dispositivo diventa una nuova versione.
  * 6. Errori: `ChairError` (`paziente-diverso`, `appunto-inesistente` per una versione che non c'è,
  *    `spazio-insufficiente` se il dispositivo è pieno: niente è stato scritto, si può riprovare).
  *

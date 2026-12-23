@@ -774,7 +774,7 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
                 <br />
                 {treatment}
               </p>
-              <small>Appunti salvati e cifrati solo su questo dispositivo. In cartella entra la nota che approvi.</small>
+              <small>Appunti salvati e cifrati, anche nel backup e, se sincronizzi, sugli altri tuoi dispositivi. In cartella entra la nota che approvi.</small>
               <button type="button" className="sc-delete" onClick={() => setMenu('discard')}>Scarta bozza</button>
               <button
                 type="button"
@@ -837,7 +837,7 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
                 {rejected.length
                   ? 'C’è un testo non salvato. Torna al diario e scegli se salvarlo o scartarlo.'
                   : clinical.length && !canClose
-                  ? 'Gli appunti sono al sicuro su questo dispositivo, ma non sono ancora in cartella: ci entrano quando approvi la nota.'
+                  ? 'Gli appunti sono salvati e cifrati, ma non sono ancora in cartella: ci entrano quando approvi la nota.'
                   : 'Tutto ciò che hai registrato è salvato.'}
               </p>
               <button type="button" className="sc-main" onClick={() => setMenu(undefined)}>Continua seduta</button>

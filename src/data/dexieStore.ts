@@ -303,7 +303,7 @@ export const SNAPSHOT_DAYS = 30
  * istantanee (SNAPSHOT_EXCLUDED). Al loro posto viaggia la copia `chairNotes`, che è una tabella come le altre.
  */
 export const LOCAL_ONLY_TABLES = ['chairSessions', 'chairDrafts'] as const
-/** Tabelle che non entrano in un'istantanea (le istantanee stesse e le sedute In poltrona, solo locali). */
+/** Tabelle che non entrano in un'istantanea (le istantanee stesse e le tabelle di lavoro di In poltrona). */
 const SNAPSHOT_EXCLUDED: readonly string[] = ['recovery', 'recoveryRows', ...LOCAL_ONLY_TABLES]
 
 /** Errori di spazio pieno durante una transazione (nessun dato è cambiato): InsufficientSpaceError. */
@@ -889,6 +889,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
 
   async function removeAny(tbl: string, id: string) {
     if (tbl === 'patients') return store.patients.remove(id)
+    // Con la visita se ne vanno anche i suoi appunti In poltrona.
+    if (tbl === 'visits') return store.visits.remove(id)
     const guard = writeGuard()
     const leavingPatients = tbl === 'appointments' ? await leavingConflicts((await db.appointments.get(id))?.patientId) : []
     await db.transaction('rw', [...new Set<Table>([db.table(tbl), db.outbox, db.worked, db.graves, db.conflicts, db.vault])], async () => {
@@ -1705,8 +1707,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         else await temp.recover(secret.recoveryKey, secret.newPassphrase)
         const tables = await openBackup(temp.key(), backup)
         temp.lock()
-        // Le sedute In poltrona non entrano mai in un backup: se un file le contiene (manomesso o di un'app
-        // diversa) si ignorano, senza scriverle.
+        // Le tabelle di lavoro di In poltrona non entrano mai in un backup (c'è la loro copia, chairNotes): se un file
+        // le contiene (manomesso o di un'app diversa) si ignorano, senza scriverle.
         for (const t of LOCAL_ONLY_TABLES) delete tables[t]
         // Un backup fatto da una versione più nuova può avere tabelle che questa non
         // conosce: ripristinarlo le perderebbe in silenzio. Meglio fermarsi.
@@ -1781,8 +1783,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
               await Promise.all(snapshotTables().map((t) => t.clear()))
               await keepDeviceSettingsIn(settingsBefore)
               if (device?.requireUnlock) await db.table('vault').put({ id: 'device', requireUnlock: true })
-              // I dati locali vengono sostituiti (altra agenda): anche le sedute In poltrona, che non entrano
-              // nell'istantanea (un annullamento non le riporta).
+              // I dati locali vengono sostituiti (altra agenda): anche le sedute In poltrona. Un annullamento
+              // le riporta dalla loro copia, che è nell'istantanea.
               await Promise.all(LOCAL_ONLY_TABLES.map((t) => db.table(t).clear()))
             } else {
               // "Cancella tutto" chiesto dall'utente: anche le istantanee.

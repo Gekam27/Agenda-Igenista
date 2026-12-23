@@ -174,15 +174,16 @@ PR 46). Nessun codice di produzione toccato.
 - Privacy: 48 casi casuali (40 sul motore, 8 percorsi completi con sync, backup, MCP, istantanee, console) verdi.
 
 ### Difetti e rischi residui
-- **D1 [fase2] importante — due schede sulla stessa seduta perdono appunti in silenzio.** Ogni scheda ha il suo
+- **D1 [fase2] CHIUSO** (revisione `rev` in `putSession` e unione automatica, già nella Fase 2; verificato di nuovo
+  con la copia protetta: `persistence.test.ts` › "Fase 2 (QA D1)" e `chair-notes.test.ts` › "QA D1"). Com'era: due schede sulla stessa seduta perdono appunti in silenzio.** Ogni scheda ha il suo
   manager e riscrive la seduta intera (vince l'ultima scrittura, scelta documentata ma non mitigata).
   Prova: `p2-faults.test.ts` › "scritture contemporanee da due schede (10 + 10)": 20 scritture accettate, 10 sul disco.
   Rimedio possibile: confronto di `updatedAt`/versione nella transazione di `putSession` (rifiuto segnalato) o un
   BroadcastChannel/Web Lock per seduta; in alternativa la UI deve impedire la seconda scheda.
 - minore [fase3] nota approvata e riepilogo in forma normalizzata, non nel testo originale (contratto §8 dice "testo
   originale"); coerente con la Fase 0, da confermare con Mario.
-- minore [fase2] visita cancellata su un altro telefono: la seduta locale resta finché il paziente esiste (limite
-  documentato).
+- minore [fase2] CHIUSO: visita cancellata su un altro telefono, la seduta locale restava finché il paziente esisteva.
+  Ora se ne va con la visita, se chi l'ha cancellata conosceva gli appunti (`BOZZE-PROTETTE.md`).
 - minore [fase2] stato in sospeso in memoria in chiaro anche ad app bloccata; `deliverDictation` a quota piena non
   tiene il testo (lo restituisce alla UI: `review.test.ts` lo verifica).
 - Nulla verificato su dispositivi fisici.

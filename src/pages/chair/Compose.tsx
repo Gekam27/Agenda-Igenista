@@ -179,7 +179,7 @@ export function Compose({ target, who, actions, done, cancelRef, removed }: {
           </select>
         </label>
       )}
-      {visibility === 'personale' && <small>Resta su questo dispositivo. Non entra mai nella nota, nei PDF o nelle condivisioni.</small>}
+      {visibility === 'personale' && <small>Solo per te, sui tuoi dispositivi. Non entra mai nella nota, nei PDF o nelle condivisioni.</small>}
       <label>
         Appunto
         <textarea

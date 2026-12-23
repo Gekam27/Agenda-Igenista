@@ -181,7 +181,7 @@ export type DraftChange =
   | 'approvata'
 
 /**
- * Una versione della bozza (una riga per versione, salvata SOLO in locale dalla Fase 2, cifrata, mai sincronizzata).
+ * Una versione della bozza (una riga per versione, salvata in locale e cifrata dalla Fase 2; la corrente va anche nella copia, copy.ts).
  * Annulla/ripristina = nuove versioni che riportano il contenuto di una versione precedente/successiva
  * (`parentId` = versione da cui deriva il contenuto, `redoId` = versione da riportare con "ripristina").
  */
