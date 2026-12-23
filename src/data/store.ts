@@ -25,6 +25,11 @@ import type { ChairLocalStore } from './chairLocal'
 /** Dati per creare o aggiornare un record: id/createdAt/updatedAt li gestisce lo store. */
 export type Draft<T extends { id: string }> = Omit<T, 'id' | 'createdAt' | 'updatedAt'> & {
   id?: string
+  /**
+   * updatedAt del record da cui è partito il modulo (basta `{ ...record }`). Se intanto il record è
+   * cambiato altrove, la versione sovrascritta si conserva come conflitto invece di sparire.
+   */
+  updatedAt?: string
 }
 
 /**
