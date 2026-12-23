@@ -1,29 +1,26 @@
-/*
- * Design token dell'Agenda Igienista (design system v1, thread grafica).
- * Copia di /mnt/project-files/design/tokens.css: aggiornare da lì.
- * In fondo, gli alias usati dai componenti (base.css) mappati su questi token.
- */
-/* Agenda Igienista – design tokens v1 (dicembre 2026)
-   Fonte: canvas "Agenda Igienista – Design system e schermate".
-   Stile "Alba" (dicembre 2026, scelto da Mario): font di sistema Apple (SF su iPhone),
-   carta calda, card bianche con ombre morbide, vetro smerigliato, corallo per le azioni,
-   cielo dell'alba nel giornale. In scuro: cielo prima dell'alba, blu notte.
-   Colori studio: s1/s2/s3 = segno pieno, -soft = fondo blocchi, -ink = testo su fondo, -badge = cerchio col numero.
-   Regola: il colore studio non compare mai senza il numero dello studio. */
+/* Nordic Clinical · ruoli semantici. Le tinte degli studi restano indipendenti. */
+@font-face {
+  font-family: 'Source Sans 3';
+  src: url('/fonts/source-sans-3.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
-  --paper: #FBF8F5;
+  --paper: #F7F6F0;
   --surface: #FFFFFF;
-  --sunken: #F4EFEA;
-  --line: #EDE5DE;
-  --ink: #1D1D1F;
-  --ink-2: #48484D;
-  --ink-3: #6B6B70;
-  --inverse: #1D1D1F;
+  --sunken: #EFEFE9;
+  --line: #DDE2DB;
+  --ink: #1C2928;
+  --ink-2: #566461;
+  --ink-3: #566461;
+  --inverse: #1C2928;
   --on-inverse: #FFFFFF;
-  --focus: #D6294D;
-  --accent: #D6294D;
-  --accent-soft: #FFE9EC;
-  --accent-ink: #B81E40;
+  --focus: #105653;
+  --accent: #105653;
+  --accent-soft: #E1EAE0;
+  --accent-ink: #0B4341;
   --on-accent: #FFFFFF;
   --glass: rgba(255, 255, 255, 0.72);
   --glass-edge: rgba(255, 255, 255, 0.85);
@@ -45,36 +42,36 @@
   --badge-fg: #FFFFFF;
   --good: #1B7A34;
   --good-soft: #E5F4E9;
-  --critical: #C21B1B;
-  --critical-soft: #FDECEC;
-  --warning: #855400;
-  --warning-soft: #FFF2DA;
+  --critical: #952E31;
+  --critical-soft: #FAE8E5;
+  --warning: #784709;
+  --warning-soft: #F9EED6;
   --warning-mark: #FFAA2B;
-  --shadow: 0 24px 48px -16px rgba(90, 50, 30, 0.28);
-  --shadow-card: 0 1px 2px rgba(90, 60, 40, 0.05), 0 10px 28px -14px rgba(120, 80, 60, 0.22);
-  --shadow-lift: 0 16px 36px -14px rgba(214, 41, 77, 0.32), 0 1px 2px rgba(0, 0, 0, 0.04);
-  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", "Segoe UI", Roboto, system-ui, sans-serif;
-  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "Segoe UI", Roboto, system-ui, sans-serif;
-  --radius-s: 10px; --radius-m: 14px; --radius-l: 20px; --radius-sheet: 28px; --radius-pill: 999px;
+  --shadow: 0 12px 36px rgb(21 48 45 / 16%);
+  --shadow-card: none;
+  --shadow-lift: none;
+  --font-display: var(--font-ui);
+  --font-ui: 'Source Sans 3', system-ui, sans-serif;
+  --radius-s: 6px; --radius-m: 8px; --radius-l: 10px; --radius-sheet: 16px; --radius-pill: 999px;
   --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 20px; --space-6: 24px; --space-8: 32px;
   --touch-min: 44px;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-  --paper: #0B0F1A;
-  --surface: #151B2B;
-  --sunken: #1C2335;
-  --line: #262E44;
-  --ink: #F2F1EE;
-  --ink-2: #C5C8D2;
-  --ink-3: #9AA0AF;
-  --inverse: #F2F1EE;
-  --on-inverse: #0B0F1A;
-  --focus: #FF7A92;
-  --accent: #FF7A92;
-  --accent-soft: #3A1C29;
-  --accent-ink: #FF9AAD;
-  --on-accent: #1A0B12;
+  --paper: #141D1D;
+  --surface: #1C2827;
+  --sunken: #23312F;
+  --line: #344441;
+  --ink: #EDF1EA;
+  --ink-2: #AAB9B4;
+  --ink-3: #AAB9B4;
+  --inverse: #EDF1EA;
+  --on-inverse: #141D1D;
+  --focus: #90D4C9;
+  --accent: #90D4C9;
+  --accent-soft: #293D35;
+  --accent-ink: #B5E9DF;
+  --on-accent: #102625;
   --glass: rgba(26, 33, 52, 0.66);
   --glass-edge: rgba(255, 255, 255, 0.08);
   --sky-1: #070B18; --sky-2: #121A3A; --sky-3: #2C2A55; --sky-4: #5A3B5E;
@@ -95,32 +92,32 @@
   --badge-fg: #0B0F1A;
   --good: #5AD27A;
   --good-soft: #13281B;
-  --critical: #FF7B7B;
-  --critical-soft: #3A1A1F;
-  --warning: #FFC861;
-  --warning-soft: #33280F;
+  --critical: #FFB5AE;
+  --critical-soft: #452527;
+  --warning: #F1C780;
+  --warning-soft: #3C301D;
   --warning-mark: #FFAA2B;
   --shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.7);
-  --shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 12px 30px -14px rgba(0, 0, 0, 0.7);
-  --shadow-lift: 0 0 0 1px rgba(255, 122, 146, 0.35), 0 18px 40px -14px rgba(0, 0, 0, 0.8);
+  --shadow-card: none;
+  --shadow-lift: none;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --paper: #0B0F1A;
-  --surface: #151B2B;
-  --sunken: #1C2335;
-  --line: #262E44;
-  --ink: #F2F1EE;
-  --ink-2: #C5C8D2;
-  --ink-3: #9AA0AF;
-  --inverse: #F2F1EE;
-  --on-inverse: #0B0F1A;
-  --focus: #FF7A92;
-  --accent: #FF7A92;
-  --accent-soft: #3A1C29;
-  --accent-ink: #FF9AAD;
-  --on-accent: #1A0B12;
+  --paper: #141D1D;
+  --surface: #1C2827;
+  --sunken: #23312F;
+  --line: #344441;
+  --ink: #EDF1EA;
+  --ink-2: #AAB9B4;
+  --ink-3: #AAB9B4;
+  --inverse: #EDF1EA;
+  --on-inverse: #141D1D;
+  --focus: #90D4C9;
+  --accent: #90D4C9;
+  --accent-soft: #293D35;
+  --accent-ink: #B5E9DF;
+  --on-accent: #102625;
   --glass: rgba(26, 33, 52, 0.66);
   --glass-edge: rgba(255, 255, 255, 0.08);
   --sky-1: #070B18; --sky-2: #121A3A; --sky-3: #2C2A55; --sky-4: #5A3B5E;
@@ -141,14 +138,14 @@
   --badge-fg: #0B0F1A;
   --good: #5AD27A;
   --good-soft: #13281B;
-  --critical: #FF7B7B;
-  --critical-soft: #3A1A1F;
-  --warning: #FFC861;
-  --warning-soft: #33280F;
+  --critical: #FFB5AE;
+  --critical-soft: #452527;
+  --warning: #F1C780;
+  --warning-soft: #3C301D;
   --warning-mark: #FFAA2B;
   --shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.7);
-  --shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 12px 30px -14px rgba(0, 0, 0, 0.7);
-  --shadow-lift: 0 0 0 1px rgba(255, 122, 146, 0.35), 0 18px 40px -14px rgba(0, 0, 0, 0.8);
+  --shadow-card: none;
+  --shadow-lift: none;
   color-scheme: dark;
 }
 
@@ -172,16 +169,19 @@
   --color-success-bg: var(--good-soft);
   --color-success-text: var(--good);
   --font-body: var(--font-ui);
-  --text-xs: 11px;
-  --text-sm: 13px;
+  --text-xs: 12px;
+  --text-sm: 14px;
   --text-md: 15px;
   --text-lg: 18px;
   --text-xl: 22px;
-  --text-2xl: 32px;
+  --text-2xl: 30px;
   --radius-sm: var(--radius-s);
   --radius-md: var(--radius-m);
   --radius-lg: var(--radius-l);
   --radius-xl: var(--radius-sheet);
   --content-max: 560px;
+  --rail-width: 0px;
   --nav-height: 64px;
+  --sage: var(--accent-soft);
+  --control-line: #788885;
 }

@@ -104,8 +104,8 @@ export default defineConfig(({ mode }) => (checkEnvironment(mode), {
         start_url: './',
         scope: './',
         display: 'standalone',
-        background_color: '#F4F6F4',
-        theme_color: '#0F766E',
+        background_color: '#F7F6F0',
+        theme_color: '#105653',
         icons: [
           { src: 'pwa-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'pwa-512.png', sizes: '512x512', type: 'image/png' },
