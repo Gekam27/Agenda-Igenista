@@ -54,7 +54,8 @@ export function Recalls() {
   const count = (st: RecallState) => list.filter((x) => x.state === st).length
   const template = settings.recallMessage || DEFAULT_RECALL_MESSAGE
   const tMap = new Map(treatments.map((t) => [t.id, t]))
-  const daysFor = (x: RecallItem) => suggestedDays(x, studioOf(x, sMap, studioId), upcoming, tMap, date)
+  const known = new Map<string, StudioDay[]>()
+  const daysFor = (x: RecallItem) => suggestedDays(x, studioOf(x, sMap, studioId), upcoming, tMap, date, known)
 
   return (
     <main className="page">
@@ -141,10 +142,15 @@ function suggestedDays(
   upcoming: Appointment[],
   treatments: Map<string, TreatmentType>,
   date: string,
+  /** Stesso studio e stessa durata danno gli stessi giorni: si calcolano una volta per elenco. */
+  known: Map<string, StudioDay[]>,
 ): StudioDay[] {
   if (!studio || x.state === 'prenotato') return []
   const slotMin = treatments.get(x.lastVisit.treatmentTypeId ?? '')?.durationMin ?? DEFAULT_SLOT_MIN
-  return studioDays(studio, upcoming, date, { slotMin })
+  const key = `${studio.id}:${slotMin}`
+  const days = known.get(key) ?? studioDays(studio, upcoming, date, { slotMin })
+  known.set(key, days)
+  return days
 }
 
 const dayLabel = (d: StudioDay) => `${weekdayShort(weekdayOf(d.date))} ${formatShort(d.date)}${d.time ? ` · ${displayTime(d.time)}` : ''}`

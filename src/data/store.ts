@@ -45,6 +45,11 @@ export interface SnapshotInfo {
   expiresAt: string
 }
 
+/** Un appuntamento senza le note. */
+export type AppointmentSlot = Omit<Appointment, 'notes'>
+/** Una visita senza contenuto clinico. */
+export type VisitDates = Pick<Visit, 'id' | 'createdAt' | 'updatedAt' | 'patientId' | 'appointmentId' | 'date' | 'studioId' | 'treatmentTypeId'>
+
 export interface DataStore {
   studios: {
     list(opts?: { includeArchived?: boolean }): Promise<Studio[]>
@@ -73,6 +78,8 @@ export interface DataStore {
     /** Appuntamenti tra due date incluse, ordinati per data e ora. */
     range(from: ISODate, to: ISODate, opts?: { studioId?: string }): Promise<Appointment[]>
     byPatient(patientId: string): Promise<Appointment[]>
+    /** Come range, senza le note: solo i dati in chiaro, quindi veloce anche su tutto lo storico. */
+    slots(from: ISODate, to: ISODate): Promise<AppointmentSlot[]>
     save(draft: Draft<Appointment>): Promise<Appointment>
     setStatus(id: string, status: AppointmentStatus): Promise<void>
     remove(id: string): Promise<void>
@@ -84,6 +91,9 @@ export interface DataStore {
     /** Ultima visita di un paziente prima di una data (esclusa). */
     lastBefore(patientId: string, date: ISODate): Promise<Visit | undefined>
     byAppointment(appointmentId: string): Promise<Visit | undefined>
+    /** Date e collegamenti delle visite fino a `to`, senza contenuto clinico: veloce anche su tutto lo storico. */
+    dates(to: ISODate): Promise<VisitDates[]>
+    getMany(ids: string[]): Promise<Visit[]>
     range(from: ISODate, to: ISODate): Promise<Visit[]>
     save(draft: Draft<Visit>): Promise<Visit>
     remove(id: string): Promise<void>

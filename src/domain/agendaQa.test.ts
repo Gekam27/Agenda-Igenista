@@ -98,6 +98,18 @@ describe('richiami', () => {
     expect(contactedDay(new Date(2026, 11, 14, 23, 30).toISOString())).toBe('2026-12-14')
   })
 
+  it('la lettura veloce per i richiami non dà note cliniche e non funziona ad app bloccata', async () => {
+    const { store, anna, appt } = await scenario()
+    const a = await appt({ notes: 'riservata' })
+    await store.visits.save({ patientId: anna.id, appointmentId: a.id, date: '2026-12-14', notes: 'segreto' })
+    const rows = [await store.appointments.slots('2026-12-14', '2026-12-14'), await store.visits.dates('2026-12-14')]
+    expect(rows.map((r) => r.length)).toEqual([1, 1])
+    expect(JSON.stringify(rows)).not.toMatch(/riservata|segreto|payload/)
+    store.vault.lock()
+    await expect(store.appointments.slots('2026-12-14', '2026-12-14')).rejects.toThrow()
+    await expect(store.visits.dates('2026-12-14')).rejects.toThrow()
+  })
+
   it('un richiamo scritto per un mese successivo resta valido dopo una seduta senza note', async () => {
     const { store, anna, appt } = await scenario()
     await store.visits.save({ patientId: anna.id, date: '2026-09-01', notes: '', nextRecall: '2026-12' })

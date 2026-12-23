@@ -1,5 +1,5 @@
-import type { DataStore } from '../data/store'
-import type { Appointment, ISODate, Patient, RecallContactStatus, Settings, Visit } from '../data/types'
+import type { AppointmentSlot, DataStore, VisitDates } from '../data/store'
+import type { ISODate, Patient, RecallContactStatus, Settings, Visit } from '../data/types'
 import { nowIso } from '../data/util'
 import { addDays, fromISODate, toISODate } from './dates'
 
@@ -38,7 +38,7 @@ export interface RecallItem {
   monthsSince: number
   state: RecallState
   /** Primo appuntamento futuro previsto, se c'è (allora lo stato è "prenotato"). */
-  nextAppointment?: Appointment
+  nextAppointment?: AppointmentSlot
   contactedAt?: string
 }
 
@@ -53,20 +53,28 @@ export function recallMonthsFor(p: Patient, s?: Pick<Settings, 'recallMonthsDefa
   return p.recallMonths || s?.recallMonthsDefault || DEFAULT_RECALL_MONTHS
 }
 
+/** La più recente fino a `date`; nello stesso giorno l'ultima creata, uguale su ogni dispositivo. */
+function newest<T extends { id: string; date: ISODate; createdAt: string }>(rows: T[], date: ISODate): T | undefined {
+  const after = (x: T, y: T) => {
+    if (x.date !== y.date) return x.date > y.date
+    return x.createdAt === y.createdAt ? x.id > y.id : x.createdAt > y.createdAt
+  }
+  return rows.reduce<T | undefined>((best, x) => (x.date <= date && (!best || after(x, best)) ? x : best), undefined)
+}
+
 /**
  * L'ultima seduta fino a `date`. Un appuntamento "fatto" più recente dell'ultima visita vale come
  * seduta: il "prossimo richiamo" scritto prima vale solo se è per un mese successivo a quella seduta.
  * Le visite con data futura (scritte male) non contano.
  */
-export function lastSession(visits: Visit[], appts: Appointment[], date: ISODate): LastSession | undefined {
-  // Nello stesso giorno l'ultima creata, uguale su ogni dispositivo (come visits.byPatient).
-  const after = (x: Visit | Appointment, y: Visit | Appointment) =>
-    (x.date.localeCompare(y.date) || x.createdAt.localeCompare(y.createdAt) || x.id.localeCompare(y.id)) > 0
-  const newest = <T extends Visit | Appointment>(xs: T[]) =>
-    xs.reduce<T | undefined>((best, x) => (x.date <= date && (!best || after(x, best)) ? x : best), undefined)
-  const visit = newest(visits)
+export function lastSession(
+  visits: (VisitDates & Pick<Visit, 'nextRecall'>)[],
+  appts: AppointmentSlot[],
+  date: ISODate,
+): LastSession | undefined {
+  const visit = newest(visits, date)
   const written = new Set(visits.filter((v) => v.date <= date).map((v) => v.appointmentId).filter(Boolean))
-  const appt = newest(appts.filter((a) => a.status === 'fatto' && !written.has(a.id)))
+  const appt = newest(appts.filter((a) => a.status === 'fatto' && !written.has(a.id)), date)
   if (!appt || (visit && visit.date >= appt.date)) return visit
   // Un richiamo scritto per un mese ancora successivo a questa seduta resta valido (es. parodontale ogni 3 mesi).
   const nextRecall = visit?.nextRecall && visit.nextRecall > appt.date.slice(0, 7) ? visit.nextRecall : undefined
@@ -102,20 +110,23 @@ export async function buildRecallList(
   date: ISODate,
   opts: { studioId?: string } = {},
 ): Promise<RecallItem[]> {
-  // Una lettura sola per tabella: paziente per paziente, con migliaia di schede, servivano molti secondi.
+  // Una lettura sola per tabella e solo dati in chiaro: decifrare tutto lo storico richiedeva molti secondi.
   const [settings, patients, allVisits, allAppts] = await Promise.all([
     store.settings.get(),
     store.patients.list({ studioId: opts.studioId }),
-    store.visits.range('0000-00-00', date),
-    store.appointments.range('0000-00-00', '9999-12-31'),
+    store.visits.dates(date),
+    store.appointments.slots('0000-00-00', '9999-12-31'),
   ])
   const visitsOf = byPatient(allVisits)
   const apptsOf = byPatient(allAppts)
+  // Il "prossimo richiamo" è cifrato: serve solo quello dell'ultima visita di ogni paziente in elenco.
+  const lastIds = patients.map((p) => newest(visitsOf.get(p.id) ?? [], date)?.id).filter((x) => x !== undefined)
+  const nextRecall = new Map((await store.visits.getMany(lastIds)).map((v) => [v.id, v.nextRecall]))
   const month = date.slice(0, 7)
   const horizon = addDays(date, RECALL_LOOKAHEAD_DAYS).slice(0, 7)
   const items = patients.map((p): RecallItem | undefined => {
     const appts = apptsOf.get(p.id) ?? []
-    const last = lastSession(visitsOf.get(p.id) ?? [], appts, date)
+    const last = lastSession((visitsOf.get(p.id) ?? []).map((v) => ({ ...v, nextRecall: nextRecall.get(v.id) })), appts, date)
     if (!last) return undefined
     const due = recallDue(p, last, settings)
     if (due > horizon) return undefined

@@ -40,5 +40,6 @@ Solo dati inventati. Test: `src/domain/agendaQa.test.ts`, `src/domain/recalls.te
 
 ## Prestazioni
 
-Con 2.000 pazienti e 10.000 appuntamenti inventati, CPU rallentata 4 volte, la Lista richiami si apre in 5,7 secondi
-(prima 8,3). Per scendere ancora: uno store che legga solo le colonne in chiaro e decifri la sola ultima visita.
+La lista richiami legge tutto lo storico solo nelle colonne in chiaro (`appointments.slots`, `visits.dates`) e decifra
+la sola ultima visita di ogni paziente. Con 2.000 pazienti, 10.000 visite e 10.000 appuntamenti inventati, in Node,
+la preparazione dei dati passa da circa 1,2 a 0,4 secondi.

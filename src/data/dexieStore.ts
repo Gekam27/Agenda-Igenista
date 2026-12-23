@@ -1,6 +1,6 @@
 import { mergeVisitAfterChair } from '../domain/approvedNoteMerge'
 import Dexie, { type Table } from 'dexie'
-import type { DataStore, Draft } from './store'
+import type { AppointmentSlot, DataStore, Draft, VisitDates } from './store'
 import {
   DEFAULT_SETTINGS,
   type Appointment,
@@ -326,7 +326,7 @@ export const SYNC_TABLES = ENCRYPTED_TABLES
 const MIN = '0000-00-00'
 const MAX = '9999-99-99'
 
-function byDateTime(a: Appointment, b: Appointment) {
+function byDateTime(a: AppointmentSlot, b: AppointmentSlot) {
   return a.date === b.date ? a.time.localeCompare(b.time) : a.date.localeCompare(b.date)
 }
 
@@ -466,6 +466,11 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
 
   async function decodeAll<T>(table: string, rows: Row[]): Promise<T[]> {
     return Promise.all(rows.map((r) => decode<T>(table, r)))
+  }
+
+  /** Solo le colonne in chiaro di una riga: niente da decifrare. Ad app bloccata però non si legge comunque. */
+  function plainRow<T>(table: string, row: Row): T {
+    return Object.fromEntries([...ALWAYS_PLAIN, ...PLAIN[table]].map((k) => [k, row[k]])) as T
   }
 
   function stamp<T extends { id: string; createdAt: string; updatedAt: string }>(
@@ -853,6 +858,11 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           .toArray()
         return (await decodeAll<Appointment>('appointments', rows)).sort(byDateTime)
       },
+      async slots(from, to) {
+        vault.key()
+        const rows = await db.appointments.where('date').between(from, to, true, true).toArray()
+        return rows.map((r) => plainRow<AppointmentSlot>('appointments', r)).sort(byDateTime)
+      },
       save: (d) => saveIn<Appointment>('appointments', d),
       async setStatus(id, status) {
         const a = await store.appointments.get(id)
@@ -873,6 +883,15 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           .between([patientId, MIN], [patientId, MAX], true, true)
           .reverse()
           .toArray()
+        return decodeAll<Visit>('visits', rows)
+      },
+      async dates(to) {
+        vault.key()
+        const rows = await db.visits.where('date').between(MIN, to, true, true).toArray()
+        return rows.map((r) => plainRow<VisitDates>('visits', r))
+      },
+      async getMany(ids) {
+        const rows = (await db.visits.bulkGet(ids)).filter((r) => r !== undefined)
         return decodeAll<Visit>('visits', rows)
       },
       async lastBefore(patientId, date) {
