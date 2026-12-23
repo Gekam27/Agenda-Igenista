@@ -129,6 +129,7 @@ describe('dati di un paziente tolto da un ripristino', () => {
     await sync(a)
     const list = await a.store.conflicts.list()
     expect(list.map((x) => x.tbl).sort()).toEqual(['appointments', 'patients'])
+    await expect(a.store.conflicts.resolve(list.find((x) => x.tbl === 'appointments')!.id, 'apply-lost')).rejects.toThrow(/ripristina prima la sua scheda/)
     for (const tbl of ['appointments', 'patients']) await a.store.conflicts.resolve(list.find((x) => x.tbl === tbl)!.id, 'keep-current')
     await settle()
     expect(await traces()).toEqual([])

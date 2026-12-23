@@ -53,8 +53,9 @@ test('omonimi: due pazienti con lo stesso nome si distinguono', async ({ page })
     await page.getByRole('button', { name: 'Salva' }).click()
     if (anno === '1995-06-01') {
       // avviso omonimo con link alla scheda esistente, poi si salva di nuovo
-      await expect(page.getByRole('alert')).toContainText('Esiste già un paziente con questo nome')
-      await expect(page.getByRole('alert').getByRole('link')).toContainText('01/01/1970')
+      const avviso = page.getByRole('alert').filter({ hasText: 'Esiste già un paziente con questo nome' })
+      await expect(avviso).toBeVisible()
+      await expect(avviso.getByRole('link')).toContainText('01/01/1970')
       await page.getByRole('button', { name: 'Salva' }).click()
     }
     await expect(page.getByRole('heading', { name: 'Mario Omonimo' })).toBeVisible()

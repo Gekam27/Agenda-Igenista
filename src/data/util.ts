@@ -1,10 +1,10 @@
-/** Normalizza un testo per la ricerca: minuscolo, senza accenti, spazi compattati. */
+/** Normalizza un testo per la ricerca: minuscolo, senza accenti, spazi compattati. Tiene le lettere di ogni alfabeto. */
 export function normalize(s: string | undefined): string {
   return (s ?? '')
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
-    .replace(/[^a-z0-9 ]+/g, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
 }

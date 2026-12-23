@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Icon } from './Icon'
+import { useModalFocus } from './useModalFocus'
 
 const ToastCtx = createContext<(msg: string) => void>(() => {})
 
@@ -14,11 +15,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastCtx.Provider value={show}>
       {children}
-      {msg && (
-        <div className="toast" role="status">
-          {msg}
-        </div>
-      )}
+      {/* Sempre presente: i lettori di schermo annunciano solo le zone che già conoscono. */}
+      <div role="status">{msg && <div className="toast">{msg}</div>}</div>
     </ToastCtx.Provider>
   )
 }
@@ -26,19 +24,17 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 export const useToast = () => useContext(ToastCtx)
 
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useModalFocus<HTMLDivElement>(onClose)
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    document.addEventListener('keydown', onKey)
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     return () => {
-      document.removeEventListener('keydown', onKey)
       document.body.style.overflow = prev
     }
-  }, [onClose])
+  }, [])
   return (
     <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
+      <div className="sheet" ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <div className="row-between">
           <h2 className="subtitle">{title}</h2>
           <button type="button" className="btn btn-ghost" onClick={onClose} aria-label="Chiudi">

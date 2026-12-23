@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { store } from '../data'
+import { ChangedElsewhereError, onlyEdits, savePatientEdit } from '../data/rebase'
 import type { Patient, Studio } from '../data/types'
 import { findPossibleDuplicates, fullName } from '../domain/patients'
 import { Avatar } from '../ui/Avatar'
@@ -13,6 +14,22 @@ import { today } from '../domain/dates'
 import { StudioBadge } from '../ui/studio'
 
 export { PatientCard as PatientList } from './PatientCard'
+
+const FIELD_LABEL: Record<string, string> = {
+  firstName: 'Nome',
+  lastName: 'Cognome',
+  birthDate: 'Data di nascita',
+  phone: 'Telefono',
+  email: 'Email',
+  taxCode: 'Codice fiscale',
+  allergies: 'Allergie',
+  medicalNotes: 'Anamnesi e avvertenze',
+  dentist: 'Dentista di riferimento',
+  orthodontist: 'Ortodontista',
+  studioIds: 'Studi in cui è seguito',
+  recallMonths: 'Mesi tra i richiami',
+  archived: 'Archiviato',
+}
 
 type PatientDraft = Partial<Patient> & { firstName: string; lastName: string; studioIds: string[] }
 
@@ -42,6 +59,14 @@ function PatientFormData({ id, params }: { id?: string; params: URLSearchParams 
   return <PatientEditor {...data} params={params} />
 }
 
+function otherValue(field: string, p: Patient, studios: Studio[]): string {
+  const v = (p as unknown as Record<string, unknown>)[field]
+  if (field === 'studioIds') return p.studioIds.map((id) => studios.find((s) => s.id === id)?.name ?? 'studio archiviato').join(', ') || 'nessuno'
+  if (field === 'birthDate' && p.birthDate) return p.birthDate.split('-').reverse().join('/')
+  if (field === 'archived') return v ? 'sì' : 'no'
+  return v == null || v === '' ? 'vuoto' : String(v)
+}
+
 function PatientEditor({
   studios,
   existing,
@@ -55,7 +80,10 @@ function PatientEditor({
 }) {
   const navigate = useNavigate()
   const toast = useToast()
-  const isNew = !existing
+  // La versione da cui parte il modulo: serve a non riportare indietro ciò che nel frattempo è cambiato altrove.
+  const [base, setBase] = useState(existing)
+  const [clash, setClash] = useState<{ fields: string[]; other: Patient }>()
+  const isNew = !base
   const [form, setForm] = useState<PatientDraft>(() => {
     const studio = new URLSearchParams(params.get('ritorno')?.split('?')[1] ?? '').get('studio')
     return (
@@ -76,8 +104,13 @@ function PatientEditor({
       setConfirmDup(true)
       throw new Error('Controlla i possibili omonimi qui sopra prima di salvare.')
     }
+    if (form.birthDate && (form.birthDate > today() || form.birthDate < '1900-01-01'))
+      throw new Error('Controlla la data di nascita.')
     const clean = (s?: string) => s?.trim() || undefined
-    let saved = await store.patients.save({
+    // Prima di creare la scheda: una foto illeggibile non deve lasciare un paziente salvato a metà.
+    const picture = photo && (await prepareImage(photo))
+    setClash(undefined)
+    const draft = {
       ...(form as Patient),
       firstName: form.firstName.trim(),
       lastName: form.lastName.trim(),
@@ -89,11 +122,30 @@ function PatientEditor({
       dentist: clean(form.dentist),
       orthodontist: clean(form.orthodontist),
       birthDate: clean(form.birthDate),
-    })
-    if (photo) {
-      const { image, thumb } = await prepareImage(photo)
-      const ph = await store.photos.add({ patientId: saved.id, kind: 'profilo', date: today(), image, thumb })
-      saved = await store.patients.save({ ...saved, profilePhotoId: ph.id })
+    }
+    let saved: Patient
+    try {
+      saved = base ? await savePatientEdit(store, onlyEdits(form as Patient, draft, base), base) : await store.patients.save(draft)
+    } catch (e) {
+      if (e instanceof ChangedElsewhereError) {
+        const { fields, current, merged } = e as unknown as ChangedElsewhereError<Patient>
+        setBase(current)
+        setForm(merged)
+        setClash({ fields, other: current })
+      }
+      throw e
+    }
+    // Se adesso fallisce la foto, un nuovo tentativo aggiorna questa scheda: non ne crea una seconda.
+    setBase(saved)
+    setForm(saved)
+    if (picture) {
+      const ph = await store.photos.add({ patientId: saved.id, kind: 'profilo', date: today(), ...picture })
+      try {
+        saved = await savePatientEdit(store, { ...saved, profilePhotoId: ph.id }, saved)
+      } catch (e) {
+        await store.photos.remove(ph.id) // riprovando se ne aggiungerebbe un'altra
+        throw e
+      }
     }
     toast(isNew ? 'Paziente creato' : 'Scheda aggiornata')
     const back = params.get('ritorno')
@@ -200,8 +252,8 @@ function PatientEditor({
                 <button
                   key={s.id}
                   type="button"
-                  className={`btn ${on ? 'btn-dark' : ''}`}
                   aria-pressed={on}
+                  className={`btn ${on ? 'btn-dark' : ''}`}
                   onClick={() =>
                     upd({
                       studioIds: on ? form.studioIds.filter((x) => x !== s.id) : [...form.studioIds, s.id],
@@ -272,7 +324,18 @@ function PatientEditor({
             Archiviato (non compare negli elenchi, lo storico resta)
           </label>
         )}
-        {save.error && <p className="error-text">{save.error}</p>}
+        {clash && (
+          <div className="callout callout-warning" role="alert">
+            <p className="callout-title">Questa scheda è cambiata altrove mentre la modificavi</p>
+            {clash.fields.map((f) => (
+              <p key={f} className="small pre-line">
+                <strong>{FIELD_LABEL[f] ?? f}, l’altra versione:</strong> {otherValue(f, clash.other, studios)}
+              </p>
+            ))}
+            <p className="small">Nel modulo c’è la tua versione. Correggila se serve, poi salva di nuovo: sostituirà l’altra.</p>
+          </div>
+        )}
+        {save.error && !clash && <p role="alert" className="error-text">{save.error}</p>}
         <div className="form-actions">
           <button className="btn btn-primary" disabled={save.busy}>
             {save.busy ? 'Salvo…' : confirmDup ? 'Salva comunque' : 'Salva'}
