@@ -792,7 +792,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
    * da lei sia dalla versione che l'aveva superata (`extra`): sugli altri telefoni non
    * è una modifica parallela e non crea un nuovo conflitto.
    */
-  async function restoreVersion(tbl: string, recordId: string, lostRow: Row, extra: string[], file?: { image: Uint8Array<ArrayBuffer>; thumb: Uint8Array<ArrayBuffer> }) {
+  async function restoreVersion(tbl: string, recordId: string, lostRow: Row, extra: string[], file?: { image: Uint8Array<ArrayBuffer>; thumb: Uint8Array<ArrayBuffer> }, seen?: string) {
     if (tbl === 'photos' || tbl === 'docs') {
       const guard = writeGuard()
       const cur = await db[tbl].get(recordId)
@@ -826,7 +826,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     }
     const lost = await decode<Record<string, unknown>>(tbl, lostRow)
     const { createdAt: _c, updatedAt: _u, ...draft } = lost
-    await saveIn(tbl as 'visits', { ...(draft as object), id: recordId } as Draft<Visit>, extra)
+    await saveIn(tbl as 'visits', { ...(draft as object), id: recordId, updatedAt: seen } as Draft<Visit>, extra)
   }
 
   async function removeAny(tbl: string, id: string) {
@@ -1396,27 +1396,37 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           const c = await decode<StoredConflict>('conflicts', r)
           if (c.status !== 'open' && !o?.includeResolved) continue
           const lost = c.lostRow ? await decode<Record<string, unknown>>(c.tbl, c.lostRow as Row).catch(() => undefined) : undefined
-          out.push({ id: c.id, tbl: c.tbl, recordId: c.recordId, kind: c.kind, status: c.status, lostAt: c.lostAt, lost, hasFile: !!c.file, resolution: c.resolution, ...(c.unsentEdit ? { unsentEdit: true } : {}) })
+          const cur = c.status === 'open' && ENCRYPTED_TABLES.includes(c.tbl) ? ((await db.table(c.tbl).get(c.recordId)) as Row | undefined) : undefined
+          const current = cur && (await decode<Record<string, unknown>>(c.tbl, cur))
+          out.push({ id: c.id, tbl: c.tbl, recordId: c.recordId, kind: c.kind, status: c.status, lostAt: c.lostAt, lost, ...(current ? { current } : {}), hasFile: !!c.file, resolution: c.resolution, ...(c.unsentEdit ? { unsentEdit: true } : {}) })
         }
         return out.sort((a, b) => b.lostAt.localeCompare(a.lostAt))
       },
       async count() {
         return db.conflicts.where('status').equals('open').count()
       },
-      async resolve(id, choice) {
+      async resolve(id, choice, seen) {
         vault.key()
         const row = await db.conflicts.get(id)
         // Già chiuso insieme a un altro (la scheda del suo paziente) o da un altro dispositivo.
         if (!row) return
         const c = await decode<StoredConflict>('conflicts', row)
         if (c.status !== 'open') return
+        if (seen !== undefined) {
+          const cur = (await db.table(c.tbl).get(c.recordId)) as Row | undefined
+          if ((cur?.updatedAt ?? null) !== seen) {
+            changed()
+            throw new Error('Questa voce è cambiata proprio adesso, forse da un altro dispositivo: ricontrolla e scegli di nuovo.')
+          }
+        }
         if (choice === 'apply-lost') {
           if (c.kind === 'edit') {
             if (!c.lostRow) throw new Error('Versione non disponibile.')
+            if (c.tbl !== 'patients' && c.patientId && (await patientGone(c.patientId))) throw new Error('Il paziente è stato cancellato: ripristina prima la sua scheda, poi questa voce.')
             const f = row as Row & { image?: Uint8Array<ArrayBuffer>; thumb?: Uint8Array<ArrayBuffer> }
             const file = c.file && f.image && f.thumb ? { image: f.image, thumb: f.thumb } : undefined
             if (c.file && !file) throw new Error('Il file di questa versione non è ancora arrivato su questo dispositivo: riprova dopo la sincronizzazione.')
-            await restoreVersion(c.tbl, c.recordId, c.lostRow as Row, [c.lostVer, c.winnerVer].filter((v): v is string => !!v), file)
+            await restoreVersion(c.tbl, c.recordId, c.lostRow as Row, [c.lostVer, c.winnerVer].filter((v): v is string => !!v), file, seen ?? undefined)
           } else {
             await removeAny(c.tbl, c.recordId)
           }
