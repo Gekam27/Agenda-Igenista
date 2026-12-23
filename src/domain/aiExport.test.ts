@@ -73,6 +73,10 @@ describe('esporta per la tua AI', () => {
     await store.patients.save({ firstName: 'Niccolò', lastName: 'Verdi', studioIds: [], archived: true })
     await store.patients.save({ firstName: 'Rosa', lastName: 'Li', studioIds: [] })
     await store.visits.save({ patientId: anna.id, date: '2026-12-01', notes: "Sorella di Teresa D'Ambrosio, accompagna Niccolò. rosa li in sala. Gengiva rosa e compatta." })
+    await store.patients.save({ firstName: 'LUCIA', lastName: 'VERDINI', studioIds: [] })
+    await store.patients.save({ firstName: 'Marta', lastName: 'Bellini', studioIds: [] })
+    await store.patients.save({ firstName: 'Nicolo\u0300', lastName: 'Della Valle', studioIds: [] })
+    await store.visits.save({ patientId: anna.id, date: '2026-12-02', notes: 'Madre Verdini, cugina Lucia, sorella BELLINI, zio Nicolò. Della mucosa: arrossata.' })
     const texts = [
       (await exportPatient(store, anna.id, { today: '2026-12-14' }))!.text,
       (await exportDay(store, '2026-12-14', {})).text,
@@ -80,7 +84,8 @@ describe('esporta per la tua AI', () => {
     ]
     for (const t of texts) {
       expect(t).toContain('Gengiva rosa e compatta')
-      for (const s of ['Teresa', 'Ambrosio', 'Niccolò', 'rosa li']) expect(t).not.toContain(s)
+      expect(t).toContain('Della mucosa')
+      for (const s of ['Verdini', 'Lucia', 'BELLINI', 'Nicol', 'Teresa', 'Ambrosio', 'Niccolò', 'rosa li']) expect(t).not.toContain(s)
     }
   })
 

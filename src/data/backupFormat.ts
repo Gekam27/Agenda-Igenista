@@ -46,6 +46,15 @@ function fromObject(file: BackupFile): SealedBackup {
   }
 }
 
+/** Testo di un pezzo di file. Il file può essere sano ma non leggibile adesso (es. non ancora scaricato da iCloud). */
+async function textOf(b: Blob): Promise<string> {
+  try {
+    return await b.text()
+  } catch {
+    throw new Error('Il file di backup non si riesce a leggere: se è su iCloud o Google Drive scaricalo prima sul dispositivo, poi riprova.')
+  }
+}
+
 /** Dove comincia il contenuto: l'app scrive sempre `data` per ultimo. */
 const MARK = `,"data":"${PAYLOAD_PREFIX}`
 /** Multiplo di 4 caratteri base64. */
@@ -54,13 +63,14 @@ const STEP = 4 * 1024 * 1024
 /** Legge il file scelto (o un backup già aperto come oggetto) senza decifrarlo. */
 export async function readBackup(source: BackupFile | Blob): Promise<SealedBackup> {
   if (!(source instanceof Blob)) return fromObject(source)
-  const start = await source.slice(0, 64 * 1024).text()
+  const start = await textOf(source.slice(0, 64 * 1024))
   const at = start.indexOf(MARK)
   if (at < 0) {
     // Riscritto da un altro programma (spazi, ordine diverso): lettura normale.
+    const all = await textOf(source)
     let file: BackupFile
     try {
-      file = JSON.parse(await source.text()) as BackupFile
+      file = JSON.parse(all) as BackupFile
     } catch {
       throw start.includes('"agenda-backup"') ? new DamagedBackupError() : new NotABackupError()
     }
@@ -75,19 +85,20 @@ export async function readBackup(source: BackupFile | Blob): Promise<SealedBacku
   checkHead(head)
   // L'intestazione è tutta ASCII: posizione nel testo = posizione nei byte.
   const from = at + MARK.length
-  const tail = /"\s*\}\s*$/.exec(await source.slice(Math.max(from, source.size - 64)).text())
+  const tail = /"\s*\}\s*$/.exec(await textOf(source.slice(Math.max(from, source.size - 64))))
   if (!tail) throw new DamagedBackupError()
   const to = source.size - tail[0].length
   const sealed = new Uint8Array(Math.floor(((to - from) * 3) / 4))
   let n = 0
-  try {
-    for (let i = from; i < to; i += STEP) {
-      const part = fromB64Url(await source.slice(i, Math.min(i + STEP, to)).text())
+  for (let i = from; i < to; i += STEP) {
+    const text = await textOf(source.slice(i, Math.min(i + STEP, to)))
+    try {
+      const part = fromB64Url(text)
       sealed.set(part, n)
       n += part.length
+    } catch {
+      throw new DamagedBackupError()
     }
-  } catch {
-    throw new DamagedBackupError()
   }
   if (n !== sealed.length) throw new DamagedBackupError()
   return { head, sealed }

@@ -21,7 +21,7 @@ const CP1252: Record<string, number> = {
 
 // Senza accento separabile, o simboli che il font del PDF non ha.
 const PLAIN: Record<string, string> = {
-  ł: 'l', Ł: 'L', đ: 'd', Đ: 'D', ı: 'i', ħ: 'h', Ħ: 'H', ŧ: 't', Ŧ: 'T', '≥': '>=', '≤': '<=', '≈': '~', '→': '->', '−': '-', '\u2010': '-', '\u2011': '-', '\u2009': ' ', '\u202f': ' ', '\u200b': '',
+  'ʼ': "'", ẞ: 'SS', ł: 'l', Ł: 'L', đ: 'd', Đ: 'D', ı: 'i', ħ: 'h', Ħ: 'H', ŧ: 't', Ŧ: 'T', '≥': '>=', '≤': '<=', '≈': '~', '→': '->', '−': '-', '\u2010': '-', '\u2011': '-', '\u2009': ' ', '\u202f': ' ', '\u200b': '',
 }
 
 /**
@@ -35,7 +35,8 @@ export function printable(s: string): string {
     else if (ch in PLAIN) out += PLAIN[ch]
     else if (ch === '\t') out += ' '
     else {
-      const base = ch.normalize('NFD').replace(/\p{M}/gu, '')
+      if (/^[\p{M}\u200d]$/u.test(ch)) continue // segno rimasto solo: la lettera è già scritta
+      const base = ch.normalize('NFKD').replace(/\p{M}/gu, '')
       out += base && base !== ch && [...base].every((c) => winAnsi(c) !== 63) ? base : '?'
     }
   }
@@ -51,7 +52,7 @@ export function winAnsi(ch: string): number {
 }
 
 function charWidth(ch: string): number {
-  const c = winAnsi(ch)
+  const c = ch === '\u00a0' ? 32 : winAnsi(ch)
   if (c >= 32 && c <= 126) return W[c - 32]
   // Lettere accentate: come la lettera base.
   const base = ch.normalize('NFD')[0]
@@ -69,9 +70,10 @@ export function textWidth(s: string, size: number, bold = false): number {
 /** Va a capo per stare in `maxWidth` punti. Rispetta gli a capo del testo. */
 export function wrap(text: string, size: number, maxWidth: number, bold = false): string[] {
   const out: string[] = []
+  // Lo spazio unificatore (\u00a0) tiene insieme ciò che non va spezzato, es. un dente con le sue misure.
   for (const para of printable(text).split(/\r?\n/)) {
     let line = ''
-    for (const word of para.split(/\s+/).filter(Boolean)) {
+    for (const word of para.split(/[^\S\u00a0]+/).filter(Boolean)) {
       const next = line ? `${line} ${word}` : word
       if (textWidth(next, size, bold) <= maxWidth) {
         line = next
@@ -96,7 +98,7 @@ export function wrap(text: string, size: number, maxWidth: number, bold = false)
 function pdfString(s: string): string {
   let out = '('
   for (const ch of printable(s)) {
-    const c = winAnsi(ch)
+    const c = ch === '\u00a0' ? 32 : winAnsi(ch)
     if (c === 40 || c === 41 || c === 92) out += '\\' + String.fromCharCode(c)
     else if (c < 32 || c > 126) out += '\\' + c.toString(8).padStart(3, '0')
     else out += String.fromCharCode(c)

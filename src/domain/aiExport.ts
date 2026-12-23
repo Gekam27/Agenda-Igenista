@@ -64,9 +64,12 @@ function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+/** Parti di cognome che sono anche parole comuni: da sole non dicono chi è ("Della mucosa…"). */
+const PARTICLES = new Set(['del', 'dal', 'dei', 'dai', 'della', 'dalla', 'delle', 'dalle', 'dello', 'dallo', 'degli', 'dagli'])
+
 /** Parole del nome (almeno 3 lettere, per non rovinare il testo). */
 function nameWords(p: Pick<Patient, 'firstName' | 'lastName'>): string[] {
-  return `${p.firstName ?? ''} ${p.lastName ?? ''}`.split(/[\s'’-]+/).filter((w) => w.length >= 3)
+  return `${p.firstName ?? ''} ${p.lastName ?? ''}`.normalize('NFC').split(/[\s'’-]+/).filter((w) => w.length >= 3 && !PARTICLES.has(w.toLowerCase()))
 }
 
 /**
@@ -88,8 +91,11 @@ export class Anonymizer {
     const words = new Set<string>()
     const full = new Set<string>()
     for (const p of all) {
-      for (const f of [`${p.firstName} ${p.lastName}`, `${p.lastName} ${p.firstName}`]) if (f.trim().length >= 3) full.add(f.trim())
-      for (const w of nameWords(p)) words.add(w[0].toLocaleUpperCase('it') + w.slice(1))
+      for (const f of [`${p.firstName} ${p.lastName}`, `${p.lastName} ${p.firstName}`]) if (f.trim().length >= 3) full.add(f.trim().normalize('NFC'))
+      for (const w of nameWords(p)) {
+        const cap = w[0].toLocaleUpperCase('it') + w.slice(1)
+        for (const x of [cap, cap[0] + cap.slice(1).toLocaleLowerCase('it'), w.toLocaleUpperCase('it')]) words.add(x)
+      }
     }
     const alt = (set: Set<string>) => [...set].sort((a, b) => b.length - a.length).map(escapeRe).join('|')
     const re = (set: Set<string>, flags: string) => (set.size ? new RegExp(`(?<![\\p{L}])(?:${alt(set)})(?![\\p{L}])`, flags) : null)
@@ -116,7 +122,7 @@ export class Anonymizer {
 
   /** Testo libero (note) ripulito. */
   scrub(text: string | undefined): string {
-    let t = (text ?? '').trim()
+    let t = (text ?? '').normalize('NFC').trim()
     if (!t) return ''
     t = t.replace(TAX_CODE, '[codice fiscale]').replace(EMAIL, '[email]').replace(PHONE, '[telefono]')
     for (const p of this.known) {

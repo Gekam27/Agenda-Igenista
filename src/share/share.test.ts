@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { jpegSize, PdfDoc, winAnsi, wrap } from './pdf'
+import { jpegSize, PdfDoc, printable, winAnsi, wrap } from './pdf'
 import { buildPatientPdf, pdfFileName } from './patientPdf'
 import { overdueForReview, yearsBefore } from '../domain/retention'
 import type { Patient, Visit } from '../data/types'
@@ -89,6 +89,7 @@ describe('PDF', () => {
   it('i nomi con lettere fuori dal font restano leggibili, senza punti interrogativi', () => {
     expect(pdf([], { firstName: 'Łucja', lastName: 'Kovačević' })).toContain('Lucja Kovacevic')
     expect(pdf([], { firstName: 'Șerban', lastName: 'Šimić' })).toContain('Serban \\212imic')
+    expect(printable('ẹ́ ﬁlo ❤️ ʼ ẞ')).toBe("e filo ? ' SS")
     expect(pdf([], { firstName: 'Nicolo\u0300', lastName: 'Rossi' })).toContain('Nicol\\362 Rossi') // accento scomposto
   })
 

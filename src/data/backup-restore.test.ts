@@ -284,3 +284,37 @@ describe('blocco all’apertura', () => {
     expect(b.vault.unlocked).toBe(true)
   })
 })
+
+describe('dalla revisione indipendente', () => {
+  it('la notifica ad app chiusa resta segnata dopo un annullamento e dopo il collegamento a un’altra agenda', async () => {
+    const { store, passphrase } = await freshStore()
+    await store.patients.save(paz('Lia'))
+    const file = copy(await store.backup.exportAll())
+    await store.backup.importAll(file, { passphrase }) // l'istantanea non ha impostazioni salvate
+    await store.settings.save({ ...(await store.settings.get()), pushMorning: true })
+    await store.backup.undoRestore((await store.backup.snapshots())[0].id)
+    expect((await store.settings.get()).pushMorning).toBe(true)
+    await store.backup.wipe({ snapshot: 'adopt', keepSnapshots: true })
+    expect((await store.settings.get()).pushMorning).toBe(true)
+  })
+
+  it('una scheda ferma alla schermata iniziale si accorge che l’agenda è stata creata altrove', async () => {
+    const dbName = newName()
+    const a = open(dbName)
+    const b = open(dbName)
+    await b.vault.refresh()
+    let told = 0
+    b.vault.onChange(() => void told++)
+    await a.vault.setUp('frase segreta di prova')
+    await until(() => told > 0)
+    expect(told).toBeGreaterThan(0)
+    expect(b.vault.unlocked).toBe(false)
+  })
+
+  it('file che il telefono non riesce a leggere: messaggio in italiano, senza dirlo rovinato', async () => {
+    const { store, passphrase } = await freshStore()
+    const bad = new Blob(['x'])
+    bad.slice = () => Object.assign(new Blob(['x']), { text: () => Promise.reject(new DOMException('nope', 'NotReadableError')) })
+    await expect(store.backup.importAll(bad, { passphrase })).rejects.toThrow('non si riesce a leggere')
+  })
+})

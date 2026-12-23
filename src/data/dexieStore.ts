@@ -296,7 +296,7 @@ export function spaceError(e: unknown): unknown {
 /** I dati di questo dispositivo sono stati sostituiti con quelli di un'altra agenda: niente è stato scritto. */
 export class VaultReplacedError extends Error {
   constructor() {
-    super("I dati di questo dispositivo sono stati sostituiti in un'altra finestra. Riapri l'app: questa modifica non è stata salvata.")
+    super("I dati di questo dispositivo sono stati sostituiti in un'altra finestra: l'operazione non è stata eseguita. Riapri l'app.")
     this.name = 'VaultReplacedError'
   }
 }
@@ -467,7 +467,9 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     return { ...(await lineIn(tbl, id, prev, extra)), verAt: at }
   }
   async function removeIn(table: 'appointments' | 'visits' | 'photos' | 'payments' | 'ecm' | 'deadlines' | 'docs', id: string) {
-    await db.transaction('rw', db[table], db.outbox, async () => {
+    const guard = writeGuard()
+    await db.transaction('rw', db[table], db.outbox, db.vault, async () => {
+      await guard()
       const prev = await db[table].get(id)
       await db[table].delete(id)
       // La lapide è sempre più recente della versione che cancella (vedi nextStamp)
@@ -675,8 +677,9 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
 
   async function removeAny(tbl: string, id: string) {
     if (tbl === 'patients') return store.patients.remove(id)
-    vault.key()
-    await db.transaction('rw', db.table(tbl), db.outbox, async () => {
+    const guard = writeGuard()
+    await db.transaction('rw', db.table(tbl), db.outbox, db.vault, async () => {
+      await guard()
       const prev = (await db.table(tbl).get(id)) as Row | undefined
       if (!prev) return
       await db.table(tbl).delete(id)
@@ -796,8 +799,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
    */
   async function keepDeviceSettingsIn(before: Settings | undefined) {
     const now = await db.settings.get('app')
-    if (!now || !!now.pushMorning === !!before?.pushMorning) return
-    await db.settings.put({ ...now, pushMorning: !!before?.pushMorning })
+    if (!!now?.pushMorning === !!before?.pushMorning) return
+    await db.settings.put({ ...DEFAULT_SETTINGS, ...now, id: 'app', pushMorning: !!before?.pushMorning })
   }
 
   /**
@@ -808,7 +811,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
    */
   async function sealBackup() {
     const key = vault.key()
-    const id = vault.openedId
+    const guard = writeGuard()
     const exportedAt = nowIso()
     const enc = new TextEncoder()
     const parts: Uint8Array[] = []
@@ -820,8 +823,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     }
     const vaultRec = await db.transaction('r', [...ENCRYPTED_TABLES.map((t) => db.table(t)), db.settings, db.vault], async () => {
       // La chiave in memoria deve essere quella della cassaforte che va nel file, o nessuno lo aprirebbe più.
+      await guard()
       const rec = await vault.record()
-      if (rec.createdAt !== id) throw new VaultReplacedError()
       add('{')
       for (const t of ENCRYPTED_TABLES) {
         add(`${JSON.stringify(t)}:[`)
@@ -1358,7 +1361,9 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
               if (protect) await snapshotIn(o!.snapshot!)
               // La scelta "chiedi la frase all'apertura" è di questo telefono e resta (senza la chiave vecchia).
               const device = (await db.table('vault').get('device')) as DeviceUnlock | undefined
+              const settingsBefore = await db.settings.get('app')
               await Promise.all(snapshotTables().map((t) => t.clear()))
+              await keepDeviceSettingsIn(settingsBefore)
               if (device?.requireUnlock) await db.table('vault').put({ id: 'device', requireUnlock: true })
               // I dati locali vengono sostituiti (altra agenda): anche le sedute In poltrona, che non entrano
               // nell'istantanea (un annullamento non le riporta).

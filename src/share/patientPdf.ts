@@ -70,7 +70,8 @@ function perioLines(chart: PerioChart): string[] {
       const depths = measured ? `${site(0)} ${site(1)} ${site(2)} / ${site(3)} ${site(4)} ${site(5)}` : ''
       teeth.push(`${n}: ${[depths, t.mobility ? `mobilità ${t.mobility}` : ''].filter(Boolean).join(', ')}`)
     }
-    if (teeth.length) out.push(`${name}. ${teeth.join('  ·  ')}`)
+    // Un dente non si spezza mai tra due righe: si leggerebbe male.
+    if (teeth.length) out.push(`${name}. ${teeth.map((x) => x.replace(/ /g, '\u00a0')).join('  ·  ')}`)
   }
   return out
 }

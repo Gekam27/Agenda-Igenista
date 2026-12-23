@@ -192,6 +192,8 @@ export class Vault {
   private dek: CryptoKey | null = null
   /** Cassaforte (createdAt) a cui appartiene la chiave in memoria; resta anche dopo il blocco. */
   private openId: string | undefined
+  /** Cassaforte vista sul disco all'ultimo refresh ('' = nessuna). */
+  private seenId: string | undefined
   private listeners = new Set<() => void>()
   private storage: VaultStorage
   private kdfOverride?: Omit<KdfParams, 'salt'>
@@ -226,7 +228,11 @@ export class Vault {
     const id = this.openId
     const rec = await this.storage.load()
     if (this.dek && this.openId === id && rec?.createdAt !== id) this.lock()
+    const changed = this.seenId !== undefined && this.seenId !== (rec?.createdAt ?? '')
+    this.seenId = rec?.createdAt ?? ''
     const before = this.requireUnlock
+    // Anche da bloccata: se la cassaforte è nata, sparita o cambiata altrove, la schermata d'ingresso è un'altra.
+    if (changed && !this.dek) this.emit()
     if ((await this.lockOnOpen()) !== before) this.emit()
   }
 

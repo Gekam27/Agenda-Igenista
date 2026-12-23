@@ -508,10 +508,10 @@ function UndoRestore() {
             {SNAPSHOT_REASON[x.reason]}: {new Date(x.at).toLocaleString('it-IT', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}{' '}
             <span className="muted">fino al {new Date(x.expiresAt).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })}</span>
           </span>
-          <button className="btn" disabled={undo.busy} onClick={() => undo.run(x.id)}>Rimetti</button>
+          <button className="btn" disabled={undo.busy} aria-label={`Rimetti i dati: ${SNAPSHOT_REASON[x.reason].toLowerCase()}, ${new Date(x.at).toLocaleString('it-IT')}`} onClick={() => undo.run(x.id)}>Rimetti</button>
         </div>
       ))}
-      {undo.error && <p className="error-text">{undo.error}</p>}
+      {undo.error && <p className="error-text" role="alert">{undo.error}</p>}
     </div>
   )
 }
@@ -566,7 +566,7 @@ function RestoreSheet({ onClose }: { onClose: () => void }) {
             <PasswordInput className="input" value={secret} onChange={(e) => setSecret(e.target.value)} required />
           </label>
         )}
-        {action.error && <p className="error-text">{action.error}</p>}
+        {action.error && <p className="error-text" role="alert">{action.error}</p>}
         <button className="btn btn-danger" disabled={action.busy}>{action.busy ? 'Ripristino…' : 'Sostituisci i dati'}</button>
         {noSpace && (
           <button type="button" className="btn btn-ghost" disabled={action.busy} onClick={() => action.run(true)}>Ripristina senza copia di sicurezza</button>

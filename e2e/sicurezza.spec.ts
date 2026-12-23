@@ -125,7 +125,7 @@ test('ripristino dalle Impostazioni: file sbagliato, chiave di recupero, annulla
 
   await go(page, '#/impostazioni#backup')
   await expect(page.getByText('Prima di ripristinare un backup')).toBeVisible()
-  await page.getByRole('button', { name: 'Rimetti' }).click()
+  await page.getByRole('button', { name: /^Rimetti i dati/ }).click()
   await expect(page.getByText('Dati di prima rimessi')).toBeVisible({ timeout: 30_000 })
   await go(page, '#/pazienti')
   await expect(page.getByText(count, { exact: true })).toBeVisible()
