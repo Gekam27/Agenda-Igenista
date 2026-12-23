@@ -73,7 +73,9 @@ function ConflictCard({ item }: { item: Item }) {
     if (question && !confirm(question)) return
     const resolve = () => store.conflicts.resolve(c.id, choice, seen(c))
     // Cancellare un paziente chiude prima i link della sua scheda, come dalla scheda stessa.
-    if (choice === 'apply-lost' && c.tbl === 'patients' && c.kind !== 'edit') {
+    // Vale anche per "Lascia cancellato" su una scheda che non c'è più: toglie i dati rimasti, registro dei link compreso.
+    const deletes = c.kind === 'edit' ? choice === 'keep-current' && !c.current : choice === 'apply-lost'
+    if (c.tbl === 'patients' && deletes) {
       if (!(await deletePatient(store, c.recordId, (m) => confirm(m), resolve))) return
     } else await resolve()
     toast('Scelta salvata')

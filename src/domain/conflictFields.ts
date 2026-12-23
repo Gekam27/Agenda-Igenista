@@ -197,7 +197,10 @@ export function conflictText(c: Pick<ConflictView, 'kind' | 'tbl' | 'unsentEdit'
       : {
           what: 'È stato cancellato mentre altrove veniva modificato. La versione modificata è qui sotto ed è l’unica rimasta.',
           keep: 'Lascia cancellato',
-          confirmKeep: 'La versione qui sotto è l’unica rimasta: sarà cancellata per sempre su tutti i dispositivi. Continuare?',
+          confirmKeep:
+            c.tbl === 'patients'
+              ? 'La scheda e tutto ciò che resta di questo paziente, compresi appuntamenti e visite, saranno cancellati per sempre su tutti i dispositivi. Continuare?'
+              : 'La versione qui sotto è l’unica rimasta: sarà cancellata per sempre su tutti i dispositivi. Continuare?',
           apply: 'Ripristina questa versione',
           confirm: 'Questa versione tornerà su tutti i dispositivi. Continuare?',
         }

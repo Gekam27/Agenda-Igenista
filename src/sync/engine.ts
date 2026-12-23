@@ -133,6 +133,8 @@ export interface SyncMeta {
    * qui e si riprovano quando cambiano, o una volta al giorno. Il resto si sincronizza.
    */
   rejected?: { tbl: string; id: string; ver?: string; at: string }[]
+  /** Cancellazioni di conflitti arrivate dal cloud da decidere a fine ricezione (vedi decideContested). */
+  contested?: RemoteRecord[]
   /**
    * Cambia a ogni collegamento, ripartenza dal cloud o ripristino: un giro partito
    * prima non può più scrivere stato, cursore o record sul database "nuovo".
@@ -419,7 +421,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         await store.snapshotIn('cloud', linkAfter)
         await Promise.all([...SYNC_TABLES.map((tb) => db.table(tb).clear()), db.outbox.clear(), db.graves.clear()])
         // vaultUpdatedAt vuoto: la cassaforte del cloud (frase segreta attuale) torna qui.
-        await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false, keepWorked: undefined, deferred: [], skipped: undefined, orphanBlobs: [], blobPrune: [], blobCheck: [], healFailed: [], linkId: linkAfter } as SyncMetaRow)
+        await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false, keepWorked: undefined, deferred: [], contested: [], skipped: undefined, orphanBlobs: [], blobPrune: [], blobCheck: [], healFailed: [], linkId: linkAfter } as SyncMetaRow)
       }).catch((e) => {
         // Spazio pieno durante l'istantanea: niente è cambiato, l'app mostra "libera spazio".
         throw spaceError(e)
@@ -501,7 +503,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       await db.outbox.bulkPut([...alive.values()].filter((r) => r.tbl !== 'conflicts').map((r) => ({ tbl: r.tbl, id: r.id, at: now })))
       await db.outbox.put({ tbl: 'vault', id: 'vault', at: now })
       const deferred = keep.map(({ tbl, id, updatedAt, deleted, payload, rev }) => ({ tbl, id, updatedAt, deleted, payload, rev, reason: 'da unire dopo il ripristino' }))
-      await db.syncMeta.put({ ...meta, cursor, restorePending: false, keepWorked: undefined, deferred, skipped: undefined } as SyncMetaRow)
+      await db.syncMeta.put({ ...meta, cursor, restorePending: false, keepWorked: undefined, deferred, contested: [], skipped: undefined } as SyncMetaRow)
     })
     store.notifyChanged()
     await running?.catch(() => undefined)
@@ -1119,12 +1121,31 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
    * Conflitti (P1): se la versione che perde (locale o remota) è stata scritta senza
    * vedere quella che vince, si conserva in `conflicts`, cifrata, per l'utente.
    */
-  async function apply(remote: SyncRemote, link: string, r: RemoteRecord): Promise<boolean> {
+  async function apply(remote: SyncRemote, link: string, r: RemoteRecord, last = false): Promise<boolean> {
     for (let attempt = 0; ; attempt++) {
-      const res = r.tbl === 'conflicts' ? await applyConflictRow(remote, link, r) : await applyOnce(remote, link, r)
+      const res = r.tbl === 'conflicts' ? await applyConflictRow(remote, link, r, last) : await applyOnce(remote, link, r)
       if (res !== 'retry') return res
       if (attempt >= 4) throw new Error('Dati cambiati durante la sincronizzazione, riprovo.')
     }
+  }
+
+  /** Restano qui dati di questo paziente, o versioni perse ancora da scegliere? Dentro una transazione con le tabelle dei figli. */
+  async function hasPatientData(patientId: string): Promise<boolean> {
+    for (const tbl of PATIENT_CHILD_TABLES)
+      if (await db.table(tbl).where('[patientId+date]').between([patientId, Dexie.minKey], [patientId, Dexie.maxKey], true, true).count()) return true
+    return !!(await db.conflicts.filter((c) => c.patientId === patientId && c.status === 'open' && c.tbl !== 'patients').count())
+  }
+  /**
+   * "Lascia cancellato" scelto altrove su una scheda già tolta, mentre qui ci sono dati del paziente. Se chi ha
+   * scelto li conosceva, le loro cancellazioni arrivano nello stesso giro: si decide a fine ricezione. Se restano
+   * sono nuovi e la scelta si ripropone, altrimenti resterebbero senza scheda e senza che nessuno lo sappia.
+   * In SyncMeta, così un giro interrotto dopo aver salvato il cursore non le dimentica.
+   */
+  async function decideContested(remote: SyncRemote, link: string): Promise<number> {
+    let n = 0
+    for (const r of (await getMeta())?.contested ?? []) if (await apply(remote, link, r, true)) n++
+    await patchMeta(link, { contested: [] })
+    return n
   }
 
   /**
@@ -1133,7 +1154,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
    * altro telefono, né per un backup vecchio). Se la versione risolta è la meno recente,
    * la si rimanda con un'ora nuova così vince anche nel cloud.
    */
-  async function applyConflictRow(remote: SyncRemote, link: string, r: RemoteRecord): Promise<boolean | 'retry'> {
+  async function applyConflictRow(remote: SyncRemote, link: string, r: RemoteRecord, last = false): Promise<boolean | 'retry'> {
     const local0 = (await db.conflicts.get(r.id)) as LocalRow | undefined
     const pending0 = await db.outbox.get(['conflicts', r.id])
     const key = vault.key()
@@ -1197,7 +1218,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         }
       }
     }
-    return db.transaction('rw', db.conflicts, db.outbox, db.syncMeta, db.graves, db.patients, async () => {
+    return db.transaction('rw', [db.conflicts, db.outbox, db.syncMeta, db.graves, db.patients, ...PATIENT_CHILD_TABLES.map((x) => db.table(x))], async () => {
       const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
       if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
       const local = (await db.conflicts.get(r.id)) as LocalRow | undefined
@@ -1213,6 +1234,17 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         if (local) await db.conflicts.delete(r.id)
         await db.outbox.put({ tbl: 'conflicts', id: r.id, at: nextStamp(r.updatedAt), ...lineage() })
         return !!local
+      }
+      if (r.deleted && local?.status === 'open' && local.tbl === 'patients' && !(await db.patients.get(local.recordId as string)) && (await hasPatientData(local.recordId as string))) {
+        if (!last) {
+          await db.syncMeta.put({ ...meta, contested: [...(meta.contested ?? []).filter((x) => x.id !== r.id), r], id: 'sync' } as SyncMetaRow)
+          return false
+        }
+        const at = nextStamp(r.updatedAt)
+        await db.conflicts.put({ ...local, updatedAt: at } as never)
+        await db.outbox.put({ tbl: 'conflicts', id: r.id, at })
+        conflictsQueued = true
+        return true
       }
       if (r.deleted) {
         if (pending) await db.outbox.delete(['conflicts', r.id])
@@ -1496,6 +1528,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       await savePruneLater(link)
       if (recs.length < PULL_BATCH) break
     }
+    changed += await decideContested(remote, link)
     await removeOrphanBlobs(remote, link, [...orphans])
     await pruneBlobs(remote, link)
     await healBlobs(remote, link)

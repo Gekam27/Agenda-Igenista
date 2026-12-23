@@ -65,6 +65,24 @@ it('senza rete avvisa del link ancora attivo; rinunciando non cancella niente e 
   expect(await S().conflicts.count()).toBe(1)
 })
 
+it('"Lascia cancellato" su una scheda tolta da un ripristino: chiude il link rimasto e toglie registro e appuntamenti', async () => {
+  const s = S()
+  const row = (await s.db.patients.get(pid))!
+  await s.appointments.save({ patientId: pid, studioId: 's', treatmentTypeId: 't', date: '2026-12-01', time: '09:00', durationMin: 30, status: 'fatto' } as never)
+  // La scheda sparisce da sola (lapide arrivata dal cloud), i suoi dati restano.
+  await s.db.conflicts.clear()
+  await s.db.patients.delete(pid)
+  await s.db.graves.put({ tbl: 'patients', id: pid, at: '2026-12-04T10:00:00.000Z' } as never)
+  const c = await conflictRecord('patients', pid, { kind: 'edit', lostAt: row.updatedAt, lostVer: row.ver, lostRow: row as never })
+  await s.db.conflicts.put(await s.encodeRow('conflicts', c as never))
+  s.notifyChanged()
+  fireEvent.click(await screen.findByRole('button', { name: 'Lascia cancellato' }))
+  await waitFor(async () => expect(await s.shares.byPatient(pid)).toHaveLength(0))
+  expect(h.open.size).toBe(0)
+  expect(await s.appointments.byPatient(pid)).toHaveLength(0)
+  expect(await s.appointments.worked('2026-12-01', '2026-12-31')).toHaveLength(1) // il compenso maturato resta
+})
+
 it('i campi nuovi di consensi, condivisioni e compensi non compaiono con il nome interno', () => {
   const names = { studio: () => undefined, treatment: () => undefined, patient: () => undefined }
   const lost = {
