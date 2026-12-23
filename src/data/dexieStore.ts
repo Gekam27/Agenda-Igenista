@@ -116,6 +116,8 @@ export interface StoredConflict {
   /** Paziente a cui appartiene il dato (per cancellarlo con lui anche se il dato non c'è più). */
   patientId?: string
   resolution?: ConflictView['resolution']
+  /** Vedi ConflictView.unsentEdit. */
+  unsentEdit?: boolean
 }
 
 /**
@@ -169,6 +171,11 @@ export interface OutboxEntry {
    * cancellato con lui, come "tabella:id:versione" (viaggia cifrato con la lapide, vedi P2).
    */
   children?: string[]
+  /**
+   * Solo per la lapide di un paziente: l'ultima modifica della sua scheda non era mai partita da
+   * qui. Se il paziente torna (P2) quella modifica non c'è: va detto. Solo questo segno, mai i dati (GDPR).
+   */
+  unsent?: boolean
 }
 
 /** Le tabelle dei dati di un paziente (con indice [patientId+date]): si cancellano con lui. */
@@ -409,7 +416,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   })
 
   // ---- Coda per il cloud: da chiamare dentro la transazione della scrittura ----
-  function track(tbl: string, id: string, at = nowIso(), lin?: Lineage & { children?: string[] }) {
+  function track(tbl: string, id: string, at = nowIso(), lin?: Lineage & { children?: string[]; unsent?: boolean }) {
     return db.outbox.put({ tbl, id, at, ...(lin ?? {}) })
   }
   /**
@@ -908,11 +915,13 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
             children.push(`conflicts:${c.id}:`)
           }
           const prev = await db.patients.get(id)
+          const queued = await db.outbox.get(['patients', id])
+          const unsent = !!prev?.anc?.length && !!queued && queued.sent !== prev.ver && queued.sent !== SENT_UNKNOWN
           await db.patients.delete(id)
           // La lapide dice quali dati si conoscevano: chi riceve la cancellazione e ha dati
           // nuovi del paziente (scritti senza vederla) non li perde (vedi engine, P2).
           const lin = prev ? await lineIn('patients', id, prev) : lineage()
-          await track('patients', id, nextStamp(prev?.updatedAt), { ...lin, children } as Lineage)
+          await track('patients', id, nextStamp(prev?.updatedAt), { ...lin, children, ...(unsent ? { unsent } : {}) })
         })
         if (chairGone.length) chairLocal.emitDeleted({ visitIds: chairGone })
         changed()
@@ -1146,7 +1155,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           const c = await decode<StoredConflict>('conflicts', r)
           if (c.status !== 'open' && !o?.includeResolved) continue
           const lost = c.lostRow ? await decode<Record<string, unknown>>(c.tbl, c.lostRow as Row).catch(() => undefined) : undefined
-          out.push({ id: c.id, tbl: c.tbl, recordId: c.recordId, kind: c.kind, status: c.status, lostAt: c.lostAt, lost, hasFile: !!c.file, resolution: c.resolution })
+          out.push({ id: c.id, tbl: c.tbl, recordId: c.recordId, kind: c.kind, status: c.status, lostAt: c.lostAt, lost, hasFile: !!c.file, resolution: c.resolution, ...(c.unsentEdit ? { unsentEdit: true } : {}) })
         }
         return out.sort((a, b) => b.lostAt.localeCompare(a.lostAt))
       },

@@ -24,6 +24,7 @@ export interface ConflictDraft {
   file?: boolean
   /** Paziente del dato (se la versione persa non c'è, es. cancellazione persa). */
   patientId?: string
+  unsentEdit?: boolean
 }
 
 export async function conflictRecord(tbl: string, recordId: string, c: ConflictDraft): Promise<StoredConflict> {
@@ -47,6 +48,7 @@ export async function conflictRecord(tbl: string, recordId: string, c: ConflictD
     ...(c.lostRow ? { lostRow } : {}),
     ...(patientId ? { patientId } : {}),
     ...(c.file ? { file: true } : {}),
+    ...(c.unsentEdit ? { unsentEdit: true } : {}),
   }
   return JSON.parse(JSON.stringify(rec)) as StoredConflict
 }
