@@ -1,0 +1,65 @@
+.nc-appointment .nc-picked,
+.nc-appointment .field button.card {
+  align-items: center;
+  gap: 12px;
+  box-shadow: none;
+  background: none;
+  border: 0;
+  border-block: 1px solid var(--line);
+  border-radius: 0;
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+.nc-appointment .field button.card:hover {
+  background: var(--accent-soft);
+}
+.nc-appointment .field > span:first-child {
+  font-size: 15px;
+  letter-spacing: 0;
+  font-weight: 560;
+}
+.nc-appointment .field .row {
+  gap: 6px;
+}
+.nc-appointment .field input[type='search'] {
+  font-size: 16px;
+}
+.nc-appointment .grid-2:has(select) {
+  grid-template-columns: minmax(0, 1fr) minmax(112px, 28%);
+}
+.nc-appointment .grid-2 .field {
+  min-width: 0;
+}
+.nc-appointment .nc-end {
+  margin-right: auto;
+  align-self: center;
+  font-size: 15px;
+  color: var(--ink-2);
+}
+.nc-appointment .nc-end strong {
+  display: block;
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
+}
+.nc-appointment .form-actions .btn-danger {
+  color: var(--critical);
+  border: 0;
+  background: none;
+}
+.nc-appointment .form-actions .btn-primary {
+  min-width: 104px;
+}
+@media (min-width: 768px) {
+  .nc-appointment.page {
+    max-width: 660px;
+  }
+  .nc-appointment .form-actions {
+    margin-inline: 0;
+    padding-inline: 0;
+  }
+  .nc-appointment .form-actions .btn-primary {
+    min-width: 160px;
+  }
+}
