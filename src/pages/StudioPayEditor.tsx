@@ -24,7 +24,8 @@ export function StudioPayEditor({ value, onChange }: { value?: StudioPay; onChan
   const [texts, setTexts] = useState(() => textsOf(value))
   const [days, setDays] = useState(txt(value?.paymentDays))
   // Di serie si contano gli incassi dal mese scorso: lo storico più vecchio non risulta "da incassare".
-  const [from, setFrom] = useState(value?.trackFrom ?? addMonthsYM(monthOf(today()), -1))
+  const [firstFrom] = useState(() => parseMonth(value?.trackFrom) ?? addMonthsYM(monthOf(today()), -1))
+  const [from, setFrom] = useState(firstFrom)
   // Le cifre scritte per ogni modello: 35 € a seduta non diventano il 35%, ma tornando indietro si ritrovano.
   const byModel = useRef<Partial<Record<StudioPay['model'], Texts>>>({})
   const last = useRef(value)
@@ -39,7 +40,7 @@ export function StudioPayEditor({ value, onChange }: { value?: StudioPay; onChan
         .map(([k, v]) => [k, parseField(v)] as const)
         .filter((e): e is readonly [string, number] => e[1] !== undefined),
     )
-    const month = next.from ?? from
+    const month = (next.from ?? from).trim() || firstFrom // svuotato: come prima
     const pay: StudioPay = {
       ...kept,
       model,

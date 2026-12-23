@@ -104,6 +104,8 @@ export interface StudioEarnings {
   earned: number
   /** Quanto maturerai con le sedute ancora previste nel periodo. */
   planned: number
+  /** Come pagava lo studio in quel periodo (se è cambiato: nell'ultimo mese). */
+  model?: StudioPay['model']
   /** Ci sono sedute senza prezzo (percentuale) o lo studio non ha un compenso impostato. */
   incomplete: boolean
 }
@@ -134,7 +136,8 @@ function termsAt(s: Studio, month: string): PayTerms | undefined {
   return past ?? currentTerms(s)
 }
 
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(sortKeys(a)) === JSON.stringify(sortKeys(b))
+/** Stesso contenuto, qualunque sia l'ordine dei campi. */
+export const sameJson = (a: unknown, b: unknown) => JSON.stringify(sortKeys(a)) === JSON.stringify(sortKeys(b))
 function sortKeys(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(sortKeys)
   if (!v || typeof v !== 'object') return v
@@ -160,15 +163,15 @@ export function onlyFillsPrices(before: Studio, after: Studio): boolean {
 }
 
 /**
- * Da applicare quando si salva uno studio esistente. Con `from` ('YYYY-MM') le nuove condizioni valgono
+ * Da applicare quando si salva uno studio esistente. Con `from` = 'YYYY-MM' le nuove condizioni valgono
  * da quel mese e i mesi prima restano calcolati con quelle di allora: senza, un aumento farebbe comparire
- * debiti nei mesi già pagati. Con `from` assente è una correzione: vale anche per il passato
- * (fino al cambio precedente, se c'è).
+ * debiti nei mesi già pagati. Con 'sempre' è una correzione: le condizioni di adesso valgono per tutti
+ * i mesi e lo storico si cancella (anche se nient'altro è cambiato).
  */
-export function withPayHistory(before: Studio, after: Studio, from: string | undefined): Studio {
+export function withPayHistory(before: Studio, after: Studio, from: string): Studio {
   if (!after.pay) return after
-  let previous = before.pay?.previous ?? []
-  if (from && payTermsChanged(before, after) && !onlyFillsPrices(before, after)) {
+  let previous = from === 'sempre' ? [] : (before.pay?.previous ?? [])
+  if (from !== 'sempre' && payTermsChanged(before, after) && !onlyFillsPrices(before, after)) {
     const until = addMonthsYM(from, -1)
     const old = termsAt(before, until)!
     previous = [...previous.filter((p) => p.until < until), { ...old, until }]
@@ -253,11 +256,13 @@ export function earnings(
   for (const s of studios) {
     const mine = appointments.filter((a) => a.studioId === s.id)
     const e: StudioEarnings = { studioId: s.id, sessions: 0, days: 0, minutes: 0, earned: 0, planned: 0, incomplete: false }
+    const track = parseMonth(s.pay?.trackFrom)
     let fixed = false
     const worked = [...new Set(mine.map((a) => monthOf(a.date)))]
     const full = opts.months ?? worked
-    for (const month of new Set([...worked, ...full])) {
+    for (const month of [...new Set([...worked, ...full])].sort()) {
       const terms = termsAt(s, month)
+      e.model = terms?.model
       const inMonth = mine.filter((a) => monthOf(a.date) === month)
       const done = inMonth.filter((a) => counts(a, terms) === 'done')
       const d = valueOf(done, terms)
@@ -270,7 +275,7 @@ export function earnings(
       e.incomplete ||= d.incomplete || p.incomplete
       if (terms?.model !== 'mensile' || !full.includes(month)) continue
       // Senza sedute il fisso si conta solo se ci lavori ancora e da quando tieni il conto.
-      if (!inMonth.length && (s.archived || (s.pay?.trackFrom && month < s.pay.trackFrom))) continue
+      if (!inMonth.length && (s.archived || (track && month < track))) continue
       fixed = true
       if (opts.now && month > monthOf(opts.now)) e.planned += terms.amount
       else e.earned += terms.amount
@@ -308,7 +313,7 @@ export function balances(
     for (const studioId of ids) {
       const earned = e.find((x) => x.studioId === studioId)?.earned ?? 0
       const received = round2(payments.filter((p) => p.month === month && p.studioId === studioId).reduce((t, p) => t + p.amount, 0))
-      const from = studios.find((s) => s.id === studioId)?.pay?.trackFrom
+      const from = parseMonth(studios.find((s) => s.id === studioId)?.pay?.trackFrom)
       if (from && month < from) continue
       if (!earned && !received) continue
       out.push({ month, studioId, earned, received, due: round2(earned - received) })
@@ -513,4 +518,16 @@ export function mergeEdits<T extends object>(start: Partial<T> | undefined, mine
   for (const k of Object.keys(mine) as (keyof T)[])
     if (!sameJson(start[k], mine[k])) out[k] = mine[k]
   return out
+}
+
+/**
+ * mergeEdits per uno studio. Anche dentro il compenso contano solo i campi cambiati qui; modello, importo e
+ * listino però vanno sempre insieme. Lo storico resta quello più recente.
+ */
+export function mergeStudio(start: Studio | undefined, mine: Studio, now: Studio | undefined): Studio {
+  const out = mergeEdits(start, mine, now)
+  if (!start?.pay || !mine.pay || !now?.pay) return out
+  const price = ({ model, amount, byTreatment }: StudioPay) => ({ model, amount, byTreatment })
+  const mineWins = !sameJson(price(start.pay), price(mine.pay))
+  return { ...out, pay: { ...mergeEdits(start.pay, mine.pay, now.pay), ...price(mineWins ? mine.pay : now.pay), previous: now.pay.previous } }
 }

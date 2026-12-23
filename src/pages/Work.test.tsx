@@ -128,6 +128,53 @@ describe('studio e compenso', () => {
     expect((await store.studios.get(s.id))?.pay?.amount).toBe(50)
   })
 
+  it('un compenso vecchio lasciato a metà non impedisce di archiviare lo studio', async () => {
+    const s = await store.studios.save({ ...S, pay: { model: 'seduta', amount: 0, trackFrom: '11/2026' } })
+    open(`/studi/${s.id}`)
+    fireEvent.click(await screen.findByLabelText(/Non lavoro più qui/))
+    press('Salva')
+    await waitFor(async () => expect((await store.studios.get(s.id))?.archived).toBe(true))
+  })
+
+  it('un aumento già fissato da gennaio non parte prima per una modifica di dicembre', async () => {
+    const s = await store.studios.save({ ...S, pay: { model: 'seduta', amount: 40, trackFrom: '2026-11', previous: [{ model: 'seduta', amount: 30, until: '2026-12' }] } })
+    open(`/studi/${s.id}`)
+    fireEvent.click(await screen.findByLabelText('Mi paga anche i pazienti non presentati'))
+    expect(((await screen.findByLabelText(/nuovo compenso vale/i)) as HTMLSelectElement).value).toBe('prossimo')
+    press('Salva')
+    await waitFor(async () => expect((await store.studios.get(s.id))?.pay?.payNoShow).toBe(true))
+    expect((await store.studios.get(s.id))?.pay?.previous).toMatchObject([{ amount: 30, until: '2026-12' }])
+  })
+
+  it('i mesi passati congelati con una cifra sbagliata si possono correggere', async () => {
+    const s = await store.studios.save({ ...S, pay: { model: 'seduta', amount: 30, previous: [{ model: 'seduta', amount: 300, until: '2026-11' }] } })
+    open(`/studi/${s.id}`)
+    type(await screen.findByLabelText('Compenso dei mesi passati'), 'sempre')
+    press('Salva')
+    await waitFor(async () => expect((await store.studios.get(s.id))?.pay).toMatchObject({ amount: 30 }))
+    await waitFor(async () => expect((await store.studios.get(s.id))?.pay?.previous).toBeUndefined())
+  })
+
+  it('togliere il compenso chiede conferma, perché azzera anche i mesi passati', async () => {
+    const ask = vi.fn(() => false)
+    vi.stubGlobal('confirm', ask)
+    const s = await store.studios.save({ ...S, pay: { model: 'seduta', amount: 30 } })
+    open(`/studi/${s.id}`)
+    type(await screen.findByLabelText('Compenso'), '')
+    press('Salva')
+    await waitFor(() => expect(ask).toHaveBeenCalled())
+    expect((await store.studios.get(s.id))?.pay?.amount).toBe(30)
+  })
+
+  it('svuotare il mese da cui tenere il conto rimette quello di prima', async () => {
+    const s = await store.studios.save({ ...S, pay: { model: 'seduta', amount: 30, trackFrom: '2026-09' } })
+    open(`/studi/${s.id}`)
+    type(await screen.findByLabelText(/Tieni il conto/), '')
+    type(screen.getByLabelText(/Di solito paga/), '60')
+    press('Salva')
+    await waitFor(async () => expect((await store.studios.get(s.id))?.pay).toMatchObject({ trackFrom: '2026-09', paymentDays: 60 }))
+  })
+
   it('uno studio che non esiste non ne crea uno nuovo', async () => {
     open('/studi/non-esiste')
     expect(await screen.findByText(/non c'è più/i)).toBeTruthy()

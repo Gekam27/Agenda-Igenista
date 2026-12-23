@@ -145,7 +145,7 @@ export function Work() {
               <div className="grow stack-sm" style={{ gap: 2 }}>
                 <p className="strong">{s?.name}</p>
                 <p className="muted small">
-                  {s?.pay ? PAY_MODEL_LABEL[s.pay.model] : 'Compenso non impostato'} · {e.sessions} {e.sessions === 1 ? 'seduta' : 'sedute'} · {e.days} {e.days === 1 ? 'giorno' : 'giorni'}
+                  {e.model ? PAY_MODEL_LABEL[e.model] : 'Compenso non impostato'} · {e.sessions} {e.sessions === 1 ? 'seduta' : 'sedute'} · {e.days} {e.days === 1 ? 'giorno' : 'giorni'}
                   {got > 0 && ` · incassati ${euro(got, 0)}`}
                 </p>
                 {e.incomplete && (

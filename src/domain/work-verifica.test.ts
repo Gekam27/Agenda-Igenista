@@ -12,6 +12,7 @@ import {
   DEADLINE_PRESETS,
   earnings,
   mergeEdits,
+  mergeStudio,
   onlyFillsPrices,
   parseMonth,
   parseNum,
@@ -101,7 +102,7 @@ describe('cambio di compenso', () => {
     expect(balances([s], appts, pays, months).filter((b) => b.due)).toEqual([{ month: '2026-12', studioId: 's', earned: 40, received: 0, due: 40 }])
   })
   it('una correzione vale anche per i mesi passati', () => {
-    const s = withPayHistory(old, { ...old, pay: { ...old.pay!, amount: 40 } }, undefined)
+    const s = withPayHistory(old, { ...old, pay: { ...old.pay!, amount: 40 } }, 'sempre')
     expect(balances([s], appts, pays, months).map((b) => b.earned)).toEqual([40, 40, 40])
   })
   it('due cambi di fila, e un ripensamento nello stesso mese', () => {
@@ -109,6 +110,20 @@ describe('cambio di compenso', () => {
     s = withPayHistory(s, { ...s, pay: { ...s.pay!, amount: 40 } }, '2026-12')
     s = withPayHistory(s, { ...s, pay: { ...s.pay!, amount: 45 } }, '2026-12')
     expect(balances([s], appts, [], months).map((b) => b.earned)).toEqual([30, 35, 45])
+  })
+  it('una correzione per tutti i mesi cancella anche lo storico già salvato, con o senza altre modifiche', () => {
+    const wrong = { ...old, pay: { ...old.pay!, amount: 300 } }
+    const s = withPayHistory(wrong, old, '2026-12') // corretto, ma solo da dicembre
+    expect(balances([s], appts, [], months).map((b) => b.earned)).toEqual([300, 300, 30])
+    expect(balances([withPayHistory(s, s, 'sempre')], appts, [], months).map((b) => b.earned)).toEqual([30, 30, 30])
+    expect(withPayHistory(s, s, '2026-12').pay?.previous).toHaveLength(1)
+  })
+  it('un inizio del conto scritto "11/2026" da una versione vecchia vale come mese', () => {
+    expect(balances([studio('s', { model: 'seduta', amount: 30, trackFrom: '11/2026' })], appts, [], months).map((b) => b.month)).toEqual(['2026-11', '2026-12'])
+  })
+  it('il modello mostrato è quello del mese', () => {
+    const s = withPayHistory(old, { ...old, pay: { ...old.pay!, model: 'mensile', amount: 900 } }, '2026-12')
+    expect(earnings([s], appts.slice(1, 2), { months: ['2026-11'] })[0].model).toBe('seduta')
   })
   it("anche il modello e l'orario del turno restano quelli di allora", () => {
     const o = studio('s', { model: 'ora', amount: 10 }, { startTime: '09:00', endTime: '13:00' })
@@ -157,6 +172,16 @@ describe('scadenze ed ECM', () => {
 })
 
 describe('modifiche da due dispositivi', () => {
+  it('compenso: un aumento arrivato da un altro telefono resta, se qui cambiano solo i giorni di pagamento', () => {
+    const start = studio('s', { model: 'seduta', amount: 30 })
+    const mine = { ...start, pay: { ...start.pay!, paymentDays: 60 } }
+    const now = { ...start, pay: { ...start.pay!, amount: 50, previous: [{ model: 'seduta' as const, amount: 30, until: '2026-11' }] } }
+    expect(mergeStudio(start, mine, now).pay).toEqual({ ...now.pay, paymentDays: 60 })
+    // Modello, importo e listino vanno insieme: mai una percentuale con l'importo a seduta dell'altro.
+    const perc = { ...start, pay: { model: 'percentuale' as const, amount: 30 } }
+    expect(mergeStudio(start, perc, now).pay).toMatchObject({ model: 'percentuale', amount: 30 })
+    expect(mergeStudio(start, { ...start, pay: undefined }, now).pay).toBeUndefined()
+  })
   it('si applicano solo i campi cambiati qui, il resto resta quello più recente', () => {
     const start = { id: 's', name: 'Studio 1', address: 'Via Roma', pay: { amount: 30 } }
     const mine = { ...start, address: 'Via Milano' }

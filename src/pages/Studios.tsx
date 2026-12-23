@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { store } from '../data'
 import type { Studio, TreatmentType } from '../data/types'
 import { formatMonth, today, toMinutes, weekdayName } from '../domain/dates'
-import { addMonthsYM, checkPay, mergeEdits, monthOf, onlyFillsPrices, payTermsChanged, withPayHistory } from '../domain/work'
+import { addMonthsYM, checkPay, mergeEdits, mergeStudio, monthOf, onlyFillsPrices, payTermsChanged, sameJson, withPayHistory } from '../domain/work'
 import { Empty, PageHeader, Sheet, useToast } from '../ui/Feedback'
 import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
@@ -57,8 +57,10 @@ export function StudioForm() {
   const [form, setForm] = useState<Partial<Studio>>()
   // Com'era lo studio quando il modulo si è aperto: serve a capire cosa è stato cambiato qui.
   const [start, setStart] = useState<Studio>()
-  const [payFrom, setPayFrom] = useState<'mese' | 'prossimo' | 'sempre'>('mese')
+  const [pickedFrom, setPickedFrom] = useState<'mese' | 'prossimo' | 'sempre'>()
   const month = monthOf(today())
+  // Se un cambio è già fissato per il mese prossimo, un'altra modifica non lo anticipa.
+  const payFrom = pickedFrom ?? (start?.pay?.previous?.some((p) => p.until >= month) ? 'prossimo' : 'mese')
   useEffect(() => {
     if (form || existing === undefined || !all || (id && !existing)) return
     const used = all.filter((s) => !s.archived).map((s) => studioHex(s))
@@ -73,8 +75,10 @@ export function StudioForm() {
     if (!form?.name?.trim()) throw new Error('Dai un nome allo studio.')
     if (form.startTime && form.endTime && toMinutes(form.endTime) <= toMinutes(form.startTime))
       throw new Error("Controlla l'orario: la fine viene prima dell'inizio.")
-    const wrongPay = checkPay(form.pay)
+    // Un compenso già salvato e non toccato non deve impedire le altre modifiche.
+    const wrongPay = sameJson(form.pay, start?.pay) ? undefined : checkPay(form.pay)
     if (wrongPay) throw new Error(wrongPay)
+    if (start?.pay && !form.pay && !confirm('Togliere il compenso? Non si calcola più quanto ti deve questo studio, nemmeno per i mesi passati.')) return
     const mine = {
       ...(form as Studio),
       name: form.name.trim(),
@@ -85,8 +89,8 @@ export function StudioForm() {
     }
     // Nel frattempo lo studio può essere cambiato (un altro telefono): si parte da com'è adesso.
     const now = id ? await store.studios.get(id) : undefined
-    const merged = mergeEdits<Studio>(start, mine, now)
-    const from = { mese: month, prossimo: addMonthsYM(month, 1), sempre: undefined }[payFrom]
+    const merged = mergeStudio(start, mine, now)
+    const from = { mese: month, prossimo: addMonthsYM(month, 1), sempre: 'sempre' }[payFrom]
     const saved = await store.studios.save(now ? withPayHistory(now, merged, from) : merged)
     toast(id ? 'Studio aggiornato' : 'Studio aggiunto')
     if (id) navigate(-1)
@@ -154,10 +158,19 @@ export function StudioForm() {
         {payChanged && (
           <label className="field">
             <span>Il nuovo compenso vale</span>
-            <select className="input" value={payFrom} onChange={(e) => setPayFrom(e.target.value as typeof payFrom)}>
+            <select className="input" value={payFrom} onChange={(e) => setPickedFrom(e.target.value as typeof payFrom)}>
               <option value="mese">Da {formatMonth(month)}: i mesi prima restano come sono</option>
               <option value="prossimo">Da {formatMonth(addMonthsYM(month, 1))}</option>
-              <option value="sempre">Anche per i mesi passati (era sbagliato)</option>
+              <option value="sempre">Per tutti i mesi, anche passati (era sbagliato)</option>
+            </select>
+          </label>
+        )}
+        {!payChanged && form.pay && !!start?.pay?.previous?.length && (
+          <label className="field">
+            <span>Compenso dei mesi passati</span>
+            <select className="input" value={pickedFrom === 'sempre' ? 'sempre' : ''} onChange={(e) => setPickedFrom(e.target.value === 'sempre' ? 'sempre' : undefined)}>
+              <option value="">Quello di allora</option>
+              <option value="sempre">Uguale a quello scritto qui</option>
             </select>
           </label>
         )}

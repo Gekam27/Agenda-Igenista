@@ -20,16 +20,17 @@ Tutto sta nel payload cifrato: nessuna tabella nuova, nessuna migrazione.
 - **Numeri**: "1.200" è milleduecento (punto e tre cifre = migliaia). Un testo illeggibile blocca il salvataggio con un messaggio, non diventa mai 0.
 - **Mesi**: Safari e Firefox sul computer non hanno il selettore del mese; `parseMonth` accetta "11/2026" e "novembre 2026".
 - **Cambio di compenso**: `StudioPay.previous` conserva le condizioni di prima con il mese fino a cui valgono (`until`). `withPayHistory`
-  le aggiunge quando si salva; chi sceglie "Anche per i mesi passati" corregge invece il periodo in corso. Aggiungere un prezzo mancante al
+  le aggiunge quando si salva; chi sceglie "Per tutti i mesi" corregge invece tutto il passato e lo storico si cancella. Aggiungere un prezzo mancante al
   listino a percentuale vale sempre anche per il passato.
 - **Turno e giornata**: un giorno si paga una volta, anche se ha sedute fatte e altre ancora previste.
 - **Fisso mensile**: un mese futuro è previsto, non maturato.
-- **Moduli aperti a lungo**: `mergeEdits` applica solo i campi cambiati lì, quindi non cancella ciò che è arrivato da un altro telefono.
+- **Moduli aperti a lungo**: `mergeEdits` applica solo i campi cambiati lì, quindi non cancella ciò che è arrivato da un altro telefono. Nel compenso, modello, importo e listino vanno insieme (`mergeStudio`).
 - **Scadenze annuali**: una già segnata oggi non avanza di un altro anno con un secondo tocco.
 - **ECM**: il triennio in corso non si salva nelle impostazioni, così il successivo parte da solo.
 
 ## Limiti noti
 
+- Un prezzo mancante in un vecchio listino a percentuale non si può più aggiungere dopo essere passati a un altro modello.
 - Cancellare per sempre un paziente cancella anche le sue sedute: il maturato dei mesi passati scende.
 - Un'app non aggiornata conserva `previous`, ma calcola tutti i mesi con il compenso attuale.
 - Lo stesso pagamento segnato su due telefoni offline resta doppio: sono due record diversi.
