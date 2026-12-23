@@ -89,6 +89,16 @@ test('piano: storico, rinviate, fuori ordine', () => {
   assert.match(p(h('0001', '0004')).blocco, /fuori ordine.*0003/)
 })
 
+test('comandi nascosti nei blocchi DO', () => {
+  const corpi = ['begin delete from public.records where deleted = case when true then true else false end; end',
+    'begin for r in delete from public.records returning * loop perform 1; end loop; end',
+    'begin merge into a using b on a.i = b.i when matched then delete; end',
+    'begin alter table a alter column b type int using case when true then 1 else 2 end; end']
+  for (const c of corpi) assert.match(controllaSql(`do $$ ${c} $$`).join(), /DISTRUTTIVA/, c)
+  for (const c of [...corpi.slice(0, 3), "begin update a set b = case when true then '' else b end; end"]) assert.ok(toccaDati(`do $$ ${c} $$`), c)
+  assert.deepEqual(controllaSql("do $$ begin if not exists (select 1 from pg_type) then create type t as enum ('a'); end if; end $$"), [])
+})
+
 test('prima di applicare: cambi a mano, oggetti già presenti, estranei', () => {
   const v = { z: '0' }, H = { z: '0', 'tabella:public.a': '1' }, HP = { ...H, 'tabella:public.b': '1' }
   const c = (reale) => controlloPrima({ vergine: v, attesoH: H, attesoHP: HP, reale })

@@ -421,12 +421,22 @@ async function ambiente() {
 }
 
 // Un'anomalia lasciata dall'ultima esecuzione e i dati di ciò che è già applicato.
-async function verificheDiPrima(H) {
+// Bloccano solo le verifiche mai superate, e solo se non c'è niente da applicare: una migrazione
+// nuova può essere proprio la correzione, e decide il controllo dopo. Quelle già superate parlano
+// di dati che l'app nel frattempo cambia: avviso.
+async function verificheDiPrima(H, P) {
   const segno = await leggiSegno(conn)
   if (segno.anomalia) blocca(`l'ultima esecuzione ha lasciato un'anomalia da guardare: ${segno.anomalia}. Dopo averla controllata, "riconcilia-registra" la chiude`)
+  const daVerificare = H.map(numero).filter((n) => !segno.verificate.includes(n) || n in CONFIG.maiApplicate)
   const fallite = await verificheFallite(conn, H)
-  if (fallite.length) blocca('verifiche dei dati non superate', fallite.map((chiave) => ({ chiave, tipo: 'fallita' })))
-  return segno
+  if (!P.length) bloccaVerifiche(fallite, daVerificare, 'verifiche dei dati non superate')
+  else if (fallite.length) attenzione('verifiche dei dati non superate prima di applicare', fallite.map((chiave) => ({ chiave, tipo: 'fallita' })))
+  return daVerificare
+}
+function bloccaVerifiche(fallite, daVerificare, messaggio) {
+  const righe = (nuove) => fallite.filter((x) => daVerificare.includes(numero(x)) === nuove).map((chiave) => ({ chiave, tipo: 'fallita' }))
+  if (righe(true).length) blocca(messaggio, righe(true))
+  if (righe(false).length) attenzione('verifiche superate a suo tempo che oggi segnalano qualcosa (non bloccano, ma vanno guardate)', righe(false))
 }
 
 async function stato() {
@@ -444,7 +454,7 @@ async function stato() {
   const esiti = await modelloCorrispondente(p.H, p.P, reale, await estensioniEsterne(reale, p.H))
   const buono = await scegli(esiti)
   if (!buono) blocca(meno(esiti).blocco, meno(esiti).diff)
-  await verificheDiPrima(p.H)
+  await verificheDiPrima(p.H, p.P)
   mostraAvvisi(buono, reale)
   di(`Il database è esattamente quello previsto dallo storico (permessi "${buono.modello}").`)
 }
@@ -539,13 +549,13 @@ async function applica(opz) {
   if (p.P.length) di(`Da applicare, in quest'ordine: ${p.P.join(', ')}${p.includeAll ? ' (fuori ordine, dichiarato)' : ''}`)
   // Il confronto completo si fa sempre, anche senza niente da applicare: un'esecuzione fallita
   // dopo il commit deve restare rossa quando la si rilancia.
-  const segno = await verificheDiPrima(p.H)
+  const daVerificare = await verificheDiPrima(p.H, p.P)
+  const gia = p.H.filter((f) => !daVerificare.includes(numero(f)))
   await avviaTemporaneo()
   const reale = await impronta(conn)
   const estensioni = await estensioniEsterne(reale, p.H)
   const esiti = await modelloCorrispondente(p.H, p.P, reale, estensioni)
   const e = await scegli(esiti) ?? meno(esiti)
-  const daVerificare = p.H.map(numero).filter((n) => !segno.verificate.includes(n) || n in CONFIG.maiApplicate)
   if (e.blocco && !p.P.length && !daVerificare.length)
     return attenzione(`${e.blocco}. Le migrazioni erano state applicate bene e non ce ne sono altre, quindi l'app si può pubblicare; ma la prossima migrazione si fermerà`, e.diff)
   if (e.blocco) blocca(p.P.length ? e.blocco : `il database non è quello previsto dalle migrazioni già applicate (mai verificate: ${daVerificare.join(', ')})`, e.diff)
@@ -569,6 +579,8 @@ async function applica(opz) {
   if (opz['solo-prova']) return di('**Prova: niente è stato applicato.**')
 
   const prima = await conteggi(conn)
+  // Ciò che sta per essere applicato non è verificato finché non lo si controlla dopo.
+  if (H0.length) await scriviSegno(conn, gia)
   const r = await spingi(conn, tutte, { includeAll: p.includeAll })
   // Si guarda sempre il database, non la risposta: se la CLI muore a metà il server può finire
   // da solo e registrare la migrazione qualche secondo dopo.
@@ -586,11 +598,10 @@ async function applica(opz) {
   const GIA = `Le migrazioni ${fatte.map(numero).join(', ')} sono GIÀ applicate e registrate`
   const fine = controlloStato({ vergine: e.vergine, atteso: e.attesoHP, reale: dopo, facoltative: CONFIG.facoltative, altre: cambi })
   if (fine.blocco) blocca(`dopo l’applicazione il database non è quello previsto. ${GIA}`, fine.diff)
-  const fallite = await verificheFallite(conn, tutte)
-  if (fallite.length) blocca(`verifiche dei dati non superate dopo l’applicazione. ${GIA}`, fallite.map((chiave) => ({ chiave, tipo: 'fallita' })))
+  bloccaVerifiche(await verificheFallite(conn, tutte), tutte.filter((f) => !gia.includes(f)).map(numero), `verifiche dei dati non superate dopo l’applicazione. ${GIA}`)
   const calate = righeCalate(prima, await conteggi(conn), CONFIG.tabelleSenzaConteggio)
   if (calate.gravi.length && !p.P.some((f) => distruttiva(contenuto(f)))) {
-    await scriviSegno(conn, p.H, `righe diminuite in ${calate.gravi.join(', ')} durante la ${fatte.map(numero).join(', ')}`)
+    await scriviSegno(conn, gia, `righe diminuite in ${calate.gravi.join(', ')} durante la ${fatte.map(numero).join(', ')}`)
     blocca(`righe diminuite in: ${calate.gravi.join(', ')}. ${GIA}`)
   }
   if (calate.gravi.length + calate.lievi.length) attenzione(`meno righe di prima in: ${[...calate.gravi, ...calate.lievi].join(', ')} (l'app è in uso: può essere normale)`)

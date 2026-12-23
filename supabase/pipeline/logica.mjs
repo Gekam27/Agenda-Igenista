@@ -84,9 +84,11 @@ export function istruzioni(sql) {
 const comandiDo = (lista) => lista.filter((s) => /^do\b/.test(s.testo)).flatMap((s) => s.corpi.flatMap(dentro))
 function dentro(corpo) {
   return istruzioni(corpo).flatMap((x) => {
-    const testo = x.testo.replace(/^.*\b(begin|then|else|loop)\b(?=\s*\S)/, '').trim()
-    const fissi = /^execute\b/.test(testo) ? x.corpi.flatMap((c) => { try { return istruzioni(c).map((y) => ({ ...y, daExecute: true })) } catch { return [] } }) : []
-    return [{ ...x, testo }, ...fissi]
+    // Il comando può cominciare dopo una qualsiasi di queste parole (anche "case … then … else"
+    // ne contiene): si guardano il testo intero e tutte le sue code.
+    const code = [x.testo, ...[...x.testo.matchAll(/\b(begin|then|else|loop|in)\b(?=\s*\S)/g)].map((m) => x.testo.slice(m.index + m[0].length).trim())]
+    const fissi = code.some((t) => /^execute\b/.test(t)) ? x.corpi.flatMap((c) => { try { return istruzioni(c).map((y) => ({ ...y, daExecute: true })) } catch { return [] } }) : []
+    return [...code.map((testo) => ({ ...x, testo })), ...fissi]
   })
 }
 
@@ -152,7 +154,7 @@ export function controllaSql(sql) {
     if ((SICUREZZA.some((re) => re.test(testo)) || (tolta && !create.includes(tolta))) && !segnata(sql, 'SICUREZZA'))
       errori.push(`riduce la protezione dei dati: serve la riga "-- SICUREZZA: <motivo>" → ${breve(testo)}`)
   }
-  return errori
+  return [...new Set(errori)]
 }
 // Le verifiche girano sul database vero: solo letture, e almeno una.
 export function controllaVerifica(sql) {

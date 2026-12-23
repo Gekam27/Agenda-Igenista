@@ -167,6 +167,18 @@ voci(k, v) as (
   from schemi n cross join lateral aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) a join ruoli r on r.oid = a.grantee
   group by n.nspname, r.nome
   union all
+  -- Solo per avviso (nome senza punto, così non blocca): permessi dati a mano ad altri ruoli, o
+  -- sugli schemi di Supabase ai ruoli dell'app.
+  select format('concessione:%s in %s:%s', c.relname, c.nspname, g.rolname), string_agg(a.privilege_type, ',' order by a.privilege_type)
+  from rel c cross join lateral aclexplode(c.relacl) a join pg_roles g on g.oid = a.grantee
+  where a.grantee <> c.relowner and a.privilege_type <> 'MAINTAIN' and g.rolname !~ '^(supabase_|pg_)'
+    and g.rolname not in ('postgres', 'anon', 'authenticated', 'service_role', 'dashboard_user', 'authenticator', 'pgbouncer')
+  group by c.relname, c.nspname, g.rolname
+  union all
+  select format('concessione:schema %s:%s', n.nspname, r.nome), string_agg(a.privilege_type, ',' order by a.privilege_type)
+  from pg_namespace n cross join lateral aclexplode(n.nspacl) a join ruoli r on r.oid = a.grantee
+  where n.nspname in ('auth', 'storage', 'vault', 'cron') group by n.nspname, r.nome
+  union all
   -- Permessi che riceveranno da soli gli oggetti creati da "postgres" in public
   select format('predefiniti:%s:%s', case d.defaclobjtype when 'r' then 'tabelle' when 'S' then 'sequenze' when 'f' then 'funzioni' else d.defaclobjtype::text end, r.nome),
     string_agg(a.privilege_type, ',' order by a.privilege_type)

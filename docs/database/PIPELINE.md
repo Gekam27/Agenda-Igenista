@@ -98,8 +98,9 @@ il contenuto di una riga e i log sono pubblici. Il testo completo si vede in due
 sul proprio computer (se l'errore non dipende dai dati), oppure nella dashboard di Supabase, Logs › Postgres.
 
 **Fallita dopo l'applicazione.** Il messaggio dice "GIÀ applicate": l'app non è stata pubblicata e l'esecuzione resta
-rossa. Si guarda l'elenco e si corregge con una migrazione nuova o rimettendo a posto ciò che è cambiato a mano. Se
-sono sparite righe, prima si capisce perché; poi `riconcilia-registra` chiude la segnalazione.
+rossa. Se a fallire è una **verifica dei dati**, si corregge con una migrazione nuova: viene applicata e il controllo
+si rifà alla fine. Se è diversa la **struttura**, le migrazioni successive restano ferme: o si rimette com'era previsto, o
+si descrive lo stato attuale in una migrazione nuova e la si registra con `riconcilia-registra`. Se sono sparite righe, prima si capisce perché; poi `riconcilia-registra` chiude la segnalazione.
 
 **Una migrazione riuscita ma sbagliata.** Non esiste "annulla": si scrive una migrazione nuova che corregge.
 Non usare `migration repair --status reverted`: cambia lo storico, non il database.
@@ -128,6 +129,9 @@ oggi non sono quelli con cui sono nate le tabelle, la pipeline si ferma: vanno r
 
 **Progetto in pausa.** Il piano gratuito mette in pausa i progetti inattivi: la connessione fallisce e niente viene
 applicato. Riattivarlo dalla dashboard, aspettare che sia pronto, rilanciare.
+
+**L'app non si è pubblicata ma tutto è verde.** Se durante una pubblicazione arriva su main un push con `[skip ci]`, la
+prima si ferma perché superata e la seconda non parte. Actions › *Pubblica su GitHub Pages* › Run workflow.
 
 **Password cambiata o finita in giro.** Supabase › Database › Reset database password, poi aggiornare il segreto
 `SUPABASE_DB_PASSWORD` nell'ambiente `produzione`. L'app non la usa e continua a funzionare. Mai in chat o in un file.

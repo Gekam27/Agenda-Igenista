@@ -140,7 +140,11 @@ const prove = {
     }
     torna('mano')
     sql('create view public.spia as select owner_id from public.vaults')
-    passa('una vista estranea si segnala', pipe('riconcilia'), 'vista:public.spia')
+    admin('create role collaudo_ospite')
+    adminIn('postgres', 'grant select on public.vaults to collaudo_ospite')
+    passa('vista estranea e permesso a un altro ruolo si segnalano', pipe('riconcilia'), 'vista:public.spia', 'vaults in public:collaudo_ospite')
+    adminIn('postgres', 'drop owned by collaudo_ospite')
+    admin('drop role collaudo_ospite')
   }],
   4: ['la 0015: prova e applicazione vera', () => {
     torna('riconciliato')
@@ -264,6 +268,22 @@ const prove = {
     repo({ '0016_n.sql': NUOVA }, {}, { '0016': "select 'riempimento mancante: ' || count(*) from public.collaudo_nuova having count(*) = 0" })
     ferma('verifica dei dati fallita', pipe('applica', '--solo-prova').codice === 0 ? pipe('applica') : { codice: 0, testo: 'la prova doveva passare' }, 'riempimento mancante', 'GIÀ applicate')
     ferma('rilanciata: ancora rossa', pipe('applica'), 'riempimento mancante')
+    const vuota = "select 'riempimento mancante: ' || count(*) from public.collaudo_nuova having count(*) = 0"
+    const riempi = { '0016_n.sql': NUOVA, '0017_riempi.sql': 'insert into public.collaudo_nuova values (1) on conflict do nothing;' }
+    repo({ ...riempi, '0017_riempi.sql': 'comment on table public.collaudo_nuova is \'x\';\ncreate index if not exists collaudo_i on public.collaudo_nuova (id);' }, {}, { '0016': vuota })
+    ferma('una migrazione che non corregge: ancora rossa', pipe('applica'), 'riempimento mancante', 'GIÀ applicate')
+    torna('riconciliato')
+    repo({ '0016_n.sql': NUOVA }, {}, { '0016': vuota })
+    ferma('di nuovo fallita', pipe('applica'), 'riempimento mancante')
+    repo(riempi, {}, { '0016': vuota })
+    passa('una migrazione nuova la corregge', pipe('applica'), 'Applicate: 0017')
+    sql('delete from public.collaudo_nuova')
+    passa('dati cambiati dopo una verifica superata: solo avviso', pipe('applica'), 'ATTENZIONE', 'riempimento mancante', 'già aggiornato')
+    // Tolta dallo storico e riapplicata: il vecchio "verificata" non vale più.
+    sql("drop table public.collaudo_nuova; delete from supabase_migrations.schema_migrations where version in ('0016', '0017')")
+    repo({ '0016_n.sql': NUOVA }, {}, { '0016': vuota })
+    ferma('riapplicata dopo averla tolta: fallisce', pipe('applica'), 'GIÀ applicate')
+    ferma('e resta rossa', pipe('applica'), 'riempimento mancante')
     // c) un trigger estraneo già presente ferma tutto prima
     torna('riconciliato')
     sql(`create function public.collaudo_svuota() returns trigger language plpgsql as 'begin if to_regclass(''public.collaudo_nuova'') is not null then delete from public.vaults; end if; return null; end'`)
