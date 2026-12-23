@@ -19,6 +19,7 @@ import { indexTrend } from '../domain/progress'
 import './patients/patients.css'
 import { StudioBadge } from '../ui/studio'
 import { useObjectUrl, useQuery } from '../ui/hooks'
+import { useModalFocus } from '../ui/useModalFocus'
 import { Icon } from '../ui/Icon'
 import { prepareImage } from '../ui/images'
 
@@ -778,8 +779,9 @@ function PhotoViewer({ photo, onClose }: { photo: Photo; onClose: () => void }) 
   const [caption, setCaption] = useState(photo.caption ?? '')
   const [kind, setKind] = useState(photo.kind)
   const toast = useToast()
+  const ref = useModalFocus<HTMLDivElement>(onClose)
   return (
-    <div className="viewer" role="dialog" aria-modal="true" aria-label="Foto">
+    <div className="viewer" ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Foto">
       <div className="viewer-bar">
         <button className="btn on-hero" onClick={onClose}>
           <Icon name="close" size={18} /> Chiudi
