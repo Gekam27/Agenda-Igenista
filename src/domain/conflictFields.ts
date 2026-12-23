@@ -45,6 +45,7 @@ const LABEL: Record<string, string> = {
   textVersion: 'Versione dell’informativa', recipient: 'Destinatario', recipientRole: 'Ruolo del destinatario', purpose: 'Scopo', fields: 'Parti condivise',
   photoIds: 'Foto incluse', visitCount: 'Visite incluse', linkId: 'Link', linkExpiresAt: 'Link valido fino al', linkRevokedAt: 'Link revocato il',
   linkMaxOpens: 'Aperture massime del link', linkPin: 'PIN del link', source: 'Scritta da', dismissed: 'Scartata', docId: 'Attestato',
+  revokes: 'Revoca di', consentElsewhere: 'Consenso raccolto in altro modo', delivery: 'Invio',
   // Dentro gli oggetti
   model: 'Modello', byTreatment: 'Per tipo di seduta', payNoShow: 'Paga anche i non presentati', paymentDays: 'Giorni per il pagamento', trackFrom: 'Conteggio da',
   cura: 'Cura', foto: 'Foto', condivisione: 'Condivisione', promemoria: 'Promemoria', at: 'Segnato il',
@@ -55,6 +56,7 @@ const TECHNICAL = new Set(['id', 'createdAt', 'updatedAt', 'verAt', 'ver', 'anc'
 /** Cambiano davvero, ma il valore non è leggibile: si dice solo che sono diversi. */
 const UNSHOWN: Record<string, string> = {
   appointmentId: 'collegamento all’appuntamento', visitId: 'collegamento alla visita', mime: 'formato del file', size: 'dimensione del file',
+  follows: 'firme e revoche precedenti', consentsSeen: 'firme e revoche note all’invio',
   notesHistory: 'versioni precedenti delle note',
 }
 
@@ -111,6 +113,8 @@ function show(key: string, v: unknown, names: Names, other?: unknown): string {
   if (key === 'signature' || key === 'profilePhotoId' || key === 'docId' || key === 'linkId') return 'Presente'
   if (key === 'status') return STATUS[v as AppointmentStatus] ?? String(v)
   if (key === 'time' || key === 'startTime' || key === 'endTime') return displayTime(v as string)
+  if (key === 'delivery') return v === 'annullato' ? 'Annullato' : 'Non confermato'
+  if (key === 'revokes') return v === 'tutto' ? 'Tutto' : (v as string[]).map((x) => LABEL[x] ?? x).join(', ')
   if (key === 'perio') return perioText(v as PerioChart, other as PerioChart | undefined)
   if (key === 'approvedNote') {
     const n = v as { text?: string; version?: number; approvedAt?: string }
