@@ -1,6 +1,7 @@
-import type { Patient, Photo, ShareField, Studio, TreatmentType, Visit } from '../data/types'
+import type { Patient, PerioChart, Photo, ShareField, Studio, TreatmentType, Visit } from '../data/types'
 import { ageAt, formatDate, formatMonth } from '../domain/dates'
 import { fullName } from '../domain/patients'
+import { hasPerioData, LOWER, perioSummary, UPPER } from '../domain/perio'
 import { plainNotes } from '../domain/tidyNotes'
 import { PdfDoc, type RGB } from './pdf'
 
@@ -49,6 +50,31 @@ export function pdfFileName(p: Patient, date: string): string {
   return `Scheda-${clean(p.lastName)}-${clean(p.firstName).slice(0, 1)}-${date}.pdf`
 }
 
+/** Cartella parodontale in righe di testo: riassunto, poi un dente per voce ("16: 3 3 5* / 4 3 6*"). */
+function perioLines(chart: PerioChart): string[] {
+  const out: string[] = []
+  const summary = perioSummary(chart)
+  if (summary) out.push(`Sondaggio parodontale: ${summary}`)
+  for (const [name, arch] of [['Arcata superiore', UPPER], ['Arcata inferiore', LOWER]] as const) {
+    const teeth: string[] = []
+    for (const n of arch) {
+      const t = chart.teeth[n]
+      if (!t) continue
+      if (t.missing) {
+        teeth.push(`${n}: assente`)
+        continue
+      }
+      const site = (i: number) => `${t.pd?.[i] ?? '-'}${t.bop?.[i] ? '*' : ''}`
+      const measured = [0, 1, 2, 3, 4, 5].some((i) => t.pd?.[i] != null || t.bop?.[i])
+      if (!measured && !t.mobility) continue
+      const depths = measured ? `${site(0)} ${site(1)} ${site(2)} / ${site(3)} ${site(4)} ${site(5)}` : ''
+      teeth.push(`${n}: ${[depths, t.mobility ? `mobilità ${t.mobility}` : ''].filter(Boolean).join(', ')}`)
+    }
+    if (teeth.length) out.push(`${name}. ${teeth.join('  ·  ')}`)
+  }
+  return out
+}
+
 export function buildPatientPdf(input: PatientPdfInput): Uint8Array<ArrayBuffer> {
   const { patient: p, fields, date } = input
   const has = (f: ShareField) => fields.includes(f)
@@ -86,7 +112,9 @@ export function buildPatientPdf(input: PatientPdfInput): Uint8Array<ArrayBuffer>
   }
 
   if (has('richiamo')) {
-    const recall = input.visits.find((v) => v.nextRecall)?.nextRecall
+    // Solo quello dell'ultima visita: uno più vecchio è superato (come recallDue).
+    const last = input.visits.reduce<Visit | undefined>((a, v) => (!a || v.date > a.date ? v : a), undefined)
+    const recall = last?.nextRecall
     if (recall) {
       section('Prossimo richiamo consigliato')
       doc.paragraph(formatMonth(recall), { size: 11 })
@@ -96,6 +124,8 @@ export function buildPatientPdf(input: PatientPdfInput): Uint8Array<ArrayBuffer>
   const showVisits = has('visite') || has('indici') || has('sondaggio')
   if (showVisits && input.visits.length) {
     section(`Visite (${input.visits.length})`)
+    if (has('sondaggio') && input.visits.some((v) => hasPerioData(v.perio)))
+      doc.paragraph('Sondaggio in mm per dente: vestibolare distale, centrale, mesiale / palatale o linguale distale, centrale, mesiale. * = sanguinamento, - = non misurato.', { size: 8.5, color: GREY, gap: 4 })
     for (const v of input.visits) {
       const t = v.treatmentTypeId ? input.treatments.get(v.treatmentTypeId)?.name : undefined
       const s = v.studioId ? input.studios.get(v.studioId)?.name : undefined
@@ -110,6 +140,8 @@ export function buildPatientPdf(input: PatientPdfInput): Uint8Array<ArrayBuffer>
         doc.paragraph(idx.join(' · '), { size: 10, indent: 10, color: GREY, gap: 2 })
       }
       if (has('sondaggio') && v.probing) doc.paragraph(`Sondaggio: ${v.probing}`, { size: 10, indent: 10, gap: 2 })
+      if (has('sondaggio') && v.perio && hasPerioData(v.perio))
+        for (const line of perioLines(v.perio)) doc.paragraph(line, { size: 9, indent: 10, gap: 2 })
       doc.y += 6
     }
   }

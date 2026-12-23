@@ -15,7 +15,31 @@ const W = [
 
 // Caratteri di Windows-1252 fuori da Latin-1 (codifica WinAnsi del PDF).
 const CP1252: Record<string, number> = {
-  '€': 0x80, '‚': 0x82, '„': 0x84, '…': 0x85, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '•': 0x95, '–': 0x96, '—': 0x97, '™': 0x99,
+  '€': 0x80, '‚': 0x82, '„': 0x84, '…': 0x85, 'Š': 0x8a, 'Œ': 0x8c, 'Ž': 0x8e, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '•': 0x95,
+  '–': 0x96, '—': 0x97, '™': 0x99, 'š': 0x9a, 'œ': 0x9c, 'ž': 0x9e, 'Ÿ': 0x9f,
+}
+
+// Senza accento separabile, o simboli che il font del PDF non ha.
+const PLAIN: Record<string, string> = {
+  ł: 'l', Ł: 'L', đ: 'd', Đ: 'D', ı: 'i', ħ: 'h', Ħ: 'H', ŧ: 't', Ŧ: 'T', '≥': '>=', '≤': '<=', '≈': '~', '→': '->', '−': '-', '\u2010': '-', '\u2011': '-', '\u2009': ' ', '\u202f': ' ', '\u200b': '',
+}
+
+/**
+ * Testo scrivibile con il font del PDF: le lettere che non ha perdono il segno ("Kovačević" → "Kovacevic",
+ * "≥ 4 mm" → ">= 4 mm") invece di diventare "?". Un nome illeggibile su una scheda clinica è un rischio.
+ */
+export function printable(s: string): string {
+  let out = ''
+  for (const ch of s.normalize('NFC')) {
+    if (ch === '\n' || ch === '\r' || ch === '?' || winAnsi(ch) !== 63) out += ch
+    else if (ch in PLAIN) out += PLAIN[ch]
+    else if (ch === '\t') out += ' '
+    else {
+      const base = ch.normalize('NFD').replace(/\p{M}/gu, '')
+      out += base && base !== ch && [...base].every((c) => winAnsi(c) !== 63) ? base : '?'
+    }
+  }
+  return out
 }
 
 /** Codice WinAnsi di un carattere; '?' se non rappresentabile. */
@@ -45,7 +69,7 @@ export function textWidth(s: string, size: number, bold = false): number {
 /** Va a capo per stare in `maxWidth` punti. Rispetta gli a capo del testo. */
 export function wrap(text: string, size: number, maxWidth: number, bold = false): string[] {
   const out: string[] = []
-  for (const para of text.split(/\r?\n/)) {
+  for (const para of printable(text).split(/\r?\n/)) {
     let line = ''
     for (const word of para.split(/\s+/).filter(Boolean)) {
       const next = line ? `${line} ${word}` : word
@@ -71,7 +95,7 @@ export function wrap(text: string, size: number, maxWidth: number, bold = false)
 
 function pdfString(s: string): string {
   let out = '('
-  for (const ch of s) {
+  for (const ch of printable(s)) {
     const c = winAnsi(ch)
     if (c === 40 || c === 41 || c === 92) out += '\\' + String.fromCharCode(c)
     else if (c < 32 || c > 126) out += '\\' + c.toString(8).padStart(3, '0')

@@ -60,6 +60,38 @@ describe('PDF', () => {
     expect(min).toContain('tasche 5 mm')
   })
 
+  const pdf = (visits: Partial<Visit>[], p: Partial<Patient> = {}) =>
+    latin(buildPatientPdf({
+      patient: { ...patient, ...p }, visits: visits.map((v) => ({ ...visit, ...v })), photos: [], studios: new Map(), treatments: new Map(),
+      recipient: 'Dott. Bianchi', date: '2026-12-14', fields: ['anagrafica', 'visite', 'sondaggio', 'richiamo'],
+    }))
+
+  it('"Sondaggio parodontale" comprende la cartella parodontale, non solo la nota scritta', () => {
+    const teeth = {
+      '16': { pd: [3, 3, 5, 4, 3, 6], bop: [false, false, true, false, false, true], mobility: 1 },
+      '36': { pd: [null, null, null, null, null, null], bop: [false, false, false, false, false, false], missing: true },
+      '46': { pd: [2, null, null, null, null, null], bop: [false, false, false, false, false, false] },
+    }
+    const full = pdf([{ probing: undefined, perio: { teeth } }])
+    expect(full).toContain('Sondaggio parodontale: 3 siti >= 4 mm')
+    expect(full).toContain('16: 3 3 5* / 4 3 6*, mobilit\\340 1')
+    expect(full).toContain('36: assente')
+    expect(full).toContain('46: 2 - - / - - -')
+    const without = latin(buildPatientPdf({ patient, visits: [{ ...visit, perio: { teeth } }], photos: [], studios: new Map(), treatments: new Map(), recipient: 'x', date: '2026-12-14', fields: ['visite'] }))
+    expect(without).not.toContain('16: 3')
+  })
+
+  it('il richiamo è quello dell’ultima visita, mai uno superato', () => {
+    expect(pdf([{ date: '2026-06-12', nextRecall: undefined }, { date: '2025-01-10', nextRecall: '2025-07' }])).not.toContain('richiamo consigliato'.toUpperCase())
+    expect(pdf([{ date: '2025-01-10', nextRecall: '2025-07' }, { date: '2026-06-12', nextRecall: '2026-12' }])).toContain('icembre 2026')
+  })
+
+  it('i nomi con lettere fuori dal font restano leggibili, senza punti interrogativi', () => {
+    expect(pdf([], { firstName: 'Łucja', lastName: 'Kovačević' })).toContain('Lucja Kovacevic')
+    expect(pdf([], { firstName: 'Șerban', lastName: 'Šimić' })).toContain('Serban \\212imic')
+    expect(pdf([], { firstName: 'Nicolo\u0300', lastName: 'Rossi' })).toContain('Nicol\\362 Rossi') // accento scomposto
+  })
+
   it('nome del file senza accenti né apostrofi', () => {
     expect(pdfFileName(patient, '2026-12-14')).toBe('Scheda-D-Amico-L-2026-12-14.pdf')
   })

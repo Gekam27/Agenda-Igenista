@@ -64,6 +64,11 @@ function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+/** Parole del nome (almeno 3 lettere, per non rovinare il testo). */
+function nameWords(p: Pick<Patient, 'firstName' | 'lastName'>): string[] {
+  return `${p.firstName ?? ''} ${p.lastName ?? ''}`.split(/[\s'’-]+/).filter((w) => w.length >= 3)
+}
+
 /**
  * Dà a ogni paziente un'etichetta stabile per tutto il testo: iniziali
  * ("M.R."), con un numero se due pazienti hanno le stesse ("M.R. (2)").
@@ -73,6 +78,24 @@ export class Anonymizer {
   private labels = new Map<string, string>()
   private used = new Map<string, number>()
   private known: Patient[] = []
+  private others: { words: RegExp | null; full: RegExp | null } = { words: null, full: null }
+
+  /**
+   * Tutti i pazienti dell'agenda, anche se non compaiono nel testo: una nota può citarne un altro (un
+   * familiare in cura) e anche quel nome va tolto.
+   */
+  hide(all: Patient[]) {
+    const words = new Set<string>()
+    const full = new Set<string>()
+    for (const p of all) {
+      for (const f of [`${p.firstName} ${p.lastName}`, `${p.lastName} ${p.firstName}`]) if (f.trim().length >= 3) full.add(f.trim())
+      for (const w of nameWords(p)) words.add(w[0].toLocaleUpperCase('it') + w.slice(1))
+    }
+    const alt = (set: Set<string>) => [...set].sort((a, b) => b.length - a.length).map(escapeRe).join('|')
+    const re = (set: Set<string>, flags: string) => (set.size ? new RegExp(`(?<![\\p{L}])(?:${alt(set)})(?![\\p{L}])`, flags) : null)
+    // Le singole parole solo con l'iniziale maiuscola: "gengiva rosa" resta anche se una paziente si chiama Rosa.
+    this.others = { full: re(full, 'giu'), words: re(words, 'gu') }
+  }
 
   label(p: Patient | undefined): string {
     if (!p) return 'Paziente'
@@ -99,12 +122,14 @@ export class Anonymizer {
     for (const p of this.known) {
       const label = this.labels.get(p.id)!
       const full = [`${p.firstName} ${p.lastName}`, `${p.lastName} ${p.firstName}`]
-      for (const f of full) t = t.replace(new RegExp(`\\b${escapeRe(f.trim())}\\b`, 'gi'), label)
+      for (const f of full) t = t.replace(new RegExp(`(?<![\\p{L}])${escapeRe(f.trim())}(?![\\p{L}])`, 'giu'), label)
       for (const part of [p.firstName, p.lastName]) {
         const w = part.trim()
         if (w.length >= 3) t = t.replace(new RegExp(`(?<![\\p{L}])${escapeRe(w)}(?![\\p{L}])`, 'giu'), label)
       }
     }
+    if (this.others.full) t = t.replace(this.others.full, '[nome]')
+    if (this.others.words) t = t.replace(this.others.words, '[nome]')
     return t
   }
 }
@@ -197,6 +222,7 @@ async function lookup(store: DataStore): Promise<Lookup> {
 export async function exportDay(store: DataStore, date: ISODate, opts: AiExportOptions): Promise<AiExport> {
   const lk = await lookup(store)
   const an = new Anonymizer()
+  an.hide(await store.patients.list({ includeArchived: true }))
   const now = opts.today ?? date
   const appts = (await store.appointments.range(date, date)).filter((a) => a.status !== 'annullato')
   const patients = new Map((await store.patients.getMany([...new Set(appts.map((a) => a.patientId))])).map((p) => [p.id, p]))
@@ -244,6 +270,7 @@ export async function exportDay(store: DataStore, date: ISODate, opts: AiExportO
 export async function exportWeek(store: DataStore, date: ISODate, opts: AiExportOptions): Promise<AiExport> {
   const lk = await lookup(store)
   const an = new Anonymizer()
+  an.hide(await store.patients.list({ includeArchived: true }))
   const now = opts.today ?? date
   const from = startOfWeek(date)
   const to = addDays(from, 6)
@@ -336,6 +363,7 @@ export async function exportPatient(store: DataStore, patientId: string, opts: A
   if (!p) return undefined
   const lk = await lookup(store)
   const an = new Anonymizer()
+  an.hide(await store.patients.list({ includeArchived: true }))
   const label = an.label(p)
   const [visits, appts, settings] = await Promise.all([
     store.visits.byPatient(p.id),
