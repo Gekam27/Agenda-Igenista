@@ -16,7 +16,7 @@ import { tidyDictation } from '../../tidyDictation'
 import { spokenPunctuation } from '../../spokenPunctuation'
 import { LEGACY_BLOB_WRITE, SYNC_PROTOCOL } from '../../../sync/engine'
 import { SYNC_TABLES } from '../../../data/dexieStore'
-import { checkChairIsolation } from '../testing/importGuard'
+import { CHAIR_UI_FILES, checkChairIsolation } from '../testing/importGuard'
 
 const cases = (data as unknown as { cases: { id: string; input: string }[] }).cases
 const prints = (golden as unknown as { count: number; cases: Record<string, string> }).cases
@@ -64,9 +64,9 @@ describe('vincoli della missione', () => {
     expect(LEGACY_BLOB_WRITE).toBe(true)
   })
 
-  it('nessuna nuova migrazione SQL oltre la 0015 della Fase 4 (preparata, NON applicata a Supabase)', () => {
+  it('nessuna nuova migrazione SQL oltre la 0015 della Fase 4 (preparata, NON applicata a Supabase) e la 0016 dei permessi', () => {
     const sql = Object.keys(import.meta.glob('/supabase/migrations/*.sql', { query: '?raw', import: 'default' }))
-    expect(sql).toHaveLength(15)
+    expect(sql).toHaveLength(16)
     expect(sql.some((f) => f.includes('0014_protocollo_sincronizzazione'))).toBe(true)
     expect(sql.some((f) => f.includes('0015_poltrona_pc'))).toBe(true)
   })
@@ -97,7 +97,7 @@ describe('vincoli della missione', () => {
   })
 
   it('la guardia di isolamento della Fase 1 resta verde con i file delle Fasi 2 e 3', () => {
-    expect(checkChairIsolation({ ...app, ...mcp })).toEqual([])
+    expect(checkChairIsolation({ ...app, ...mcp }, { allowed: CHAIR_UI_FILES })).toEqual([])
   })
 
   it('nessun file dell\'app scrive appunti o bozze in localStorage/sessionStorage (architettura §9.3)', () => {

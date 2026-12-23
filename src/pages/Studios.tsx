@@ -132,7 +132,7 @@ export function StudioForm() {
             Non lavoro più qui (archivia, lo storico resta)
           </label>
         )}
-        {save.error && <p className="error-text">{save.error}</p>}
+        {save.error && <p role="alert" className="error-text">{save.error}</p>}
         <div className="form-actions">
           <button className="btn btn-primary" disabled={save.busy}>Salva</button>
         </div>
@@ -257,7 +257,7 @@ export function TreatmentList() {
                 Non lo uso più (archivia)
               </label>
             )}
-            {save.error && <p className="error-text">{save.error}</p>}
+            {save.error && <p role="alert" className="error-text">{save.error}</p>}
             <div className="form-actions"><button className="btn btn-primary" disabled={save.busy}>Salva</button></div>
           </form>
         </Sheet>

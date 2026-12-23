@@ -1,6 +1,6 @@
 import { PasswordInput } from '../ui/PasswordInput'
 import { useState, type FormEvent } from 'react'
-import { MIN_PASSPHRASE_LENGTH, store, vault, type BackupFile } from '../data'
+import { MIN_PASSPHRASE_LENGTH, store, vault } from '../data'
 import { getPrf, isCancel } from '../platform/passkey'
 import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
@@ -62,7 +62,7 @@ export function SetupScreen({ onDone }: { onDone: (recoveryKey: string | null) =
       >
         <PassField label="Frase segreta" value={p1} onChange={setP1} autoFocus autoComplete="new-password" />
         <PassField label="Ripeti la frase segreta" value={p2} onChange={setP2} autoComplete="new-password" />
-        {action.error && <p className="error-text">{action.error}</p>}
+        {action.error && <p role="alert" className="error-text">{action.error}</p>}
         <button className="btn btn-primary btn-block" disabled={action.busy}>
           {action.busy ? 'Preparo la cassaforte…' : 'Continua'}
         </button>
@@ -93,6 +93,7 @@ export function RecoveryKeyScreen({ recoveryKey, onDone }: { recoveryKey: string
         <p
           style={{ fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 20, fontWeight: 600, letterSpacing: '0.04em', textAlign: 'center', wordBreak: 'break-word' }}
           aria-label="Chiave di recupero"
+          data-hold-update
         >
           {recoveryKey}
         </p>
@@ -140,7 +141,7 @@ export function UnlockScreen() {
           <button type="button" className="btn btn-primary btn-block" disabled={face.busy} onClick={() => face.run()}>
             {face.busy ? 'Apro…' : 'Apri con Face ID o impronta'}
           </button>
-          {face.error && <p className="error-text">{face.error}</p>}
+          {face.error && <p role="alert" className="error-text">{face.error}</p>}
           <p className="muted" style={{ textAlign: 'center' }}>oppure con la frase segreta</p>
         </div>
       )}
@@ -152,7 +153,7 @@ export function UnlockScreen() {
         }}
       >
         <PassField label="Frase segreta" value={p} onChange={setP} autoFocus={!hasFace} autoComplete="current-password" />
-        {action.error && <p className="error-text">{action.error}</p>}
+        {action.error && <p role="alert" className="error-text">{action.error}</p>}
         <button className={hasFace ? 'btn btn-block' : 'btn btn-primary btn-block'} disabled={action.busy || !p}>
           {action.busy ? 'Apro…' : 'Apri'}
         </button>
@@ -189,7 +190,7 @@ function ForgotScreen({ onCancel }: { onCancel: () => void }) {
         </label>
         <PassField label="Nuova frase segreta" value={p1} onChange={setP1} autoComplete="new-password" />
         <PassField label="Ripeti la nuova frase" value={p2} onChange={setP2} autoComplete="new-password" />
-        {action.error && <p className="error-text">{action.error}</p>}
+        {action.error && <p role="alert" className="error-text">{action.error}</p>}
         <div className="form-actions">
           <button type="button" className="btn" onClick={onCancel}>Indietro</button>
           <button className="btn btn-primary" disabled={action.busy}>{action.busy ? 'Verifico…' : 'Recupera'}</button>
@@ -201,7 +202,7 @@ function ForgotScreen({ onCancel }: { onCancel: () => void }) {
 
 /** Ripristino da un file .agenda (telefono nuovo). */
 export function RestoreScreen({ onCancel, onDone }: { onCancel: () => void; onDone: () => void }) {
-  const [file, setFile] = useState<BackupFile>()
+  const [file, setFile] = useState<File>()
   const [useRecovery, setUseRecovery] = useState(false)
   const [secret, setSecret] = useState('')
   const [newPass, setNewPass] = useState('')
@@ -221,15 +222,10 @@ export function RestoreScreen({ onCancel, onDone }: { onCancel: () => void; onDo
             className="input"
             type="file"
             accept=".agenda,application/json"
-            onChange={async (e) => {
-              const f = e.target.files?.[0]
-              if (!f) return
-              try {
-                setFile(JSON.parse(await f.text()))
-                action.setError(undefined)
-              } catch {
-                action.setError('Il file non è leggibile.')
-              }
+            onChange={(e) => {
+              // Sempre il file mostrato nel campo: mai uno scelto prima.
+              setFile(e.target.files?.[0])
+              action.setError(undefined)
             }}
           />
         </label>
@@ -248,7 +244,7 @@ export function RestoreScreen({ onCancel, onDone }: { onCancel: () => void; onDo
         ) : (
           <PassField label="Frase segreta del backup" value={secret} onChange={setSecret} autoComplete="current-password" />
         )}
-        {action.error && <p className="error-text">{action.error}</p>}
+        {action.error && <p role="alert" className="error-text">{action.error}</p>}
         <div className="form-actions">
           <button type="button" className="btn" onClick={onCancel}>Indietro</button>
           <button className="btn btn-primary" disabled={action.busy}>{action.busy ? 'Ripristino…' : 'Ripristina'}</button>

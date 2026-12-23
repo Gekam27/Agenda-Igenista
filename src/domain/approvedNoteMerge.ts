@@ -28,7 +28,7 @@ function mergeApplied(a: readonly AppliedField[], b: readonly AppliedField[]): A
   return [...by.values()]
 }
 
-function mergeHistory(a: readonly NotesHistoryEntry[] = [], b: readonly NotesHistoryEntry[] = []): NotesHistoryEntry[] {
+export function mergeHistory(a: readonly NotesHistoryEntry[] = [], b: readonly NotesHistoryEntry[] = []): NotesHistoryEntry[] {
   const seen = new Set<string>()
   const out: NotesHistoryEntry[] = []
   for (const h of [...a, ...b].sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0))) {

@@ -5,7 +5,7 @@
  */
 import { store, vault } from '../data'
 import { cloudConfigured, currentSession, supabaseRemote } from './cloud'
-import { createSyncEngine, RestorePendingError, SyncAbortedError, type SyncMeta } from './engine'
+import { createSyncEngine, RestorePendingError, SyncAbortedError, type SyncMeta, type SyncResult } from './engine'
 
 export const syncEngine = createSyncEngine(store)
 
@@ -69,9 +69,7 @@ export async function syncNow(): Promise<SyncStatus> {
       meta: await syncEngine.getMeta(),
       pending: await syncEngine.pendingCount(),
       // Mai in silenzio: i record scaricati ma non ancora applicabili si vedono.
-      error: res.deferred
-        ? `${res.deferred === 1 ? '1 elemento scaricato è' : `${res.deferred} elementi scaricati sono`} in attesa (di solito un file non ancora arrivato nel cloud): riprovo da solo.`
-        : undefined,
+      error: syncNotice(res),
     })
   } catch (e) {
     // Scollegata mentre girava: lo stato giusto è quello di adesso.
@@ -88,6 +86,18 @@ export async function syncNow(): Promise<SyncStatus> {
     })
   }
   return status
+}
+
+/** Mai in silenzio: ciò che non è ancora arrivato o partito si vede nello stato. */
+export function syncNotice(res: SyncResult): string | undefined {
+  const out: string[] = []
+  if (res.deferred)
+    out.push(`${res.deferred === 1 ? '1 elemento scaricato è' : `${res.deferred} elementi scaricati sono`} in attesa (di solito un file non ancora arrivato nel cloud): riprovo da solo.`)
+  if (res.rejected)
+    out.push(`${res.rejected === 1 ? '1 elemento è troppo grande per il cloud e resta' : `${res.rejected} elementi sono troppo grandi per il cloud e restano`} solo su questo dispositivo (di solito un documento oltre 10 MB): sostituisci il file con uno più leggero.`)
+  if (res.filesNotResent)
+    out.push(`${res.filesNotResent === 1 ? '1 file manca' : `${res.filesNotResent} file mancano`} nel cloud e non si è riusciti a reinviarli: tieni un backup di questo dispositivo.`)
+  return out.length ? out.join(' ') : undefined
 }
 
 let started = false
@@ -114,8 +124,12 @@ export function startAutoSync(): void {
     if (document.visibilityState === 'visible') soon(500)
   })
   // Modifiche fatte mentre si sincronizzava: un altro giro.
+  // Solo se c'è qualcosa che può partire: ciò che il cloud rifiuta aspetta il giro periodico.
   onSyncStatus((s) => {
-    if (s.state === 'idle' && s.pending > 0) soon()
+    if (s.state !== 'idle' || !s.pending) return
+    void syncEngine.sendableCount().then((n) => {
+      if (n > 0) soon()
+    }, () => undefined)
   })
   setInterval(() => {
     if (document.visibilityState === 'visible') void syncNow()

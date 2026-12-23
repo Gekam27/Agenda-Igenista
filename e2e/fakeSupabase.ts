@@ -16,6 +16,9 @@ export function fakeSupabase() {
   const users = new Map<string, User>()
   const vaults = new Map<string, Record<string, unknown>>()
   const records: Row[] = []
+  /** Link delle schede condivise (tabella shared_cards). `cardsDown` = la rete cade solo per loro. */
+  const cards = new Map<string, Record<string, unknown>>()
+  const state = { cardsDown: false }
   let rev = 0
   const requests: string[] = []
 
@@ -132,13 +135,32 @@ export function fakeSupabase() {
       }
       return json(route, 201, undefined)
     }
+    // --- link delle schede (come le regole della 0003 e 0004: zero righe toccate non è un errore) ---
+    if (state.cardsDown && /shared_card/.test(path)) return route.abort('internetdisconnected')
+    if (path === '/rest/v1/shared_cards') {
+      const mine = [...cards.values()].filter((c) => aal === 'aal2' && c.owner_id === u?.id)
+      if (method === 'POST') {
+        if (!u || aal !== 'aal2') return json(route, 401, { message: 'permission denied' })
+        cards.set(body.id, { opened_count: 0, last_opened_at: null, revoked: false, ...body })
+        return json(route, 201, undefined)
+      }
+      const ids = (url.searchParams.get('id') ?? '').replace(/^(eq\.|in\.\()|\)$/g, '').split(',')
+      const hit = mine.filter((c) => ids.includes(String(c.id)))
+      if (method === 'PATCH') hit.forEach((c) => Object.assign(c, body))
+      return json(route, 200, hit)
+    }
+    if (path === '/rest/v1/rpc/open_shared_card') {
+      const c = cards.get(body.p_id)
+      if (!c || c.revoked) return json(route, 200, { status: 'gone' })
+      return json(route, 200, { status: 'ok', ciphertext: c.ciphertext, left: 4 })
+    }
     if (path.startsWith('/storage/v1/object/list/')) return json(route, 200, [])
     if (path.startsWith('/storage/v1/')) return json(route, 200, {})
     return json(route, 404, { message: `finto supabase: ${method} ${path} non gestito` })
   }
 
   return {
-    users, vaults, records, requests,
+    users, vaults, records, requests, cards, state,
     async attach(ctx: BrowserContext) {
       await ctx.route(`${FAKE_SUPABASE}/**`, handle)
     },

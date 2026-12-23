@@ -20,6 +20,7 @@ import { Recap } from './pages/Recap'
 import { Recalls } from './pages/Recalls'
 import { Settings } from './pages/Settings'
 import { SharedCardPage } from './pages/SharedCard'
+import { startConsentGuard } from './share/consentGuard'
 import { LINK_ROUTE } from './share/link'
 import { SharePatient } from './pages/SharePatient'
 import { StudioForm, StudioList, TreatmentList } from './pages/Studios'
@@ -27,15 +28,22 @@ import { VisitForm } from './pages/VisitForm'
 import { DeadlinesPage, DocsPage, EcmPage, Work } from './pages/Work'
 import { ToastProvider } from './ui/Feedback'
 import { useUnlocked } from './ui/hooks'
+import { APP_TITLE, pageTitle } from './ui/pageTitle'
 import { TabBar } from './ui/TabBar'
 
 // Prova tecnica del trasferimento al PC (In poltrona, Fase 4): caricata solo quando serve.
 const InviaPcProva = lazy(() => import('./pages/InviaPcProva').then((m) => ({ default: m.InviaPcProva })))
+/** Titolo scritto nella pagina: nella build di prova comincia con "PROVA". */
+const baseTitle = document.title || APP_TITLE
 
 function ScrollTop() {
   const { pathname } = useLocation()
   useEffect(() => {
     window.scrollTo(0, 0)
+    document.title = pageTitle(pathname, baseTitle)
+    return () => {
+      document.title = baseTitle
+    }
   }, [pathname])
   return null
 }
@@ -123,6 +131,7 @@ function Gate() {
 export default function App() {
   useEffect(() => {
     startNotificationLoop()
+    startConsentGuard()
     startAutoSync()
   }, [])
   return (

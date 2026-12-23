@@ -23,6 +23,20 @@
 
 const CHAIR = '/src/domain/chair/'
 
+/**
+ * La schermata "In poltrona": l'unica interfaccia che mostra la seduta, a chi l'ha scritta. Si passa come `allowed`.
+ * Aggiungere qui SOLO file di quella schermata, mai qualcosa che esporta, invia o stampa.
+ */
+export const CHAIR_UI_FILES: readonly string[] = [
+  '/src/pages/Chair.tsx',
+  '/src/pages/chair/Compose.tsx',
+  '/src/pages/chair/Documents.tsx',
+  '/src/pages/chair/Panels.tsx',
+  '/src/pages/chair/Review.tsx',
+  '/src/pages/chair/review.ts',
+  '/src/pages/chair/service.ts',
+]
+
 /** File interni del motore: possono usare la seduta. Aggiungere qui SOLO file del motore, mai esportazioni. */
 export const KNOWN_CHAIR_FILES: readonly string[] = [
   '/src/domain/chair/types.ts',

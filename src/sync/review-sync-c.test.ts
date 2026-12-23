@@ -78,4 +78,29 @@ describe('review1 C', () => {
     expect(sb).toEqual(sa)
     expect(sa.pats).toEqual(['Lia:333 nuovo'])
   })
+
+  // S14, la parte che si può garantire: la perdita non è silenziosa e nel cloud non finisce nessun dato.
+  it('S14b il conflitto dice che chi ha cancellato aveva una modifica mai inviata', async () => {
+    const { cloud, a, others: [b], p } = await setup(2)
+    await b.store.visits.save({ ...VISIT, patientId: p.id, notes: 'nuova B' } as never)
+    await a.store.patients.save({ ...(await a.store.patients.get(p.id))!, phone: '333 nuovo' })
+    await a.store.patients.remove(p.id)
+    expect(JSON.stringify(await a.store.db.outbox.toArray())).not.toContain('333 nuovo')
+    await syncAll(cloud, [a, b])
+    for (const d of [a, b]) {
+      const cs = await d.store.conflicts.list()
+      expect(cs.map((c) => [c.tbl, c.kind, c.unsentEdit])).toEqual([['patients', 'deleted-elsewhere', true]])
+    }
+  })
+
+  it('S14c senza modifiche mai inviate il segno non c è', async () => {
+    const { cloud, a, others: [b], p } = await setup(2)
+    await a.store.patients.save({ ...(await a.store.patients.get(p.id))!, phone: '333' })
+    await syncAll(cloud, [a, b])
+    await b.store.visits.save({ ...VISIT, patientId: p.id, notes: 'nuova B' } as never)
+    await a.store.patients.remove(p.id)
+    await syncAll(cloud, [a, b])
+    expect((await b.store.conflicts.list()).map((c) => c.unsentEdit)).toEqual([undefined])
+    expect((await b.store.patients.get(p.id))!.phone).toBe('333')
+  })
 })
