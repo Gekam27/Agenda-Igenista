@@ -8,7 +8,7 @@ import { buildBriefText } from './brief'
 import { buildGiornale } from './giornale'
 import { buildMoments } from './moments'
 import { listRecallsDue } from './recap'
-import { buildRecallList, contactedDay, setRecallContact, telLink, whatsappNumber } from './recalls'
+import { buildRecallList, contactedDay, lastSession, setRecallContact, telLink, whatsappNumber } from './recalls'
 
 /** Verifica dell'area agenda, appuntamenti e richiami (dicembre 2026): un test per ogni difetto riprodotto. */
 
@@ -48,6 +48,14 @@ describe('richiami', () => {
     const a = await appt({ date: '2026-09-10', status: 'fatto' })
     await store.visits.save({ patientId: anna.id, appointmentId: a.id, date: '2026-09-09', notes: '', nextRecall: '2026-12' })
     expect((await buildRecallList(store, '2026-12-14'))[0]?.due).toBe('2026-12')
+  })
+
+  it('due visite nello stesso giorno: vale l’ultima scritta, in qualunque ordine arrivino', async () => {
+    const { store, anna } = await scenario()
+    const first = await store.visits.save({ patientId: anna.id, date: '2026-09-10', notes: '', nextRecall: '2027-03' })
+    const a = { ...first, id: 'z', createdAt: '2026-09-10T08:00:00.000Z' }
+    const b = { ...first, id: 'a', createdAt: '2026-09-10T09:00:00.000Z', nextRecall: '2026-12' }
+    for (const list of [[a, b], [b, a]]) expect(lastSession(list, [], '2026-12-14')?.nextRecall).toBe('2026-12')
   })
 
   it('una visita con data futura (scritta male) non nasconde il paziente dai richiami', async () => {

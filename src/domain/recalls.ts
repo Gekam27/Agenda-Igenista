@@ -59,8 +59,11 @@ export function recallMonthsFor(p: Patient, s?: Pick<Settings, 'recallMonthsDefa
  * Le visite con data futura (scritte male) non contano.
  */
 export function lastSession(visits: Visit[], appts: Appointment[], date: ISODate): LastSession | undefined {
-  const newest = <T extends { date: ISODate }>(xs: T[]) =>
-    xs.reduce<T | undefined>((best, x) => (x.date <= date && (!best || x.date > best.date) ? x : best), undefined)
+  // Nello stesso giorno l'ultima creata, uguale su ogni dispositivo (come visits.byPatient).
+  const after = (x: Visit | Appointment, y: Visit | Appointment) =>
+    (x.date.localeCompare(y.date) || x.createdAt.localeCompare(y.createdAt) || x.id.localeCompare(y.id)) > 0
+  const newest = <T extends Visit | Appointment>(xs: T[]) =>
+    xs.reduce<T | undefined>((best, x) => (x.date <= date && (!best || after(x, best)) ? x : best), undefined)
   const visit = newest(visits)
   const written = new Set(visits.filter((v) => v.date <= date).map((v) => v.appointmentId).filter(Boolean))
   const appt = newest(appts.filter((a) => a.status === 'fatto' && !written.has(a.id)))
@@ -106,8 +109,7 @@ export async function buildRecallList(
     store.visits.range('0000-00-00', date),
     store.appointments.range('0000-00-00', '9999-12-31'),
   ])
-  // Dalla più recente, come visits.byPatient.
-  const visitsOf = byPatient(allVisits.reverse())
+  const visitsOf = byPatient(allVisits)
   const apptsOf = byPatient(allAppts)
   const month = date.slice(0, 7)
   const horizon = addDays(date, RECALL_LOOKAHEAD_DAYS).slice(0, 7)
