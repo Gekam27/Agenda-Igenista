@@ -552,4 +552,9 @@ export interface ConflictView {
   hasFile?: boolean
   /** Come è stato risolto. */
   resolution?: 'keep-current' | 'apply-lost'
+  /**
+   * Solo `deleted-elsewhere` su un paziente: chi l'ha cancellato aveva anche modificato la scheda senza
+   * mai inviarla. Quella modifica non c'è più (la lapide non porta dati, GDPR): va detto all'utente.
+   */
+  unsentEdit?: boolean
 }

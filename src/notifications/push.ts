@@ -99,7 +99,8 @@ export async function enablePush(morningTime: HHmm, weekdays: number[]): Promise
 export async function disablePush(): Promise<void> {
   const sub = await subscription(false).catch(() => null)
   if (!sub) return
-  if (await currentSession()) {
+  // Senza rete l'iscrizione si toglie comunque dal telefono.
+  if (await currentSession().catch(() => null)) {
     const sb = await client()
     await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint)
   }
