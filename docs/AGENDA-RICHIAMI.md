@@ -37,3 +37,8 @@ Solo dati inventati. Test: `src/domain/agendaQa.test.ts`, `src/domain/recalls.te
 - WhatsApp e chiamata da iPhone e Android, compresi i numeri con prefisso separato.
 - Notifiche di mattina, sera e domenica con l'app installata.
 - La stessa modifica da telefono e computer con la sincronizzazione vera.
+
+## Prestazioni
+
+Con 2.000 pazienti e 10.000 appuntamenti inventati, CPU rallentata 4 volte, la Lista richiami si apre in 5,7 secondi
+(prima 8,3). Per scendere ancora: uno store che legga solo le colonne in chiaro e decifri la sola ultima visita.

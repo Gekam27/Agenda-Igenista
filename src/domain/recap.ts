@@ -26,8 +26,6 @@ export interface WeeklyRecap {
   previous: RecapPeriod
   /** Appuntamenti previsti nella settimana successiva. */
   nextWeekPlanned: number
-  /** Richiami che scadono nel mese corrente o prima, non ancora prenotati. */
-  recallsDue: number
 }
 
 function countBy<T>(items: T[], key: (t: T) => string): Map<string, T[]> {
@@ -105,16 +103,10 @@ export async function buildWeeklyRecap(store: DataStore, date: ISODate): Promise
     current: summarize(from, to, appts, firstEverDate),
     previous: summarize(prevFrom, prevTo, appts, firstEverDate),
     nextWeekPlanned,
-    recallsDue: await countRecallsDue(store, date),
   }
 }
 
-/** Pazienti con il richiamo in scadenza entro il mese di `date` e non ancora prenotati. */
-export async function countRecallsDue(store: DataStore, date: ISODate): Promise<number> {
-  return (await listRecallsDue(store, date)).length
-}
-
-/** Stessa regola della Lista richiami (buildRecallList), così i due elenchi coincidono. */
+/** Richiami in scadenza entro il mese di `date`, non ancora prenotati. Stessa regola della Lista richiami (buildRecallList), così i due elenchi coincidono. */
 export async function listRecallsDue(
   store: DataStore,
   date: ISODate,
