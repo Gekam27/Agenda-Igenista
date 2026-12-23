@@ -138,7 +138,7 @@ export interface LinkStat {
 
 /** Aperture e stato dei link (per il registro delle condivisioni). */
 export async function linkStats(ids: string[]): Promise<Record<string, LinkStat>> {
-  if (!ids.length || !(await currentSession())) return {}
+  if (!ids.length || !(await currentSession().catch(() => null))) return {}
   const sb = await client()
   const { data } = await sb.from('shared_cards').select('id, opened_count, max_opens, last_opened_at, revoked, expires_at').in('id', ids)
   return Object.fromEntries(
