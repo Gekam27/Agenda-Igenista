@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { store } from '../data'
-import type { Deadline, DocCategory, EcmCourse, Payment, Studio, WorkDoc } from '../data/types'
+import type { Draft } from '../data/store'
+import type { Deadline, DocCategory, EcmCourse, Payment, Studio, WorkDoc, WorkDocInput } from '../data/types'
 import { DEADLINE_CATEGORIES, DOC_CATEGORIES, ECM_KINDS } from '../data/types'
 import { capitalize, formatDate, formatMonth, today } from '../domain/dates'
 import {
@@ -14,6 +15,7 @@ import {
   addMonthsYM,
   balances,
   completeDeadline,
+  deadlinePresetDate,
   daysUntil,
   deadlineState,
   earnings,
@@ -22,6 +24,9 @@ import {
   expectedPaymentDate,
   monthOf,
   monthRange,
+  mergeEdits,
+  parseField,
+  parseMonth,
   parseNum,
   trienniumFor,
   whenText,
@@ -64,33 +69,36 @@ function NavRow({ to, title, detail, alert }: { to: string; title: string; detai
 export function Work() {
   const [params, setParams] = useSearchParams()
   const now = today()
-  const month = params.get('mese') ?? monthOf(now)
+  const month = parseMonth(params.get('mese') ?? '') ?? monthOf(now)
   const [payment, setPayment] = useState<Partial<Payment>>()
   const [showAllDue, setShowAllDue] = useState(false)
+  const [showAllPaid, setShowAllPaid] = useState(false)
 
   const { data } = useQuery(async () => {
     const months = Array.from({ length: 12 }, (_, i) => addMonthsYM(monthOf(now), -11 + i))
     const from = monthRange(months[0] < month ? months[0] : month).from
     const to = monthRange(month > months[11] ? month : months[11]).to
     const settings = await store.settings.get()
-    const [studios, appts, payments, ecm, deadlines, docs] = await Promise.all([
+    const [studios, appts, savedPayments, ecm, deadlines, docs] = await Promise.all([
       store.studios.list({ includeArchived: true }),
-      store.appointments.range(from, to),
+      store.appointments.worked(from, to),
       store.payments.list(),
       store.ecm.list(),
       store.deadlines.list(),
       store.docs.list(),
     ])
+    // Mesi scritti a mano nel campo di testo prima che venissero controllati ("11/2026").
+    const payments = savedPayments.map((p) => ({ ...p, month: parseMonth(p.month) ?? monthOf(p.date) }))
     const inMonth = appts.filter((a) => monthOf(a.date) === month)
     const start = settings.ecmTrienniumStart ?? trienniumFor(Number(now.slice(0, 4)))
     return {
       studios,
       byId: new Map(studios.map((s) => [s.id, s])),
-      monthEarnings: earnings(studios, inMonth, { months: [month] }),
+      monthEarnings: earnings(studios, inMonth, { months: [month], now }),
       monthPayments: payments.filter((p) => p.month === month),
       // Solo i mesi chiusi (o quello in corso) con qualcosa ancora da incassare.
       due: balances(studios, appts, payments, months.filter((m) => m <= monthOf(now))).filter((b) => b.due > 0.009),
-      recent: payments.slice(0, 8),
+      payments,
       ecm: ecmProgress(ecm, start, settings.ecmTarget ?? DEFAULT_ECM_TARGET, now),
       deadlines,
       docs,
@@ -125,7 +133,7 @@ export function Work() {
           <span className="muted">maturati</span>
         </p>
         <p className="soft small">
-          {planned > 0 && `Altri ${euro(planned, 0)} con gli appuntamenti ancora previsti. `}
+          {planned > 0 && `Altri ${euro(planned, 0)} ancora previsti. `}
           Incassati per questo mese: {euro(received, 0)}. Importi lordi, calcolati dalle sedute segnate come fatte.
         </p>
         {data.monthEarnings.map((e) => {
@@ -137,7 +145,7 @@ export function Work() {
               <div className="grow stack-sm" style={{ gap: 2 }}>
                 <p className="strong">{s?.name}</p>
                 <p className="muted small">
-                  {s?.pay ? PAY_MODEL_LABEL[s.pay.model] : 'Compenso non impostato'} · {e.sessions} sedute · {e.days} giorni
+                  {e.model ? PAY_MODEL_LABEL[e.model] : 'Compenso non impostato'} · {e.sessions} {e.sessions === 1 ? 'seduta' : 'sedute'} · {e.days} {e.days === 1 ? 'giorno' : 'giorni'}
                   {got > 0 && ` · incassati ${euro(got, 0)}`}
                 </p>
                 {e.incomplete && (
@@ -193,10 +201,10 @@ export function Work() {
         )}
       </section>
 
-      {data.recent.length > 0 && (
+      {data.payments.length > 0 && (
         <section className="box" aria-label="Pagamenti ricevuti">
           <p className="eyebrow">Ultimi pagamenti ricevuti</p>
-          {data.recent.map((p) => (
+          {(showAllPaid ? data.payments : data.payments.slice(0, 8)).map((p) => (
             <button
               key={p.id}
               type="button"
@@ -210,6 +218,9 @@ export function Work() {
               <span className="strong num">{euro(p.amount)}</span>
             </button>
           ))}
+          {data.payments.length > 8 && !showAllPaid && (
+            <button className="btn btn-ghost small" onClick={() => setShowAllPaid(true)}>Mostra tutti ({data.payments.length})</button>
+          )}
         </section>
       )}
 
@@ -245,24 +256,27 @@ export function Work() {
 
 function PaymentSheet({ initial, studios, onClose }: { initial: Partial<Payment>; studios: Studio[]; onClose: () => void }) {
   const toast = useToast()
-  const active = studios.filter((s) => !s.archived || s.id === initial.studioId)
+  // Anche gli archiviati, in fondo: l'ultimo pagamento arriva spesso quando non ci lavori più.
+  const active = [...studios.filter((s) => !s.archived), ...studios.filter((s) => s.archived)]
   const [f, setF] = useState({ ...initial, studioId: initial.studioId ?? active[0]?.id, amountText: numText(initial.amount) })
   const upd = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }))
   const save = useAsyncAction(async () => {
     const amount = parseNum(f.amountText)
+    const month = parseMonth(f.month)
     if (!f.studioId) throw new Error('Scegli lo studio.')
     if (!amount || amount <= 0) throw new Error("Scrivi l'importo.")
-    if (!f.date || !f.month) throw new Error('Servono la data e il mese.')
-    await store.payments.save({
+    if (!f.date || !month) throw new Error('Servono la data e il mese (come 11/2026).')
+    const mine = {
       id: f.id,
       studioId: f.studioId,
       date: f.date,
-      month: f.month,
+      month,
       amount,
       method: f.method,
       reference: f.reference?.trim() || undefined,
       notes: f.notes?.trim() || undefined,
-    })
+    }
+    await store.payments.save(mergeEdits<Draft<Payment>>(initial, mine, f.id ? (await store.payments.list()).find((p) => p.id === f.id) : undefined))
     toast('Pagamento salvato')
     onClose()
   })
@@ -278,7 +292,7 @@ function PaymentSheet({ initial, studios, onClose }: { initial: Partial<Payment>
         <label className="field">
           <span>Studio</span>
           <select className="input" value={f.studioId ?? ''} onChange={(e) => upd({ studioId: e.target.value })}>
-            {active.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            {active.map((s) => <option key={s.id} value={s.id}>{s.name}{s.archived ? ' (archiviato)' : ''}</option>)}
           </select>
         </label>
         <div className="grid-2">
@@ -294,7 +308,7 @@ function PaymentSheet({ initial, studios, onClose }: { initial: Partial<Payment>
         <div className="grid-2">
           <label className="field">
             <span>Per il lavoro di</span>
-            <input className="input" type="month" value={f.month ?? ''} onChange={(e) => upd({ month: e.target.value })} />
+            <input className="input" type="month" placeholder="Es. 11/2026" value={f.month ?? ''} onChange={(e) => upd({ month: e.target.value })} />
           </label>
           <label className="field">
             <span>Come</span>
@@ -337,8 +351,8 @@ export function EcmPage() {
     const settings = await store.settings.get()
     const start = settings.ecmTrienniumStart ?? trienniumFor(Number(now.slice(0, 4)))
     const target = settings.ecmTarget ?? DEFAULT_ECM_TARGET
-    const all = await store.ecm.list()
-    return { settings, start, target, all, p: ecmProgress(all, start, target, now) }
+    const [all, docs] = await Promise.all([store.ecm.list(), store.docs.list()])
+    return { settings, start, target, all, docIds: new Set(docs.map((d) => d.id)), p: ecmProgress(all, start, target, now) }
   }, [])
   if (!data) return <main className="page" aria-busy="true" />
   const { p } = data
@@ -384,11 +398,11 @@ export function EcmPage() {
       <div className="stack" style={{ gap: 8 }}>
         {[...p.courses, ...older].map((c, i) => (
           <div key={c.id} className="stack-sm">
-            {i === p.courses.length && <p className="eyebrow" style={{ marginTop: 8 }}>Trienni precedenti</p>}
+            {i === p.courses.length && <p className="eyebrow" style={{ marginTop: 8 }}>{older.some((o) => Number(o.date.slice(0, 4)) > p.to) ? 'Altri trienni' : 'Trienni precedenti'}</p>}
             <button type="button" className="card" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => setEdit({ ...c, creditsText: numText(c.credits) })}>
               <div className="grow stack-sm" style={{ gap: 2 }}>
                 <p className="strong">{c.title}</p>
-                <p className="muted small">{formatDate(c.date)} · {c.kind}{c.provider ? ` · ${c.provider}` : ''}{c.docId ? ' · attestato' : ''}</p>
+                <p className="muted small">{formatDate(c.date)} · {c.kind}{c.provider ? ` · ${c.provider}` : ''}{c.docId && data.docIds.has(c.docId) ? ' · attestato' : ''}</p>
               </div>
               <p className="strong num">{numText(c.credits)}</p>
             </button>
@@ -396,14 +410,15 @@ export function EcmPage() {
         ))}
       </div>
 
-      {edit && <EcmSheet edit={edit} setEdit={setEdit} />}
+      {edit && <EcmSheet edit={edit} setEdit={setEdit} hasDoc={!!edit.docId && data.docIds.has(edit.docId)} />}
       {cfg && <EcmConfigSheet start={data.start} target={data.target} onClose={() => setCfg(false)} />}
     </main>
   )
 }
 
-function EcmSheet({ edit, setEdit }: { edit: Partial<EcmCourse> & { creditsText?: string; file?: File }; setEdit: (e?: typeof edit) => void }) {
+function EcmSheet({ edit, setEdit, hasDoc }: { edit: Partial<EcmCourse> & { creditsText?: string; file?: File }; setEdit: (e?: typeof edit) => void; hasDoc: boolean }) {
   const toast = useToast()
+  const [start] = useState(edit)
   const upd = (p: Partial<typeof edit>) => setEdit({ ...edit, ...p })
   const save = useAsyncAction(async () => {
     const credits = parseNum(edit.creditsText)
@@ -412,19 +427,23 @@ function EcmSheet({ edit, setEdit }: { edit: Partial<EcmCourse> & { creditsText?
     if (!edit.date) throw new Error('Serve la data.')
     let docId = edit.docId
     if (edit.file) {
-      const thumb = edit.file.type.startsWith('image/') ? (await prepareImage(edit.file)).thumb : undefined
+      const file = await prepareDoc(edit.file)
+      // Se l'attestato è stato cancellato dai documenti se ne crea uno nuovo; se c'è, si cambia solo il file.
+      const old = docId ? await store.docs.get(docId) : undefined
       const doc = await store.docs.save({
-        id: docId,
-        title: `Attestato ECM: ${edit.title.trim()}`,
-        category: 'ecm',
-        date: edit.date,
-        file: edit.file,
-        fileName: edit.file.name,
-        thumb,
+        id: old?.id,
+        title: old?.title ?? `Attestato ECM: ${edit.title.trim()}`,
+        category: old?.category ?? 'ecm',
+        date: old?.date ?? edit.date,
+        expires: old?.expires,
+        notes: old?.notes,
+        ...file,
       })
       docId = doc.id
+      // Se il salvataggio del corso non riesce, riprovando non si crea un secondo documento.
+      setEdit({ ...edit, docId, file: undefined })
     }
-    await store.ecm.save({
+    const mine = {
       id: edit.id,
       title: edit.title.trim(),
       provider: edit.provider?.trim() || undefined,
@@ -433,7 +452,8 @@ function EcmSheet({ edit, setEdit }: { edit: Partial<EcmCourse> & { creditsText?
       kind: edit.kind ?? 'FAD',
       docId,
       notes: edit.notes?.trim() || undefined,
-    })
+    }
+    await store.ecm.save(mergeEdits<Draft<EcmCourse>>(start, mine, edit.id ? (await store.ecm.list()).find((c) => c.id === edit.id) : undefined))
     toast('Corso salvato')
     setEdit(undefined)
   })
@@ -470,10 +490,10 @@ function EcmSheet({ edit, setEdit }: { edit: Partial<EcmCourse> & { creditsText?
           </label>
         </div>
         <label className="field">
-          <span>{edit.docId ? 'Sostituisci l’attestato' : 'Attestato (foto o PDF)'}</span>
+          <span>{hasDoc ? 'Sostituisci l’attestato' : 'Attestato (foto o PDF)'}</span>
           <input className="input" type="file" accept="image/*,application/pdf" onChange={(e) => upd({ file: e.target.files?.[0] })} />
         </label>
-        {edit.docId && <DocOpenButton id={edit.docId} label="Apri l’attestato" />}
+        {hasDoc && edit.docId && <DocOpenButton id={edit.docId} label="Apri l’attestato" />}
         <label className="field">
           <span>Note</span>
           <input className="input" value={edit.notes ?? ''} onChange={(e) => upd({ notes: e.target.value })} />
@@ -497,7 +517,9 @@ function EcmConfigSheet({ start, target, onClose }: { start: number; target: num
     if (!Number.isInteger(st) || st < 2000 || st > 2100) throw new Error('Anno non valido.')
     if (tg === undefined || tg < 0) throw new Error('Obiettivo non valido.')
     const settings = await store.settings.get()
-    await store.settings.save({ ...settings, ecmTrienniumStart: st, ecmTarget: tg })
+    // Il triennio in corso non si salva: così a fine triennio si passa da soli al successivo.
+    const current = trienniumFor(Number(today().slice(0, 4)))
+    await store.settings.save({ ...settings, ecmTrienniumStart: st === current ? undefined : st, ecmTarget: tg })
     onClose()
   })
   return (
@@ -534,20 +556,18 @@ export function DeadlinesPage() {
   const [edit, setEdit] = useState<Partial<Deadline> & { amountText?: string }>()
   const { data: list } = useQuery(() => store.deadlines.list(), [])
   const done = useAsyncAction(async (d: Deadline) => {
-    const next = completeDeadline(d, now)
-    await store.deadlines.save(next)
+    const cur = (await store.deadlines.list()).find((x) => x.id === d.id)
+    if (!cur) return
+    const next = completeDeadline(cur, now)
+    if (next !== cur) await store.deadlines.save(next)
     toast(d.repeat === 'annuale' ? `Fatto: la prossima è il ${formatDate(next.due)}` : 'Fatto')
   })
   if (!list) return <main className="page" aria-busy="true" />
   const open = list.filter((d) => !d.done)
   const closed = list.filter((d) => d.done)
   const missingPresets = DEADLINE_PRESETS.filter((p) => !list.some((d) => d.title === p.title))
-  const addPreset = (p: (typeof DEADLINE_PRESETS)[number]) => {
-    const y = Number(now.slice(0, 4))
-    let due = `${y}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`
-    if (due < now) due = `${y + 1}${due.slice(4)}`
-    setEdit({ title: p.title, category: p.category, due, repeat: 'annuale', notes: p.notes })
-  }
+  const addPreset = (p: (typeof DEADLINE_PRESETS)[number]) =>
+    setEdit({ title: p.title, category: p.category, due: deadlinePresetDate(p, now), repeat: p.repeat, notes: p.notes })
   return (
     <main className="page">
       <PageHeader
@@ -611,21 +631,27 @@ export function DeadlinesPage() {
 
 function DeadlineSheet({ edit, setEdit }: { edit: Partial<Deadline> & { amountText?: string }; setEdit: (e?: typeof edit) => void }) {
   const toast = useToast()
+  const [start] = useState(edit)
   const upd = (p: Partial<typeof edit>) => setEdit({ ...edit, ...p })
   const save = useAsyncAction(async () => {
     if (!edit.title?.trim()) throw new Error('Scrivi cosa scade.')
     if (!edit.due) throw new Error('Serve la data.')
-    await store.deadlines.save({
+    const amount = parseField(edit.amountText)
+    if (amount !== undefined && !(amount >= 0)) throw new Error("L'importo non si legge: scrivilo come 120 o 120,50.")
+    const repeat = edit.repeat ?? 'nessuna'
+    const mine = {
       id: edit.id,
       title: edit.title.trim(),
       category: edit.category ?? 'altro',
       due: edit.due,
-      repeat: edit.repeat ?? 'nessuna',
-      amount: parseNum(edit.amountText),
+      repeat,
+      amount,
       notes: edit.notes?.trim() || undefined,
-      done: edit.done,
-      lastDoneAt: edit.lastDoneAt,
-    })
+      // Una che si ripete non è mai chiusa; con una data nuova è di nuovo da fare.
+      done: repeat === 'annuale' ? undefined : edit.done,
+      lastDoneAt: edit.due === start.due ? edit.lastDoneAt : undefined,
+    }
+    await store.deadlines.save(mergeEdits<Draft<Deadline>>(start, mine, edit.id ? (await store.deadlines.list()).find((d) => d.id === edit.id) : undefined))
     toast('Scadenza salvata')
     setEdit(undefined)
   })
@@ -721,7 +747,25 @@ function DocThumb({ doc }: { doc: WorkDoc }) {
   )
 }
 
-const MAX_DOC = 15 * 1024 * 1024
+/** Il cloud accetta file fino a 10 MB (migrazione 0001), compresi i pochi byte in più della cifratura. */
+const MAX_DOC = 10 * 1024 * 1024 - 1024
+const checkSize = (b: Blob) => {
+  if (b.size > MAX_DOC) throw new Error('Il file è troppo grande (massimo 10 MB).')
+}
+
+/** Il file pronto da salvare: le foto si ridimensionano e perdono i dati EXIF (come la posizione). */
+async function prepareDoc(file: File): Promise<{ file: Blob; fileName: string; thumb?: Blob }> {
+  if (!file.size) throw new Error('Il file è vuoto.')
+  if (!file.type.startsWith('image/')) {
+    checkSize(file)
+    return { file, fileName: file.name }
+  }
+  const { image, thumb } = await prepareImage(file).catch(() => {
+    throw new Error('Questa foto non si riesce a leggere: prova con un JPEG, un PNG o un PDF.')
+  })
+  checkSize(image)
+  return { file: image, fileName: file.name.replace(/\.[^.]+$/, '') + '.jpg', thumb }
+}
 
 export function DocsPage() {
   const now = today()
@@ -764,36 +808,30 @@ export function DocsPage() {
 
 function DocSheet({ edit, setEdit }: { edit: Partial<WorkDoc> & { file?: File }; setEdit: (e?: typeof edit) => void }) {
   const toast = useToast()
+  const [start] = useState(edit)
   const upd = (p: Partial<typeof edit>) => setEdit({ ...edit, ...p })
   const save = useAsyncAction(async () => {
     if (!edit.id && !edit.file) throw new Error('Scegli il file o scatta una foto.')
-    if (edit.file && edit.file.size > MAX_DOC) throw new Error('Il file è troppo grande (massimo 15 MB).')
     if (!edit.title?.trim()) throw new Error('Dai un nome al documento.')
-    let file: Blob | undefined = edit.file
-    let thumb: Blob | undefined
-    if (edit.file?.type.startsWith('image/')) {
-      // Le foto si ridimensionano (e perdono i dati EXIF, come la posizione).
-      const prepared = await prepareImage(edit.file)
-      file = prepared.image
-      thumb = prepared.thumb
-    }
-    await store.docs.save({
+    const file = edit.file ? await prepareDoc(edit.file) : undefined
+    const mine: WorkDocInput = {
       id: edit.id,
       title: edit.title.trim(),
       category: edit.category ?? 'altro',
       date: edit.date ?? today(),
       expires: edit.expires || undefined,
       notes: edit.notes?.trim() || undefined,
-      file,
-      fileName: edit.file ? (file !== edit.file ? edit.file.name.replace(/\.[^.]+$/, '') + '.jpg' : edit.file.name) : undefined,
-      thumb,
-    })
+    }
+    const { id, title, category, date, expires, notes } = mergeEdits<WorkDocInput>(start, mine, edit.id ? await store.docs.get(edit.id) : undefined)
+    await store.docs.save({ id, title, category, date, expires, notes, ...file })
     toast('Documento salvato')
     setEdit(undefined)
   })
   const remove = useAsyncAction(async () => {
     if (!edit.id || !confirm('Eliminare questo documento per sempre?')) return
     await store.docs.remove(edit.id)
+    // Il corso ECM che lo usava come attestato non deve puntare a un documento che non c'è più.
+    for (const c of await store.ecm.list()) if (c.docId === edit.id) await store.ecm.save({ ...c, docId: undefined })
     setEdit(undefined)
   })
   return (

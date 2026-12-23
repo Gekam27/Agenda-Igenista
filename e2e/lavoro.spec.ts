@@ -89,3 +89,50 @@ test('lavoro: compenso dello studio, pagamento, ECM, scadenze, documenti', async
 
   expect(errors).toEqual([])
 })
+
+test('lavoro: un aumento non riapre i mesi pagati, "1.200" sono milleduecento, doppio clic su Fatto', async ({ page }) => {
+  const errors = watchErrors(page)
+  acceptDialogs(page)
+  await page.clock.setFixedTime(new Date('2026-12-14T08:00:00'))
+  await setUpVault(page)
+
+  await go(page, '#/studi/nuovo')
+  await page.getByLabel('Nome').fill('Studio Fisso')
+  await page.getByLabel('Compenso').selectOption('mensile')
+  await page.getByLabel(/Importo/).fill('1.200')
+  await page.getByRole('button', { name: 'Salva' }).click()
+  await expect(page).toHaveURL(/#\/studi$/)
+
+  // Novembre pagato per intero, toccando la riga "Da incassare".
+  await go(page, '#/lavoro')
+  const due = page.getByRole('region', { name: 'Da incassare' })
+  await due.getByRole('button', { name: /novembre 2026/ }).click()
+  await expect(page.getByLabel('Importo lordo (€)')).toHaveValue('1200')
+  await page.getByRole('button', { name: 'Salva' }).click()
+  await expect(due.getByRole('button', { name: /novembre 2026/ })).toHaveCount(0)
+
+  // Aumento da questo mese: novembre resta saldato.
+  await go(page, '#/studi')
+  await page.locator('a.card').first().click()
+  await page.getByLabel(/Importo/).fill('1.500')
+  await expect(page.getByLabel('Il nuovo compenso vale')).toHaveValue('mese')
+  await noSideScroll(page)
+  if (shots) await page.screenshot({ path: `${shots}/cambio-compenso-${test.info().project.name}.png`, fullPage: true })
+  await page.getByRole('button', { name: 'Salva' }).click()
+  await expect(page).toHaveURL(/#\/studi$/)
+  await go(page, '#/lavoro')
+  await expect(due.getByRole('button', { name: /dicembre 2026/ })).toContainText('1500')
+  await expect(due.getByRole('button', { name: /novembre 2026/ })).toHaveCount(0)
+  // Il fisso di gennaio non è ancora maturato.
+  await page.getByRole('button', { name: 'Mese dopo' }).click()
+  await expect(page.getByText(/Altri 1500\s€ ancora previsti/)).toBeVisible()
+
+  await go(page, '#/lavoro/scadenze')
+  await page.getByRole('button', { name: /Rinnovo PEC/ }).click()
+  await page.getByRole('button', { name: 'Salva' }).click()
+  await page.getByRole('button', { name: /Segna fatta: Rinnovo PEC/ }).dblclick()
+  await expect(page.getByText(/^1 gennaio 2028 ·/)).toBeVisible()
+  await page.waitForTimeout(400)
+  await expect(page.getByText(/^1 gennaio 2028 ·/)).toBeVisible()
+  expect(errors).toEqual([])
+})
