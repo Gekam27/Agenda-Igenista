@@ -88,6 +88,7 @@ export interface DataStore {
     byPatient(patientId: string): Promise<Visit[]>
     /** Ultima visita di un paziente prima di una data (esclusa). */
     lastBefore(patientId: string, date: ISODate): Promise<Visit | undefined>
+    /** La visita dell'appuntamento, solo se è del paziente attuale dell'appuntamento. */
     byAppointment(appointmentId: string): Promise<Visit | undefined>
     range(from: ISODate, to: ISODate): Promise<Visit[]>
     save(draft: Draft<Visit>): Promise<Visit>

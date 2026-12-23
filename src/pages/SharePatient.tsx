@@ -3,9 +3,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { store } from '../data'
 import { RECIPIENT_ROLES, SHARE_FIELDS, type Photo, type RecipientRole, type ShareField, type ShareRecord } from '../data/types'
 import { formatDate, formatShort, today } from '../domain/dates'
-import { currentConsent } from '../domain/informativa'
-import { fullName } from '../domain/patients'
+import { consentState, isRefused, latestConsent, needsPhotoConsent, revokedSince, shareState } from '../domain/informativa'
+import { fullName, nameAndBirth } from '../domain/patients'
 import { buildPatientPdf, DEFAULT_FIELDS, FIELD_LABEL, pdfFileName } from '../share/patientPdf'
+import { closeLink, linksToClose, sentShares } from '../share/consentLinks'
 import { deliverPdf } from '../share/deliver'
 import { createShareLink, LINK_DAYS, LINK_MAX_OPENS, LINK_OPEN_CHOICES, linkStats, newPin, revokeShareLink, type LinkStat } from '../share/link'
 import { currentSession } from '../sync/cloud'
@@ -44,6 +45,8 @@ export function SharePatient() {
   const [maxOpens, setMaxOpens] = useState<number>(LINK_MAX_OPENS)
   const [pin, setPin] = useState<string>()
   const [cloud, setCloud] = useState(false)
+  /** Dichiarazione dell'igienista: il consenso c'è ma non è firmato qui. Vale per il ruolo scelto. */
+  const [declared, setDeclared] = useState(false)
   useEffect(() => {
     currentSession().then((s) => setCloud(!!s), () => setCloud(false))
   }, [])
@@ -54,10 +57,30 @@ export function SharePatient() {
 
   const suggested = role === 'dentista' ? patient.dentist : role === 'ortodontista' ? patient.orthodontist : ''
   const to = recipient ?? suggested ?? ''
-  const consent = currentConsent(consents)
-  const shareable = photos.filter((p) => p.kind !== 'profilo')
+  const last = latestConsent(consents)
+  const state = shareState(consents, role)
+  const photosRefused = isRefused(consentState(consents, 'foto'))
+  const allPhotos = photos.filter((p) => p.kind !== 'profilo')
+  const shareable = photosRefused ? allPhotos.filter((p) => !needsPhotoConsent(p)) : allPhotos
+  const chosenIds = shareable.map((p) => p.id).filter((x) => photoIds.includes(x))
+  const canShare = state === 'dato' || (state === 'assente' && declared)
   const chosenVisits = visitCount ? visits.slice(0, visitCount) : visits
   const toggle = <T,>(list: T[], x: T) => (list.includes(x) ? list.filter((y) => y !== x) : [...list, x])
+
+  /** Il consenso com'è ADESSO nel telefono: può essere stato revocato da un altro dispositivo a pagina aperta. */
+  const checkConsent = async (withPhotos: boolean) => {
+    const now = await store.consents.byPatient(id)
+    const st = shareState(now, role)
+    if (isRefused(st)) throw new Error(`Il consenso alla condivisione è ${st}: la scheda non si può mandare.`)
+    if (st === 'assente' && !declared) throw new Error('Manca il consenso del paziente a questo invio.')
+    if (withPhotos && isRefused(consentState(now, 'foto'))) throw new Error('Il consenso alle foto non c’è più: togli le foto e riprova.')
+    return { consentElsewhere: st === 'assente' || undefined, consentsSeen: now.map((c) => c.id) }
+  }
+  /** Aggiorna la riga del registro com'è adesso: intanto il link può essere stato chiuso o la scheda cancellata. */
+  const setDelivery = async (shareId: string, delivery?: 'annullato') => {
+    const now = (await store.shares.byPatient(id)).find((s) => s.id === shareId)
+    return now && store.shares.add({ ...now, delivery })
+  }
 
   const create = async (method: 'pdf' | 'link') => {
     if (!to.trim()) return toast('Scrivi a chi mandi la scheda')
@@ -65,9 +88,11 @@ export function SharePatient() {
     try {
       const date = today()
       const chosen: { photo: Photo; jpeg: Uint8Array }[] = []
-      for (const ph of shareable.filter((p) => photoIds.includes(p.id))) {
+      for (const ph of shareable.filter((p) => chosenIds.includes(p.id))) {
         const blob = await store.photos.image(ph.id)
-        if (blob && blob.type === 'image/jpeg') chosen.push({ photo: ph, jpeg: new Uint8Array(await blob.arrayBuffer()) })
+        // Una foto scelta che manca (non ancora arrivata su questo dispositivo) non si salta in silenzio.
+        if (blob?.type !== 'image/jpeg') throw new Error(`La foto del ${formatDate(ph.date)} non è disponibile su questo dispositivo: toglila o riprova dopo la sincronizzazione.`)
+        chosen.push({ photo: ph, jpeg: new Uint8Array(await blob.arrayBuffer()) })
       }
       const recipientLine = `${to.trim()} (${ROLE_LABEL[role].toLowerCase()})`
       const bytes = buildPatientPdf({
@@ -84,18 +109,8 @@ export function SharePatient() {
       })
       const fileName = pdfFileName(patient, date)
       const title = `Scheda ${fullName(patient)}`
-      let undelivered = false
-      let link: { id: string; url: string; expiresAt: string; maxOpens: number } | undefined
-      if (method === 'link') {
-        link = await createShareLink(bytes, { title, fileName, maxOpens, pin })
-        if (!(await deliverLink(link.url, title, link.maxOpens, !!pin))) {
-          if (await revokeShareLink(link.id).then(() => true, () => false)) return
-          // Resta attivo sul server: si annota lo stesso, così dal registro si può revocare.
-          toast('Il link non è stato mandato, ma non riesco a revocarlo adesso: revocalo dal registro quando torna la rete')
-          undelivered = true
-        }
-      } else if (!(await deliverPdf(bytes, fileName, title))) return
-      await store.shares.add({
+      const withPhotos = chosen.some((c) => needsPhotoConsent(c.photo))
+      const entry = {
         patientId: id,
         date,
         recipient: to.trim(),
@@ -106,12 +121,42 @@ export function SharePatient() {
         visitCount: chosenVisits.length,
         method,
         fileName,
-        linkId: link?.id,
-        linkExpiresAt: link?.expiresAt,
-        linkMaxOpens: link?.maxOpens,
-        linkPin: link ? pin : undefined,
-      })
-      if (!undelivered) toast(link ? (pin ? `Link creato. Ricorda di dire il PIN ${pin} a voce` : 'Link creato e annotato nel registro') : 'PDF creato e annotato nel registro')
+        // Nel registro PRIMA di mandarla: se l'app si chiude mentre è aperto WhatsApp, l'invio resta annotato e il link si può revocare.
+        delivery: 'in-corso' as const,
+        ...(await checkConsent(withPhotos)),
+      }
+      if (method === 'pdf') {
+        const share = await store.shares.add(entry)
+        let sent = false
+        try {
+          sent = await deliverPdf(bytes, fileName, title)
+        } finally {
+          await setDelivery(share.id, sent ? undefined : 'annullato')
+        }
+        if (!sent) return
+        toast('PDF creato e annotato nel registro')
+      } else {
+        const link = await createShareLink(bytes, { title, fileName, maxOpens, pin })
+        const share = await store.shares
+          .add({ ...entry, linkId: link.id, linkExpiresAt: link.expiresAt, linkMaxOpens: link.maxOpens, linkPin: pin })
+          .catch(async (e) => {
+            await revokeShareLink(link.id).catch(() => undefined) // l'indirizzo non è uscito dal telefono
+            throw e
+          })
+        let sent = false
+        try {
+          await checkConsent(withPhotos)
+          sent = await deliverLink(link.url, title, link.maxOpens, !!pin)
+        } finally {
+          if (!sent) await setDelivery(share.id, 'annullato')
+          if (!sent && !(await closeLink(store, share)))
+            toast('Il link non è stato mandato, ma non riesco a revocarlo adesso: revocalo dal registro quando torna la rete')
+        }
+        if (!sent) return
+        const now = await setDelivery(share.id)
+        if (now?.linkRevokedAt) toast('Il consenso è stato revocato mentre mandavi il link: il link è già chiuso')
+        else toast(pin ? `Link creato. Ricorda di dire il PIN ${pin} a voce` : 'Link creato e annotato nel registro')
+      }
       navigate(`/pazienti/${id}`)
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Errore nel creare il PDF')
@@ -123,21 +168,34 @@ export function SharePatient() {
   return (
     <main className="page">
       <PageHeader
-        eyebrow={fullName(patient)}
+        eyebrow={nameAndBirth(patient)}
         title="Condividi la scheda"
         back={<button className="btn btn-ghost" onClick={() => navigate(-1)}><Icon name="back" size={18} /> Indietro</button>}
       />
 
-      {!consent ? (
+      {state === 'assente' ? (
         <section className="callout callout-warning">
-          <p className="callout-title"><Icon name="attenzione" size={20} strokeWidth={2} /> Manca il consenso firmato</p>
-          <p className="small">Prima di inviare dati sanitari serve il consenso del paziente alla condivisione.</p>
-          <Link className="btn" to={`/pazienti/${id}/consenso`}>Fai firmare il consenso</Link>
+          <p className="callout-title"><Icon name="attenzione" size={20} strokeWidth={2} /> {last ? 'Consenso non previsto per questo destinatario' : 'Manca il consenso firmato'}</p>
+          <p className="small">
+            {last
+              ? 'Il paziente ha acconsentito all’invio solo al suo dentista o ortodontista.'
+              : 'Prima di inviare dati sanitari serve il consenso del paziente alla condivisione.'}
+          </p>
+          {!last && <Link className="btn" to={`/pazienti/${id}/consenso`}>Fai firmare il consenso</Link>}
+          <label className="checkbox">
+            <input type="checkbox" checked={declared} onChange={(e) => setDeclared(e.target.checked)} />
+            Ho già il consenso del paziente a questo invio, raccolto in altro modo (per esempio su carta)
+          </label>
         </section>
-      ) : !consent.choices.condivisione ? (
+      ) : isRefused(state) && last ? (
         <section className="callout callout-danger">
-          <p className="callout-title"><Icon name="attenzione" size={20} strokeWidth={2} /> Consenso alla condivisione negato</p>
-          <p className="small">Il {formatDate(consent.date)} il paziente non ha acconsentito all’invio della scheda. Fai firmare un nuovo consenso se ha cambiato idea.</p>
+          <p className="callout-title"><Icon name="attenzione" size={20} strokeWidth={2} /> Consenso alla condivisione {state}</p>
+          <p className="small">
+            {state === 'negato'
+              ? `Il ${formatDate(last.date)} il paziente non ha acconsentito all’invio della scheda.`
+              : `Il ${formatDate(revokedSince(consents, 'condivisione')!.slice(0, 10))} il paziente ha revocato il consenso all’invio della scheda.`}{' '}
+            PDF e link sono bloccati. Se ha cambiato idea, fai firmare un nuovo consenso.
+          </p>
           <Link className="btn" to={`/pazienti/${id}/consenso`}>Nuovo consenso</Link>
         </section>
       ) : null}
@@ -147,7 +205,7 @@ export function SharePatient() {
         <div className="segmented" role="radiogroup" aria-label="Ruolo">
           {RECIPIENT_ROLES.map((r) => (
             <button key={r} type="button" role="radio" aria-checked={role === r} className={`btn ${role === r ? 'btn-dark' : ''}`}
-              onClick={() => { setRole(r); setRecipient(undefined) }}>
+              onClick={() => { setRole(r); setRecipient(undefined); setDeclared(false) }}>
               {ROLE_LABEL[r]}
             </button>
           ))}
@@ -189,7 +247,7 @@ export function SharePatient() {
         <section className="box">
           <div className="row-between">
             <p className="eyebrow">Foto da allegare</p>
-            <span className="muted small">{photoIds.length} scelte</span>
+            <span className="muted small">{chosenIds.length} scelte</span>
           </div>
           <div className="grid-3">
             {shareable.map((p) => (
@@ -199,7 +257,11 @@ export function SharePatient() {
         </section>
       )}
 
-      <button className="btn btn-primary btn-block" disabled={busy} onClick={() => create('pdf')}>
+      {shareable.length < allPhotos.length && (
+        <p className="muted small">Foto e radiografie non si possono allegare: il paziente non ha dato il consenso alle foto, o l’ha revocato.</p>
+      )}
+
+      <button className="btn btn-primary btn-block" disabled={busy || !canShare} onClick={() => create('pdf')}>
         <Icon name="pdf" size={18} /> {busy ? 'Creo il PDF…' : 'Crea PDF e condividi'}
       </button>
       {cloud ? (
@@ -221,7 +283,7 @@ export function SharePatient() {
               <br />Dillo a voce o per telefono, mai nello stesso messaggio del link. Dopo 5 PIN sbagliati il link si blocca.
             </p>
           )}
-          <button className="btn btn-block" disabled={busy} onClick={() => create('link')}>
+          <button className="btn btn-block" disabled={busy || !canShare} onClick={() => create('link')}>
             <Icon name="lock" size={18} /> Manda il link (scade in {LINK_DAYS} giorni)
           </button>
         </section>
@@ -233,10 +295,10 @@ export function SharePatient() {
           : ' Per mandare un link cifrato con scadenza attiva la sincronizzazione nelle impostazioni.'}
       </p>
 
-      {shares.length > 0 && (
+      {sentShares(shares).length > 0 && (
         <section className="box">
           <p className="eyebrow">Già condivisa</p>
-          <ShareList shares={shares} cloud={cloud} />
+          <ShareList patientId={id} shares={sentShares(shares)} cloud={cloud} />
         </section>
       )}
     </main>
@@ -270,7 +332,8 @@ async function deliverLink(url: string, title: string, maxOpens: number, withPin
   return true
 }
 
-function ShareList({ shares, cloud }: { shares: ShareRecord[]; cloud: boolean }) {
+function ShareList({ patientId, shares, cloud }: { patientId: string; shares: ShareRecord[]; cloud: boolean }) {
+  const { data: refused } = useQuery(async () => new Set((await linksToClose(store, patientId)).map((s) => s.id)), [patientId])
   const toast = useToast()
   const [stats, setStats] = useState<Record<string, LinkStat>>({})
   const [now] = useState(() => Date.now())
@@ -297,15 +360,18 @@ function ShareList({ shares, cloud }: { shares: ShareRecord[]; cloud: boolean })
           <div key={s.id} className="row-between">
             <p className="small">
               {formatShort(s.date)} · {s.recipient} ({ROLE_LABEL[s.recipientRole].toLowerCase()}) · {s.visitCount} visite, {s.photoIds.length} foto
+              {s.delivery ? ' · invio non confermato' : ''}
               {s.method === 'link' && (
                 <span className="muted">
                   {' · link '}
                   {revoked ? 'revocato' : expired ? 'scaduto' : `fino al ${formatShort(s.linkExpiresAt!.slice(0, 10))}`}
                   {st ? `, aperto ${st.opened} su ${st.maxOpens}` : ''}
+                  {refused?.has(s.id) && !revoked && !expired ? ', da chiudere: il paziente non lo permette più' : ''}
                   {s.linkPin && !revoked && !expired ? `, PIN ${s.linkPin}` : ''}
                 </span>
               )}
             </p>
+            {s.method === 'link' && !cloud && !revoked && !expired && <Link className="small" to="/impostazioni#sincronizzazione">Accedi per revocarlo</Link>}
             {s.method === 'link' && cloud && !revoked && !expired && (
               <button className="btn btn-ghost" onClick={() => revoke(s)}>Revoca</button>
             )}

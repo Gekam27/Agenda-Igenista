@@ -372,6 +372,12 @@ export interface ShareRecord extends BaseRecord {
   linkMaxOpens?: number
   /** PIN del link (da dire a voce): resta qui, cifrato, se serve ripeterlo. */
   linkPin?: string
+  /** Non c'era un consenso firmato nell'app che copra questo invio: l'igienista ha dichiarato di averlo in altro modo. */
+  consentElsewhere?: boolean
+  /** `in-corso` = annotato prima di mandarlo e mai confermato (l'app può essersi chiusa nel mezzo); `annullato` = non è uscito. */
+  delivery?: 'in-corso' | 'annullato'
+  /** Firme e revoche del paziente note qui al momento dell'invio. */
+  consentsSeen?: string[]
 }
 
 export const SIGNER_ROLES = ['paziente', 'genitore', 'tutore'] as const
@@ -397,8 +403,19 @@ export interface Consent extends BaseRecord {
   }
   /** Firma disegnata, immagine PNG come data URL. */
   signature: string
+  /** Revoca di tutto, come la scrivevano le versioni prima di `revokes`. */
   revokedAt?: ISODateTime
+  /**
+   * Questa riga non è una firma ma una REVOCA, di alcune finalità o di tutto. È una riga a parte, mai una modifica
+   * del consenso firmato: due revoche fatte insieme su due dispositivi così restano entrambe.
+   */
+  revokes?: ConsentPurpose[] | 'tutto'
+  /** Firme e revoche già note qui quando è nata questa riga: dice cosa viene dopo cosa anche con un orologio sbagliato. */
+  follows?: string[]
 }
+/** Finalità facoltative: ognuna si dà, si nega e si revoca per conto suo. */
+export const CONSENT_PURPOSES = ['foto', 'condivisione', 'promemoria'] as const
+export type ConsentPurpose = (typeof CONSENT_PURPOSES)[number]
 
 /**
  * Nota scritta dalla tua AI (Claude, ChatGPT…) tramite il collegamento sul PC.
