@@ -115,13 +115,17 @@ export async function createShareLink(
   return { id, url: shareUrl(id, key), expiresAt, maxOpens }
 }
 
+/**
+ * Revoca un link. Le regole del database non danno errore se la riga non è accessibile (sessione
+ * senza secondo fattore, link di un altro account): toccano zero righe. Per questo si chiede al
+ * server quali righe ha toccato: "revocato" si dice solo se è vero.
+ */
 export async function revokeShareLink(id: string): Promise<void> {
-  // Senza accesso completo il server non dà errore: aggiorna zero righe e il link resterebbe aperto.
-  if (!(await currentSession())) throw new Error('Per revocare il link accedi di nuovo al cloud nelle impostazioni.')
+  if (!(await currentSession())) throw new Error('Accedi di nuovo al cloud (Impostazioni) per revocare il link: per ora è ancora attivo.')
   const sb = await client()
   const { data, error } = await sb.from('shared_cards').update({ revoked: true, ciphertext: '' }).eq('id', id).select('id')
-  if (error) throw new Error(error.message)
-  if (!data?.length) throw new Error('Il link non è stato revocato: risulta creato con un altro accesso al cloud.')
+  if (error) throw new Error(/fetch|network/i.test(error.message) ? 'Nessuna connessione: il link è ancora attivo, riprova.' : error.message)
+  if (!data?.length) throw new Error("Link non trovato nell'account collegato: se l'hai creato con un altro account, revocalo da lì.")
 }
 
 export interface LinkStat {

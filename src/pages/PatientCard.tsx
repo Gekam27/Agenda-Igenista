@@ -4,10 +4,11 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { store } from '../data'
 import { PHOTO_KINDS, type Photo, type PhotoKind } from '../data/types'
 import { capitalize, formatDate, formatMonth, formatShort, fromISODate, today } from '../domain/dates'
-import { currentConsent } from '../domain/informativa'
+import { latestConsent, refusedPurposes } from '../domain/informativa'
 import { savePatientEdit } from '../data/rebase'
 import { fullName, nameAndBirth } from '../domain/patients'
-import { removePatientAndLinks } from '../share/removePatient'
+import { linksToClose, sentShares } from '../share/consentLinks'
+import { deletePatient } from '../share/deletePatient'
 import { recallDue, recallMonthsFor } from '../domain/recalls'
 import { Avatar } from '../ui/Avatar'
 import { PageHeader, Sheet, useToast } from '../ui/Feedback'
@@ -473,14 +474,16 @@ function PrivacySection({ patientId, name }: { patientId: string; name: string }
   const navigate = useNavigate()
   const toast = useToast()
   const { data } = useQuery(async () => {
-    const [consents, shares] = await Promise.all([
+    const [consents, shares, refused] = await Promise.all([
       store.consents.byPatient(patientId),
       store.shares.byPatient(patientId),
+      linksToClose(store, patientId),
     ])
-    return { consent: currentConsent(consents), shares }
+    return { consent: latestConsent(consents), shares: sentShares(shares), refused: refused.length }
   }, [patientId])
   if (!data) return null
-  const { consent, shares } = data
+  const { consent, shares, refused } = data
+  const no = consent && refusedPurposes(consent)
   return (
     <section className="box">
       <p className="eyebrow">Condivisione e privacy</p>
@@ -493,13 +496,21 @@ function PrivacySection({ patientId, name }: { patientId: string; name: string }
         style={{ color: 'var(--color-text)', minHeight: 44 }}
       >
         <span className="small">
-          {consent
-            ? `Consenso firmato il ${formatShort(consent.date)} ${consent.date.slice(0, 4)}${consent.choices.condivisione ? '' : ' · niente condivisione'}`
-            : 'Consenso privacy da far firmare'}
+          {!consent
+            ? 'Consenso privacy da far firmare'
+            : consent.revokedAt
+              ? `Consenso revocato il ${formatDate(consent.revokedAt.slice(0, 10))}`
+              : `Consenso firmato il ${formatShort(consent.date)} ${consent.date.slice(0, 4)}${no ? ` · ${no}` : ''}`}
         </span>
         {!consent && <span className="chip chip-critical">Manca</span>}
         <Icon name="next" size={18} />
       </Link>
+      {refused > 0 && (
+        <p className="callout callout-danger small">
+          {refused === 1 ? 'Un link già mandato è ancora aperto' : `${refused} link già mandati sono ancora aperti`}, ma il paziente
+          non lo permette più. Si chiude da solo appena c’è il collegamento al cloud.
+        </p>
+      )}
       {shares.length > 0 && (
         <p className="muted small">
           Condivisa {shares.length === 1 ? '1 volta' : `${shares.length} volte`}, l’ultima il{' '}
@@ -517,7 +528,7 @@ function PrivacySection({ patientId, name }: { patientId: string; name: string }
           )
             return
           try {
-            if (!(await removePatientAndLinks(store, patientId, (m) => confirm(m)))) return
+            if (!(await deletePatient(store, patientId, (m) => confirm(m)))) return
             toast('Scheda cancellata')
             navigate('/pazienti', { replace: true })
           } catch (e) {

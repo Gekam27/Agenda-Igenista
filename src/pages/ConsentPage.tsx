@@ -1,13 +1,14 @@
 import { useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { store } from '../data'
-import { SIGNER_ROLES, type Consent, type SignerRole } from '../data/types'
+import { CONSENT_PURPOSES, SIGNER_ROLES, type Consent, type ConsentPurpose, type SignerRole } from '../data/types'
 import { formatDate, today } from '../domain/dates'
-import { CHOICE_LABEL, currentConsent, INFORMATIVA_VERSION, informativaText } from '../domain/informativa'
+import { CHOICE_LABEL, consentState, currentConsent, INFORMATIVA_VERSION, informativaText, isRefused, refusedPurposes } from '../domain/informativa'
 import { fullName, nameAndBirth } from '../domain/patients'
 import { buildConsentPdf } from '../share/consentPdf'
+import { closedMessage, closeRefusedLinks } from '../share/consentLinks'
 import { deliverPdf } from '../share/deliver'
-import { PageHeader, useToast } from '../ui/Feedback'
+import { PageHeader, Sheet, useToast } from '../ui/Feedback'
 import { useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 
@@ -24,7 +25,8 @@ export function ConsentPage() {
   const [controller, setController] = useState<string>()
   const [signerName, setSignerName] = useState<string>()
   const [signerRole, setSignerRole] = useState<SignerRole>('paziente')
-  const [choices, setChoices] = useState<Choices>({ cura: true, foto: true, condivisione: true, promemoria: true })
+  const [edited, setEdited] = useState<Choices>()
+  const [revoking, setRevoking] = useState<Consent>()
   const [signed, setSigned] = useState(false)
   const [busy, setBusy] = useState(false)
   const pad = useRef<SignaturePadHandle>(null)
@@ -36,6 +38,34 @@ export function ConsentPage() {
   const signer = signerName ?? fullName(patient)
   const text = informativaText(ctrl)
   const current = currentConsent(consents)
+  // Un no già detto non torna sì da solo: la casella parte vuota e la spunta chi firma.
+  const choices = edited ?? {
+    cura: true,
+    foto: !isRefused(consentState(consents, 'foto')),
+    condivisione: !isRefused(consentState(consents, 'condivisione')),
+    promemoria: !isRefused(consentState(consents, 'promemoria')),
+  }
+
+  /** Il no è già salvato; qui si chiudono i link già mandati. Se non si riesce, si dice e si riprova da soli. */
+  const closeLinks = async () => closedMessage(await closeRefusedLinks(store, id))
+
+  const revoke = async (what: ConsentPurpose | 'tutto') => {
+    if (!revoking) return
+    setBusy(true)
+    try {
+      // Riletto: un'altra finalità può essere stata revocata intanto da un altro dispositivo.
+      const now = (await store.consents.byPatient(id)).find((c) => c.id === revoking.id)
+      if (!now) throw new Error('Questo consenso non c’è più.')
+      const at = new Date().toISOString()
+      await store.consents.save(what === 'tutto' ? { ...now, revokedAt: at } : { ...now, revoked: { ...now.revoked, [what]: at } })
+      setRevoking(undefined)
+      toast(`Consenso revocato.${await closeLinks()}`)
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Consenso non revocato: riprova')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const save = async () => {
     if (!ctrl.trim()) return toast('Scrivi il titolare del trattamento')
@@ -56,7 +86,7 @@ export function ConsentPage() {
         choices,
         signature,
       })
-      toast('Consenso salvato')
+      toast(`Consenso salvato.${await closeLinks()}`)
       navigate(`/pazienti/${id}`)
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Consenso non salvato: riprova')
@@ -98,7 +128,7 @@ export function ConsentPage() {
         {(Object.keys(CHOICE_LABEL) as (keyof Choices)[]).map((k) => (
           <label key={k} className="checkbox">
             <input type="checkbox" checked={choices[k]} disabled={k === 'cura'}
-              onChange={(e) => setChoices({ ...choices, [k]: e.target.checked } as Choices)} />
+              onChange={(e) => setEdited({ ...choices, [k]: e.target.checked } as Choices)} />
             {CHOICE_LABEL[k]}
           </label>
         ))}
@@ -130,24 +160,28 @@ export function ConsentPage() {
               <span className="small">
                 {formatDate(c.date)} · {c.signerName}
                 {c.revokedAt ? ` · revocato il ${formatDate(c.revokedAt.slice(0, 10))}` : ''}
-                {!c.choices.condivisione ? ' · no condivisione' : ''}
+                {refusedPurposes({ ...c, revokedAt: undefined }) && ` · ${refusedPurposes({ ...c, revokedAt: undefined })}`}
               </span>
               <span className="row" style={{ gap: 4 }}>
                 <button className="btn btn-ghost small" aria-label="PDF del consenso" onClick={() =>
                   deliverPdf(buildConsentPdf(c, fullName(patient)), `Consenso-${c.date}.pdf`, 'Consenso privacy')}>
                   <Icon name="pdf" size={18} />
                 </button>
-                {!c.revokedAt && (
-                  <button className="btn btn-ghost small" onClick={async () => {
-                    if (!confirm('Il paziente revoca questo consenso?')) return
-                    await store.consents.save({ ...c, revokedAt: new Date().toISOString() })
-                    toast('Consenso revocato')
-                  }}>Revoca</button>
-                )}
+                {c.id === current?.id && <button className="btn btn-ghost small" onClick={() => setRevoking(c)}>Revoca</button>}
               </span>
             </div>
           ))}
         </section>
+      )}
+
+      {revoking && (
+        <Sheet title="Cosa revoca il paziente?" onClose={() => !busy && setRevoking(undefined)}>
+          <p className="small soft">Ogni consenso è separato: gli altri restano validi. I link già mandati e non più permessi vengono chiusi.</p>
+          {CONSENT_PURPOSES.filter((p) => consentState([revoking], p) === 'dato').map((p) => (
+            <button key={p} type="button" className="btn btn-block" disabled={busy} onClick={() => revoke(p)}>{CHOICE_LABEL[p]}</button>
+          ))}
+          <button type="button" className="btn btn-danger btn-block" disabled={busy} onClick={() => revoke('tutto')}>Tutto il consenso</button>
+        </Sheet>
       )}
     </main>
   )

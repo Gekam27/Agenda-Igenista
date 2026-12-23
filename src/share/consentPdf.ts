@@ -1,4 +1,4 @@
-import type { Consent } from '../data/types'
+import { CONSENT_PURPOSES, type Consent } from '../data/types'
 import { formatDate } from '../domain/dates'
 import { CHOICE_LABEL } from '../domain/informativa'
 import { PdfDoc } from './pdf'
@@ -22,6 +22,10 @@ export function buildConsentPdf(c: Consent, patientName: string): Uint8Array<Arr
     doc.y += h + 8
   }
   if (c.revokedAt) doc.paragraph(`Revocato il ${formatDate(c.revokedAt.slice(0, 10))}.`, { size: 10, bold: true, color: [0.7, 0.13, 0.13] })
+  for (const p of CONSENT_PURPOSES) {
+    const at = c.revoked?.[p]
+    if (at && c.choices[p]) doc.paragraph(`Revocato il ${formatDate(at.slice(0, 10))}: ${CHOICE_LABEL[p]}.`, { size: 10, bold: true, color: [0.7, 0.13, 0.13] })
+  }
   doc.footer = (p, t) => `Versione informativa ${c.textVersion} · pagina ${p} di ${t}`
   return doc.build({ title: `Consenso ${patientName}` })
 }

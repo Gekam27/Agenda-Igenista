@@ -20,6 +20,7 @@ import { Recap } from './pages/Recap'
 import { Recalls } from './pages/Recalls'
 import { Settings } from './pages/Settings'
 import { SharedCardPage } from './pages/SharedCard'
+import { startConsentGuard } from './share/consentGuard'
 import { LINK_ROUTE } from './share/link'
 import { SharePatient } from './pages/SharePatient'
 import { StudioForm, StudioList, TreatmentList } from './pages/Studios'
@@ -119,6 +120,7 @@ function Gate() {
 export default function App() {
   useEffect(() => {
     startNotificationLoop()
+    startConsentGuard()
     startAutoSync()
   }, [])
   return (
