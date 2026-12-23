@@ -5,6 +5,7 @@
 //   node supabase/pipeline/migrazioni.mjs controlla [--base <ref>]   solo i file
 //   node supabase/pipeline/migrazioni.mjs prova [--base <ref>]       su un database temporaneo
 //   node supabase/pipeline/migrazioni.mjs avvia                      solo il database temporaneo
+//   node supabase/pipeline/migrazioni.mjs ambiente                   l'ambiente GitHub è protetto?
 //   node supabase/pipeline/migrazioni.mjs stato                      legge il database vero
 //   node supabase/pipeline/migrazioni.mjs riconcilia [--registra]    storico ← effetti verificati
 //   node supabase/pipeline/migrazioni.mjs applica [--solo-prova]     applica le mancanti
@@ -16,17 +17,19 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { avvisi, candidate, chiaviDiverse, classifica, conteggiCalati, connessione, controllaFile, controlloPrima, differenze, distruttiva, estranei, numero, piano, ripulisci, stessaLista, toccaDati, varianti } from './logica.mjs'
+import { ambienteProtetto, avvisi, candidate, chiaviDiverse, classifica, connessione, controllaFile, controlloPrima, controlloStato, distruttiva, errorePubblico, numero, piano, righeCalate, ripulisci, stessaLista, varianti } from './logica.mjs'
 
 const QUI = dirname(fileURLToPath(import.meta.url))
 const RADICE = join(QUI, '../..')
 const MIGRAZIONI = process.env.CARTELLA_MIGRAZIONI ?? join(RADICE, 'supabase/migrations') // la cambia solo il collaudo
+const VERIFICHE = process.env.CARTELLA_VERIFICHE ?? join(QUI, 'verifiche') // come sopra
 const CONFIG = JSON.parse(readFileSync(process.env.CONFIG_PIPELINE ?? join(QUI, 'config.json'), 'utf8'))
 const CA = join(QUI, 'supabase-ca-2021.crt')
 const PORTA = Number(process.env.DB_TEMPORANEO_PORTA ?? 55322)
 const TEMP = { host: '127.0.0.1', porta: String(PORTA), utente: 'postgres', db: 'postgres', password: 'postgres', tls: false, temporaneo: true }
 const LAVORO = mkdtempSync(join(tmpdir(), 'migrazioni-'))
 const segreti = []
+CONFIG.facoltative ??= {}
 let conn // connessione al database da aggiornare
 
 class Blocco extends Error {}
@@ -42,6 +45,13 @@ function di(riga = '') {
 function mostraDiff(diff, max = 60) {
   for (const d of diff.slice(0, max)) di(`- \`${d.chiave}\`: ${d.tipo}`)
   if (diff.length > max) di(`- … e altre ${diff.length - max}`)
+}
+
+// Avviso ben visibile che non ferma: anche come annotazione dell'esecuzione su GitHub.
+function attenzione(testo, diff = []) {
+  di(`\n**ATTENZIONE: ${testo}**`)
+  mostraDiff(diff)
+  if (process.env.GITHUB_ACTIONS) console.log(`::warning::${ripulisci(testo, segreti).replace(/[%\r\n]/g, ' ')}`)
 }
 
 // ---------- Programmi esterni: mai una shell, mai la password negli argomenti ----------
@@ -69,8 +79,9 @@ const ambientePg = (c) => ({
   PGAPPNAME: 'migrazioni', ...(c.tls ? { PGSSLMODE: 'verify-full', PGSSLROOTCERT: CA } : { PGSSLMODE: 'disable' }),
 })
 async function psql(c, sql, { args = [], secondi = 60 } = {}) {
-  const r = await esegui('psql', ['-XqtA', '-v', 'ON_ERROR_STOP=1', ...args], { env: ambientePg(c), input: sql, secondi })
-  if (r.codice) blocca(`psql: ${r.err.trim().split('\n').filter((x) => !/^(DETAIL|CONTEXT):/.test(x)).join(' ').slice(0, 600) || `codice ${r.codice}`}`)
+  // Dal database vero solo il codice dell'errore: il testo può contenere dati (log pubblici).
+  const r = await esegui('psql', ['-XqtA', '-v', 'ON_ERROR_STOP=1', ...(c.temporaneo ? [] : ['-v', 'VERBOSITY=sqlstate']), ...args], { env: ambientePg(c), input: sql, secondi })
+  if (r.codice) blocca(`psql: ${ripulisci(r.err.trim().split('\n').filter((x) => !/^(DETAIL|CONTEXT):/.test(x)).join(' '), segreti).slice(0, 600) || `codice ${r.codice}`}`)
   return r.out.trim()
 }
 // Sola lettura imposta dal server alla sessione (i parametri di avvio il pooler può ignorarli).
@@ -79,6 +90,7 @@ const leggi = (c, sql) => psql(c, `set default_transaction_read_only = on; set s
 // Limiti scritti in testa alla COPIA del file data alla CLI: il pooler di Supabase ignora in
 // silenzio quelli messi nella connessione. "set local" vale solo per quella migrazione.
 const LIMITI = "set local lock_timeout = '10s';\nset local statement_timeout = '120s';\n"
+const PREMESSE = 2 // istruzioni in LIMITI
 const urlCli = (c) => {
   const q = new URLSearchParams({ application_name: 'migrazioni', connect_timeout: '15', ...(c.tls ? { sslmode: 'verify-full', sslrootcert: CA } : { sslmode: 'disable' }) })
   return `postgresql://${encodeURIComponent(c.utente)}@${c.host}:${c.porta}/${c.db}?${q}`
@@ -89,15 +101,21 @@ async function cli(c, cartella, args, secondi = 300) {
     { env: { PGPASSWORD: c.password }, cwd: cartella, secondi })
   let json
   try { json = JSON.parse(r.out.trim().split('\n').at(-1)) } catch { /* sotto */ }
-  if (r.codice || !json || json.error)
-    return { errore: (json?.error?.message ?? (r.err.trim().split('\n').at(-1) || `codice ${r.codice}`)).slice(0, 1200) }
+  if (r.codice || !json || json.error) {
+    const testo = json?.error?.message ?? (r.err.trim().split('\n').at(-1) || `codice ${r.codice}`)
+    const daSql = json?.error?.code === 'DbPushApplyError' || (/SQLSTATE/.test(testo) && json?.error?.code !== 'DbConnectError')
+    if (c.temporaneo || !daSql) return { errore: ripulisci(testo, segreti).slice(0, 1200) }
+    const file = r.err.match(/Applying migration (\S+\.sql)/g)?.at(-1)?.split(' ').at(-1)
+    return { errore: `${file ? `${file} · ` : ''}${errorePubblico(testo, PREMESSE)}. Il testo completo non si mostra perché può contenere dati e i log sono pubblici: docs/database/PIPELINE.md, "Una migrazione fallisce"` }
+  }
   return json
 }
 
 // ---------- File delle migrazioni ----------
 const elenco = () => readdirSync(MIGRAZIONI).filter((f) => f.endsWith('.sql')).sort()
 const contenuto = (f) => readFileSync(join(MIGRAZIONI, f), 'utf8')
-const verifiche = () => (existsSync(join(QUI, 'verifiche')) ? readdirSync(join(QUI, 'verifiche')).filter((f) => /^\d{4}\.sql$/.test(f)).map(numero) : [])
+const verifiche = () => Object.fromEntries(existsSync(VERIFICHE)
+  ? readdirSync(VERIFICHE).filter((f) => /^\d{4}\.sql$/.test(f)).map((f) => [numero(f), readFileSync(join(VERIFICHE, f), 'utf8')]) : [])
 let cartelle = 0
 // Cartella di lavoro per la CLI con SOLO i file dati (le rinviate non ci sono).
 function cartellaCli(file, intestazione = '') {
@@ -151,7 +169,11 @@ async function avviaTemporaneo() {
 // Ricomincia da vuoto; estensioni = quelle attive nel reale ma non create da una migrazione registrata.
 async function azzera(modello, estensioni = []) {
   await admin(`drop database if exists postgres with (force); create database postgres template vergine_${modello} owner postgres;`)
-  for (const e of estensioni) await psql(TEMP, `create extension if not exists "${e.replaceAll('"', '')}" cascade;`)
+  for (const [nome, schema] of estensioni) {
+    const crea = (dove) => psql(TEMP, `create extension if not exists "${nome}"${dove} cascade;`)
+    // Se qui non è disponibile la si ignora: conta solo quando una migrazione la usa.
+    await crea(` with schema "${schema}"`).catch(() => crea('')).catch(() => {})
+  }
 }
 async function spingi(c, file, { includeAll = false, prova = false } = {}) {
   const r = await cli(c, cartellaCli(file, LIMITI), ['db', 'push', '--skip-vault', ...(includeAll ? ['--include-all'] : []), ...(prova ? ['--dry-run'] : [])])
@@ -202,13 +224,22 @@ const conteggi = async (c) => JSON.parse(await leggi(c, `select coalesce(json_ob
   from pg_class c join pg_namespace s on s.oid = c.relnamespace where s.nspname = 'public' and c.relkind in ('r', 'p')) x`))
 async function verificheFallite(c, file) {
   const out = []
-  for (const n of file.map(numero).filter((x) => verifiche().includes(x))) {
-    const r = await leggi(c, readFileSync(join(QUI, 'verifiche', `${n}.sql`), 'utf8'))
+  const tutte = verifiche()
+  for (const n of file.map(numero).filter((x) => x in tutte)) {
+    const r = await leggi(c, tutte[n])
     out.push(...r.split('\n').filter(Boolean).map((x) => `${n}: ${x.slice(0, 200)}`))
   }
   return out
 }
-const estensioniDi = (imp) => Object.keys(imp).filter((k) => k.startsWith('estensione:')).map((k) => k.slice('estensione:'.length))
+// Segno lasciato dalla pipeline (commento sulla tabella dello storico): fin dove le verifiche dopo
+// l'applicazione sono riuscite, e l'eventuale anomalia che una persona deve ancora guardare.
+// Senza, rilanciare un'esecuzione fallita dopo il commit sembrerebbe tutto a posto.
+async function leggiSegno(c) {
+  const t = await leggi(c, "select obj_description(to_regclass('supabase_migrations.schema_migrations'), 'pg_class')")
+  try { return { verificate: [], ...JSON.parse(t) } } catch { return { verificate: [] } }
+}
+const scriviSegno = (c, file, anomalia) => psql(c, `set lock_timeout = '10s';
+  comment on table supabase_migrations.schema_migrations is '${JSON.stringify({ verificate: file.map(numero).sort(), anomalia }).replaceAll("'", "''")}';`)
 
 // Aspetta che nessun'altra sessione dello stesso utente abbia una transazione aperta.
 async function attendiQuiete(c) {
@@ -245,7 +276,7 @@ function apriTarget() {
   try {
     conn = connessione(process.env, /^VITE_SUPABASE_URL=https:\/\/([a-z]+)\.supabase\.co/m.exec(app)?.[1])
   } catch (e) { blocca(e.message) }
-  if (conn.tls && (process.env.CARTELLA_MIGRAZIONI || process.env.CONFIG_PIPELINE)) blocca('CARTELLA_MIGRAZIONI e CONFIG_PIPELINE valgono solo nel collaudo')
+  if (conn.tls && (process.env.CARTELLA_MIGRAZIONI || process.env.CARTELLA_VERIFICHE || process.env.CONFIG_PIPELINE)) blocca('CARTELLA_MIGRAZIONI, CARTELLA_VERIFICHE e CONFIG_PIPELINE valgono solo nel collaudo')
   segreti.push(...(conn.tls || conn.password !== 'postgres' ? varianti(conn.password) : []))
   if (process.env.GITHUB_ACTIONS) for (const s of segreti) console.log(`::add-mask::${s.replaceAll('%', '%25')}`)
   delete process.env.SUPABASE_DB_PASSWORD
@@ -278,7 +309,7 @@ async function controlla(opz) {
 // Una migrazione arrivata dopo una con numero più alto deve dare lo stesso risultato dell'ordine
 // giusto: se no potrebbe rimettere una versione vecchia di una funzione o di un permesso.
 function stessoRisultato(fuoriOrdine, inOrdine) {
-  const diverse = chiaviDiverse(fuoriOrdine, inOrdine)
+  const diverse = chiaviDiverse(fuoriOrdine, inOrdine).filter((k) => !(k in CONFIG.facoltative))
   if (diverse.length) blocca('applicata fuori ordine dà un risultato diverso dall’ordine dei numeri: rinumerala', diverse.map((chiave) => ({ chiave, tipo: 'diverso' })))
 }
 
@@ -294,10 +325,21 @@ async function prova(opz) {
     if (guasti.length) blocca(`verifiche dei dati non superate (${m})`, guasti.map((g) => ({ chiave: g, tipo: 'fallita' })))
     // Rieseguire i file non deve cambiare niente (serve se una connessione cade a metà).
     for (const f of attive) await psql(TEMP, contenuto(f), { args: ['-1'] })
+    const spente = Object.keys(prima).filter((k) => k.startsWith('rls:public.') && prima[k].startsWith('SPENTA'))
+    if (spente.length) blocca(`tabelle pubbliche senza RLS (${m}): chiunque potrebbe leggerle`, spente.map((chiave) => ({ chiave, tipo: 'spenta' })))
     const diverse = chiaviDiverse(prima, await impronta(TEMP))
     if (diverse.length) blocca(`rieseguire le migrazioni (${m}) cambia il database`, diverse.map((chiave) => ({ chiave, tipo: 'cambia' })))
     di(`Permessi predefiniti "${m}": catena intera, seconda esecuzione vuota e riesecuzione senza effetti: ok.`)
   }
+  // Una migrazione nuova senza effetti visibili non si potrebbe mai verificare in produzione.
+  let ultimo = await vergine('nuovi')
+  const mute = []
+  await costruisci('nuovi', attive.map((f) => [f]), { conPsql: true, dopoOgni: async ([f]) => {
+    const ora = await impronta(TEMP)
+    if (numero(f) >= CONFIG.primaControllata && !chiaviDiverse(ultimo, ora).length && !(numero(f) in verifiche())) mute.push(f)
+    ultimo = ora
+  } })
+  if (mute.length) blocca('migrazioni senza alcun effetto visibile: serve una verifica in supabase/pipeline/verifiche', mute.map((chiave) => ({ chiave, tipo: 'nessun effetto' })))
   if (attive.length < tutte.length) {
     await costruisci('nuovi', [tutte])
     di(`Catena con anche le rinviate (${tutte.filter((f) => !attive.includes(f)).map(numero).join(', ')}): ok.`)
@@ -316,7 +358,8 @@ async function prova(opz) {
           righe = await conteggi(TEMP)
         },
       })
-      const calate = conteggiCalati(righe, await conteggi(TEMP), CONFIG.tabelleSenzaConteggio)
+      const { gravi, lievi } = righeCalate(righe, await conteggi(TEMP), [])
+      const calate = [...gravi, ...lievi]
       if (calate.length && !nuove.some((f) => distruttiva(contenuto(f)))) blocca(`l'aggiornamento (${m}) perde righe in: ${calate.join(', ')}`)
       const guasti = await verificheFallite(TEMP, attive)
       if (guasti.length) blocca(`verifiche dei dati non superate dopo l'aggiornamento (${m})`, guasti.map((g) => ({ chiave: g, tipo: 'fallita' })))
@@ -334,7 +377,7 @@ async function modelloCorrispondente(H, P, reale, estensioni) {
     let attesoH
     const attesoHP = await costruisci(m, [H, P], { estensioni, dopoOgni: async (g) => { if (H.length && g === H) attesoH = await impronta(TEMP) } })
     attesoH ??= estensioni.length ? await costruisci(m, [], { estensioni }) : v
-    esiti.push({ modello: m, vergine: v, attesoH, attesoHP, ...controlloPrima({ vergine: v, attesoH, attesoHP, reale }) })
+    esiti.push({ modello: m, vergine: v, attesoH, attesoHP, ...controlloPrima({ vergine: v, attesoH, attesoHP, reale, facoltative: CONFIG.facoltative }) })
   }
   return esiti
 }
@@ -345,19 +388,45 @@ async function scegli(esiti) {
   const oggi = await modelloPredefinito(conn)
   return buoni.find((e) => e.modello === oggi) ?? buoni[0]
 }
-// Estensioni attive nel reale che arrivano solo da migrazioni rinviate e non registrate.
-async function estensioniEsterne(reale, H) {
+// Estensioni attive nel reale che nessuna di queste migrazioni crea (accese dalla dashboard, o da
+// una rinviata non registrata): vanno accese anche nel database di confronto.
+async function estensioniEsterne(reale, file) {
   const v = await vergine('nuovi')
-  const rinviate = elenco().filter((f) => numero(f) in CONFIG.rinviate && !H.includes(f))
-  const sql = rinviate.map(contenuto).join('\n')
-  return estensioniDi(reale).filter((e) => !(`estensione:${e}` in v) && new RegExp(`create extension if not exists "?${e}\\b`).test(sql))
+  const sql = file.map(contenuto).join('\n')
+  return Object.entries(reale).filter(([k]) => k.startsWith('estensione:') && !(k in v)).map(([k, schema]) => [k.slice('estensione:'.length), schema])
+    .filter(([e]) => /^[\w-]+$/.test(e) && !new RegExp(`create extension (if not exists )?"?${e}\\b`, 'i').test(sql))
+}
+function mostraAvvisi(e, reale) {
+  if (e.facoltative?.length) {
+    attenzione('differenze che non bloccano (oggetti facoltativi mancanti, estensioni accese a mano)', e.facoltative)
+    for (const d of e.facoltative) if (CONFIG.facoltative[d.chiave]) di(`  ${d.chiave}: ${CONFIG.facoltative[d.chiave]}`)
+  }
+  const lista = avvisi(e.vergine, reale, e.toccate)
+  if (lista.length) attenzione('oggetti o permessi che nessuna migrazione ha creato (non bloccano, ma vanno guardati)', lista)
 }
 
-function mostraAvvisi(v, reale, toccate) {
-  const lista = avvisi(v, reale, toccate)
-  if (!lista.length) return
-  di('Avviso, da guardare: oggetti o permessi in "public" che nessuna migrazione ha creato (non bloccano):')
-  mostraDiff(lista)
+// Un lavoro che nomina un ambiente inesistente lo creerebbe senza protezioni: si controlla prima.
+async function ambiente() {
+  const api = async (percorso) => {
+    const r = await fetch(`${process.env.GITHUB_API_URL ?? 'https://api.github.com'}/repos/${process.env.GITHUB_REPOSITORY}/environments/produzione${percorso}`,
+      { headers: { authorization: `Bearer ${process.env.GH_TOKEN}`, accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(20000) })
+    if (r.status === 404) blocca('l’ambiente GitHub "produzione" non esiste: va creato e limitato al ramo main')
+    if (!r.ok) blocca(`impossibile leggere l’ambiente GitHub "produzione" (HTTP ${r.status})`)
+    return r.json()
+  }
+  const a = await api('')
+  const guaio = ambienteProtetto(a, a.deployment_branch_policy?.custom_branch_policies ? await api('/deployment-branch-policies') : null)
+  if (guaio) blocca(`ambiente GitHub "produzione": ${guaio}`)
+  di('Ambiente GitHub "produzione": accetta solo il ramo main.')
+}
+
+// Un'anomalia lasciata dall'ultima esecuzione e i dati di ciò che è già applicato.
+async function verificheDiPrima(H) {
+  const segno = await leggiSegno(conn)
+  if (segno.anomalia) blocca(`l'ultima esecuzione ha lasciato un'anomalia da guardare: ${segno.anomalia}. Dopo averla controllata, "riconcilia-registra" la chiude`)
+  const fallite = await verificheFallite(conn, H)
+  if (fallite.length) blocca('verifiche dei dati non superate', fallite.map((chiave) => ({ chiave, tipo: 'fallita' })))
+  return segno
 }
 
 async function stato() {
@@ -375,7 +444,8 @@ async function stato() {
   const esiti = await modelloCorrispondente(p.H, p.P, reale, await estensioniEsterne(reale, p.H))
   const buono = await scegli(esiti)
   if (!buono) blocca(meno(esiti).blocco, meno(esiti).diff)
-  mostraAvvisi(buono.vergine, reale, new Set(chiaviDiverse(buono.vergine, buono.attesoHP)))
+  await verificheDiPrima(p.H)
+  mostraAvvisi(buono, reale)
   di(`Il database è esattamente quello previsto dallo storico (permessi "${buono.modello}").`)
 }
 
@@ -385,7 +455,7 @@ async function riconcilia(opz) {
   const reale = await impronta(conn)
   await avviaTemporaneo()
   const rinviata = (f) => numero(f) in CONFIG.rinviate
-  const provabile = (f) => verifiche().includes(numero(f)) || !controllaDati(f)
+  const provabile = (f) => CONFIG.senzaEffettoProprio.includes(numero(f)) || numero(f) in verifiche()
   const esiti = []
   for (const m of MODELLI) {
     const v = await vergine(m)
@@ -394,37 +464,48 @@ async function riconcilia(opz) {
       const passi = []
       let prima = estensioni.length ? await costruisci(m, [], { estensioni }) : v
       await costruisci(m, file.map((f) => [f]), { estensioni, conPsql: true, dopoOgni: async ([f]) => { const dopo = await impronta(TEMP); passi.push({ file: f, prima, dopo }); prima = dopo } })
-      return classifica(passi, reale)
+      return classifica(passi, reale, CONFIG.facoltative)
     }
     // Prima le rinviate (pg_cron cambia anche l'effetto di altre migrazioni), poi tutte le altre.
     const presenti = elenco().some(rinviata) ? (await catena(elenco())).filter((c) => rinviata(c.file) && c.stato === 'presente').map((c) => c.file) : []
-    const estensioni = await estensioniEsterne(reale, presenti)
-    const classi = await catena(elenco().filter((f) => !rinviata(f) || presenti.includes(f)), estensioni)
+    const attive = elenco().filter((f) => !rinviata(f) || presenti.includes(f))
+    const estensioni = await estensioniEsterne(reale, attive)
+    const classi = await catena(attive, estensioni)
     const { V, nonProvate } = candidate(classi, provabile)
-    const e = { modello: m, V, classi, nonProvate }
+    const e = { modello: m, V, classi, nonProvate, vergine: v, presenti: classi.filter((c) => c.stato === 'presente').length }
     try {
       const atteso = await costruisci(m, [V], { estensioni })
       // Le chiavi delle migrazioni non provate devono essere come se non fossero mai passate.
       const altre = classi.length > V.length ? chiaviDiverse(atteso, await costruisci(m, [V, classi.map((c) => c.file).filter((f) => !V.includes(f))], { estensioni })) : []
-      const toccate = new Set([...chiaviDiverse(v, atteso), ...altre])
-      Object.assign(e, { vergine: v, toccate })
-      e.diff = [...differenze(atteso, reale, toccate), ...estranei(v, reale, toccate).map((chiave) => ({ chiave, tipo: 'estraneo' }))]
+      Object.assign(e, controlloStato({ vergine: v, atteso, reale, facoltative: CONFIG.facoltative, altre }))
     } catch (x) {
       if (!(x instanceof Blocco)) throw x
-      e.diff = [{ chiave: x.message, tipo: 'ricostruzione non riuscita' }]
+      Object.assign(e, { rotta: true, diff: [{ chiave: x.message, tipo: 'ricostruzione non riuscita' }] })
     }
     esiti.push(e)
   }
   const buoni = esiti.filter((e) => !e.diff.length && e.V.length)
   if (buoni.length === 2 && !stessaLista(buoni[0].V, buoni[1].V)) blocca('due ricostruzioni diverse combaciano: serve una verifica a mano')
-  const e = buoni[0] ?? meno(esiti)
-  const frase = { presente: 'verificata', superata: 'superata da migrazioni successive verificate', vuota: 'nessun effetto proprio', parziale: 'PARZIALE', assente: 'non presente' }
+  // Nessuna combacia: si mostra la più vicina, mai prima una ricostruzione nemmeno riuscita.
+  const oggi = await modelloPredefinito(conn)
+  const distanza = (x) => [x.rotta ? 1 : 0, -x.presenti, x.modello === oggi ? 0 : 1, x.diff.length]
+  const piuVicina = (a, b) => distanza(a).map((n, i) => n - distanza(b)[i]).find((n) => n) ?? 0
+  const e = (buoni.length ? buoni : esiti).toSorted(piuVicina)[0]
+  const frase = { presente: 'verificata', superata: 'superata da migrazioni successive verificate', vuota: 'nessun effetto visibile', parziale: 'PARZIALE', assente: 'non presente' }
   di(`| Migrazione | Effetti nel database |\n| --- | --- |`)
   for (const c of e.classi) di(`| ${c.file} | ${frase[c.stato]}${c.mancanti.length && c.stato === 'parziale' ? ` (mancano ${c.mancanti.length})` : ''} |`)
   for (const f of elenco().filter((x) => rinviata(x) && !e.classi.some((c) => c.file === x))) di(`| ${f} | rinviata, non presente |`)
   di()
+  // Con una migrazione a metà il confronto finale mostrerebbe anche tutto ciò che ne dipende.
+  const parziali = e.classi.filter((c) => c.stato === 'parziale')
+  if (!buoni.length && parziali.length) {
+    const loro = new Set(parziali.flatMap((c) => c.delta))
+    blocca(`${parziali.map((c) => numero(c.file)).join(', ')}: presente solo in parte, niente è stato registrato`, [
+      ...parziali.flatMap((c) => c.mancanti.map((k) => ({ chiave: `${numero(c.file)} › ${k}`, tipo: k in reale ? 'diverso' : 'manca' }))),
+      ...(e.rotta ? [] : e.diff.filter((d) => !loro.has(d.chiave)))])
+  }
   if (!buoni.length) blocca(e.V.length ? 'il database non coincide con nessuna ricostruzione: niente è stato registrato' : 'nessuna migrazione risulta applicata: niente da registrare', e.diff)
-  mostraAvvisi(e.vergine, reale, e.toccate)
+  mostraAvvisi(e, reale)
   const fallite = await verificheFallite(conn, e.V)
   if (fallite.length) blocca('verifiche dei dati non superate: niente è stato registrato', fallite.map((chiave) => ({ chiave, tipo: 'fallita' })))
   const registrati = H0.map((h) => h.version)
@@ -432,18 +513,22 @@ async function riconcilia(opz) {
   const daRegistrare = e.V.map(numero).filter((x) => !registrati.includes(x))
   di(`Verificate confrontando ${Object.keys(reale).length} proprietà del database (permessi "${e.modello}").`)
   di(`Da applicare in seguito: ${e.nonProvate.map((c) => c.file).join(', ') || 'nessuna'}`)
-  if (!daRegistrare.length) return di('Lo storico è già allineato.')
+  const segno = await leggiSegno(conn)
+  if (segno.anomalia) di(`Anomalia segnalata dall'ultima esecuzione: ${segno.anomalia}`)
+  if (!daRegistrare.length) {
+    if (opz.registra) await scriviSegno(conn, e.V)
+    return di(`Lo storico è già allineato.${opz.registra ? ' Segnato come verificato.' : ''}`)
+  }
   if (!opz.registra) return di(`**Prova: niente è stato scritto.** Da registrare nello storico: ${daRegistrare.join(', ')}`)
-  const prima = await conteggi(conn)
   const r = await cli(conn, cartellaCli(e.V), ['migration', 'repair', ...daRegistrare, '--status', 'applied'])
   if (r.errore) di(`Errore dalla CLI: ${r.errore}`)
   const ora = (await storico(conn)).map((h) => h.version)
   if (r.errore || !stessaLista(ora, e.V.map(numero))) blocca(`registrazione non riuscita; nello storico ora: ${ora.join(', ') || 'niente'}`)
   const cambiate = chiaviDiverse(reale, await impronta(conn))
-  if (cambiate.length || conteggiCalati(prima, await conteggi(conn), CONFIG.tabelleSenzaConteggio).length) blocca('durante la registrazione il database è cambiato', cambiate.map((chiave) => ({ chiave, tipo: 'cambiata' })))
+  if (cambiate.length) blocca('durante la registrazione il database è cambiato', cambiate.map((chiave) => ({ chiave, tipo: 'cambiata' })))
+  await scriviSegno(conn, e.V)
   di(`**Registrate nello storico: ${daRegistrare.join(', ')}.** Tabelle e dati non toccati.`)
 }
-const controllaDati = (f) => toccaDati(contenuto(f))
 
 async function applica(opz) {
   await lucchetto(conn)
@@ -451,20 +536,26 @@ async function applica(opz) {
   const p = piano({ file: elenco(), storico: H0, tabelleEsistono: await tabelleEsistono(conn), config: CONFIG })
   if (p.blocco) blocca(p.blocco)
   if (p.rinviate.length) di(`Rinviate (config.json): ${p.rinviate.join(', ')}`)
-  if (!p.P.length && !p.daVerificare) return di('Il database è già aggiornato: niente da applicare.')
   if (p.P.length) di(`Da applicare, in quest'ordine: ${p.P.join(', ')}${p.includeAll ? ' (fuori ordine, dichiarato)' : ''}`)
+  // Il confronto completo si fa sempre, anche senza niente da applicare: un'esecuzione fallita
+  // dopo il commit deve restare rossa quando la si rilancia.
+  const segno = await verificheDiPrima(p.H)
   await avviaTemporaneo()
   const reale = await impronta(conn)
   const estensioni = await estensioniEsterne(reale, p.H)
-  const e = await scegli(await (async () => {
-    const esiti = await modelloCorrispondente(p.H, p.P, reale, estensioni)
-    if (esiti.every((x) => x.blocco)) blocca(meno(esiti).blocco, meno(esiti).diff)
-    return esiti
-  })())
-  if (!p.P.length) return di('Il database è già aggiornato, confrontato per intero: niente da applicare.')
+  const esiti = await modelloCorrispondente(p.H, p.P, reale, estensioni)
+  const e = await scegli(esiti) ?? meno(esiti)
+  const daVerificare = p.H.map(numero).filter((n) => !segno.verificate.includes(n) || n in CONFIG.maiApplicate)
+  if (e.blocco && !p.P.length && !daVerificare.length)
+    return attenzione(`${e.blocco}. Le migrazioni erano state applicate bene e non ce ne sono altre, quindi l'app si può pubblicare; ma la prossima migrazione si fermerà`, e.diff)
+  if (e.blocco) blocca(p.P.length ? e.blocco : `il database non è quello previsto dalle migrazioni già applicate (mai verificate: ${daVerificare.join(', ')})`, e.diff)
+  mostraAvvisi(e, reale)
+  if (!p.P.length) {
+    if (daVerificare.length && !opz['solo-prova']) await scriviSegno(conn, p.H)
+    return di('Il database è già aggiornato, confrontato per intero: niente da applicare.')
+  }
   const oggi = await modelloPredefinito(conn)
   if (oggi !== e.modello) blocca(`i permessi predefiniti del database sono "${oggi}", le tabelle esistenti seguono "${e.modello}": serve una decisione (docs/database/PIPELINE.md)`)
-  mostraAvvisi(e.vergine, reale, new Set(chiaviDiverse(e.vergine, e.attesoHP)))
   di(`Prova sul database temporaneo superata (permessi "${e.modello}"); il database vero è quello previsto.`)
   if (p.includeAll) stessoRisultato(e.attesoHP, await costruisci(e.modello, [[...p.H, ...p.P].sort()], { estensioni }))
   const cambi = chiaviDiverse(e.attesoH, e.attesoHP)
@@ -492,18 +583,23 @@ async function applica(opz) {
   }
   if (!stessaLista(ora, tutte.map(numero))) blocca(`lo storico non è quello atteso: ${ora.join(', ')}`)
   const dopo = await impronta(conn)
-  const toccate = new Set([...chiaviDiverse(e.vergine, e.attesoHP), ...cambi])
-  const diff = [...differenze(e.attesoHP, dopo, toccate), ...estranei(e.vergine, dopo, toccate).map((chiave) => ({ chiave, tipo: 'estraneo' }))]
-  if (diff.length) blocca('dopo l’applicazione il database non è quello previsto', diff)
+  const GIA = `Le migrazioni ${fatte.map(numero).join(', ')} sono GIÀ applicate e registrate`
+  const fine = controlloStato({ vergine: e.vergine, atteso: e.attesoHP, reale: dopo, facoltative: CONFIG.facoltative, altre: cambi })
+  if (fine.blocco) blocca(`dopo l’applicazione il database non è quello previsto. ${GIA}`, fine.diff)
   const fallite = await verificheFallite(conn, tutte)
-  if (fallite.length) blocca('verifiche dei dati non superate dopo l’applicazione', fallite.map((chiave) => ({ chiave, tipo: 'fallita' })))
-  const calate = conteggiCalati(prima, await conteggi(conn), CONFIG.tabelleSenzaConteggio)
-  if (calate.length && !p.P.some((f) => distruttiva(contenuto(f)))) blocca(`righe diminuite in: ${calate.join(', ')}`)
+  if (fallite.length) blocca(`verifiche dei dati non superate dopo l’applicazione. ${GIA}`, fallite.map((chiave) => ({ chiave, tipo: 'fallita' })))
+  const calate = righeCalate(prima, await conteggi(conn), CONFIG.tabelleSenzaConteggio)
+  if (calate.gravi.length && !p.P.some((f) => distruttiva(contenuto(f)))) {
+    await scriviSegno(conn, p.H, `righe diminuite in ${calate.gravi.join(', ')} durante la ${fatte.map(numero).join(', ')}`)
+    blocca(`righe diminuite in: ${calate.gravi.join(', ')}. ${GIA}`)
+  }
+  if (calate.gravi.length + calate.lievi.length) attenzione(`meno righe di prima in: ${[...calate.gravi, ...calate.lievi].join(', ')} (l'app è in uso: può essere normale)`)
+  await scriviSegno(conn, tutte)
   di(`**Applicate: ${fatte.join(', ')}.** Storico, struttura, permessi e dati verificati.`)
 }
 
 // ---------- Avvio ----------
-const COMANDI = { avvia: [], controlla: ['base'], prova: ['base'], stato: [], riconcilia: ['registra'], applica: ['solo-prova'] }
+const COMANDI = { avvia: [], ambiente: [], controlla: ['base'], prova: ['base'], stato: [], riconcilia: ['registra'], applica: ['solo-prova'] }
 async function main() {
   const [comando, ...resto] = process.argv.slice(2)
   if (!(comando in COMANDI)) blocca(`comando sconosciuto: usa ${Object.keys(COMANDI).join(', ')}`)
@@ -515,7 +611,7 @@ async function main() {
   }
   di(`## Database: ${[comando, ...Object.keys(opz).filter((k) => k !== 'base')].join(' ')}\n`)
   if (['stato', 'riconcilia', 'applica'].includes(comando)) apriTarget()
-  await { avvia: avviaTemporaneo, controlla, prova, stato, riconcilia, applica }[comando](opz)
+  await { avvia: avviaTemporaneo, ambiente, controlla, prova, stato, riconcilia, applica }[comando](opz)
 }
 let codice = 0
 try {

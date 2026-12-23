@@ -13,11 +13,14 @@ colonne, regole RLS, permessi, funzioni, trigger, bucket). La password sta solo 
 
 1. **PR**: il lavoro `migrazioni` di `ci.yml` controlla i file, li prova su un database temporaneo (da zero,
    una seconda volta, come aggiornamento di `main`) ed esegue il collaudo degli incidenti.
-2. **Merge su main**: `pages.yml` chiama `database.yml`, che ripete le prove senza segreti e poi applica.
+2. **Merge su main**: `pages.yml` prova e costruisce l'app; solo se riesce chiama `database.yml`, che controlla
+   che l'ambiente `produzione` accetti solo `main`, ripete le prove senza segreti e poi applica. Se intanto è arrivato
+   un push più nuovo, questa esecuzione si ferma senza toccare niente: ci pensa l'altra.
 3. **Prima di applicare**: storico coerente con i file, database vero uguale a quello previsto, permessi
    predefiniti giusti, dry-run che elenca *esattamente* le migrazioni previste.
 4. **Dopo**: storico, struttura e permessi uguali al previsto, verifiche sui dati (`supabase/pipeline/verifiche`),
-   nessuna riga persa.
+   nessuna tabella svuotata (qualche riga in meno è normale, l'app è in uso: solo un avviso). Se qualcosa non torna
+   resta rossa **anche rilanciandola**, finché non è a posto. Il confronto si rifà a ogni pubblicazione.
 5. Solo se tutto è andato bene si pubblica l'app.
 
 Il risultato si legge nel riepilogo dell'esecuzione (Actions › Database). Repository e log sono pubblici: si
@@ -47,17 +50,22 @@ Le prime migrazioni sono state eseguite a mano, quindi lo storico di Supabase pu
 
 1. `stato`: deve collegarsi e dire che serve la riconciliazione.
 2. `riconcilia-prova`: leggere la tabella. `verificata` = i suoi effetti ci sono tutti; `superata` = i suoi effetti
-   sono stati sostituiti da migrazioni successive verificate; `nessun effetto proprio` = non cambia niente rispetto
-   alle precedenti; `non presente` = da applicare; `PARZIALE` = serve una persona.
+   sono stati sostituiti da migrazioni successive verificate; `nessun effetto visibile` = non c'è niente da
+   controllare: si registra solo se è dichiarata in `config.json` › `senzaEffettoProprio` o ha una verifica scritta;
+   `non presente` = da applicare; `PARZIALE` = serve una persona.
 3. Se è bloccata, l'elenco dice che cosa non torna. Non si registra niente finché il database non coincide **per
    intero** con la ricostruzione. Di solito si rimedia con una migrazione nuova o completando quella rimasta a metà.
+   **Caso già previsto, 0012 parziale** (manca `stripe_events.processed_at`): è stata eseguita la sua prima versione.
+   Rimedio, una volta sola: rieseguire nel SQL Editor tutto il file `0012_revisione_sicurezza_piattaforma.sql`
+   (non toglie niente; segna come elaborati gli eventi Stripe in sospeso, oggi nessuno) e ripetere `riconcilia-prova`.
 4. `riconcilia-registra`, poi `applica-prova`, e solo dopo l'interruttore su `attive`.
 
 Se una migrazione viene ancora eseguita a mano, `applica` si ferma ("già presenti"): si rifà la riconciliazione.
 
 La **0006** è in `config.json` › `rinviate`, perché richiede i segreti nel Vault: non viene applicata da sola, ma se
 nel database c'è già viene riconosciuta e registrata. Per attivarla: togliere la voce e aggiungere `0006` a
-`fuoriOrdine`.
+`fuoriOrdine`. Va bene anche dopo la 0015: manca solo la pulizia automatica `poltrona-pulizia`, che è in
+`config.json` › `facoltative` (se manca è un avviso; se c'è deve essere quella giusta).
 
 ## Scrivere una migrazione nuova
 
@@ -65,7 +73,10 @@ nel database c'è già viene riconosciuta e registrata. Per attivarla: togliere 
 - Niente `begin`/`commit`: ogni file è già una transazione. Si deve poter rieseguire (`if not exists`, `or replace`).
 - Istruzioni distruttive (`drop table`, `drop column`, `delete`, cambio di tipo…) solo con la riga
   `-- DISTRUTTIVA: <motivo>`, e dopo una copia manuale (sotto).
-- Se tocca i dati serve `supabase/pipeline/verifiche/NNNN.sql`: solo letture, una riga per ogni controllo fallito.
+- Ciò che riduce la protezione (spegnere la RLS, permessi ad `anon` su tabelle, togliere una regola senza rifarla)
+  solo con la riga `-- SICUREZZA: <motivo>`. Ogni tabella in `public` deve avere la RLS accesa.
+- Se tocca i dati serve `supabase/pipeline/verifiche/NNNN.sql`: solo letture, una riga per ogni controllo fallito,
+  con conteggi e mai valori. Lo stesso se la migrazione non lascia effetti visibili nella struttura.
 - L'app in uso sui telefoni può essere più vecchia del database: prima si aggiunge, e si toglie solo quando nessuna
   versione usa più il vecchio.
 - `config.json`: `numeriRiservati` = numeri promessi a un'altra PR; `fuoriOrdine` = migrazioni che possono arrivare
@@ -82,12 +93,19 @@ corregge con una PR che aggiunge il suo numero a `config.json` › `maiApplicate
 modifiche a un file già su main). Se in realtà era passata, `applica` se ne accorge e si blocca. Quando è
 applicata, togliere la voce.
 
+*Per capire l'errore.* Il log mostra solo codice, file e numero dell'istruzione: il testo di Postgres può contenere
+il contenuto di una riga e i log sono pubblici. Il testo completo si vede in due modi: `node migrazioni.mjs prova`
+sul proprio computer (se l'errore non dipende dai dati), oppure nella dashboard di Supabase, Logs › Postgres.
+
+**Fallita dopo l'applicazione.** Il messaggio dice "GIÀ applicate": l'app non è stata pubblicata e l'esecuzione resta
+rossa. Si guarda l'elenco e si corregge con una migrazione nuova o rimettendo a posto ciò che è cambiato a mano. Se
+sono sparite righe, prima si capisce perché; poi `riconcilia-registra` chiude la segnalazione.
+
 **Una migrazione riuscita ma sbagliata.** Non esiste "annulla": si scrive una migrazione nuova che corregge.
 Non usare `migration repair --status reverted`: cambia lo storico, non il database.
 
 **Tornare a una versione vecchia dell'app.** Si fa il *revert* della PR dell'app lasciando i file delle migrazioni.
-Rilanciare una vecchia pubblicazione con l'interruttore acceso si blocca, perché il database è più avanti di quel
-codice: in emergenza spegnere l'interruttore e poi rilanciare. Se si è alzato `min_protocol`, prima riabbassarlo
+Rilanciare una vecchia pubblicazione non serve: se main è andato avanti non pubblica niente. Se si è alzato `min_protocol`, prima riabbassarlo
 (vedi 0014).
 
 **Connessione caduta, esecuzione annullata o tempo scaduto a metà.** Il server può finire da solo e registrare la
@@ -95,7 +113,15 @@ migrazione anche se GitHub si è fermato. Non toccare niente: aspettare qualche 
 `applica` è sicuro, riparte dallo storico.
 
 **"Il database è stato cambiato fuori dalle migrazioni".** Qualcuno ha modificato qualcosa dalla dashboard.
-L'elenco dice che cosa: si rimette com'era, oppure si porta la modifica in una migrazione.
+Se non c'è niente da applicare è solo un avviso e l'app si pubblica; con una migrazione da applicare si ferma.
+Due rimedi: rimettere com'era, oppure tenere la modifica scrivendola in una migrazione nuova. Nel secondo caso
+gli effetti ci sono già, quindi dopo il merge serve `riconcilia-registra` per segnarla come applicata.
+
+**Lo storico contiene una versione che nel repository non c'è.** Qualcuno l'ha applicata da un altro ramo o con un
+altro strumento (vedi "Un solo sistema"). Primo: trovare il file, di solito in una PR aperta, e portarlo su main
+identico. Se era una prova da buttare, si toglie prima ciò che ha creato e poi la sua riga dallo storico, nel SQL
+Editor: `delete from supabase_migrations.schema_migrations where version = 'NNNN';`. Infine `stato` deve tornare verde.
+Mai togliere solo la riga: gli effetti resterebbero.
 
 **Permessi predefiniti diversi.** Supabase ha cambiato i permessi che dà da sola alle tabelle nuove. Se quelli di
 oggi non sono quelli con cui sono nate le tabelle, la pipeline si ferma: vanno riallineati a mano, dopo una verifica.
@@ -126,9 +152,13 @@ Il vecchio `supabase/migra.sh` e la tabella `migrazioni_applicate` non si usano 
 ## Limiti noti
 
 - Una sola esecuzione alla volta: lo garantiscono la coda di GitHub (`database-produzione`) e un blocco sul database.
-  La coda tiene una sola esecuzione in attesa: se ne arrivano altre, vale l'ultima.
+  Chi aspetta in coda non viene annullato (`queue: max`).
 - Limiti di tempo per ogni migrazione: 10 secondi per ottenere una tabella occupata, 2 minuti per istruzione. Sono
   scritti in testa alla copia data alla CLI, perché il pooler di Supabase ignora quelli della connessione; si
   ritrovano nella colonna `statements` dello storico.
-- L'SQL costruito dentro un `execute` non viene letto dal controllo dei file: lo vede solo la revisione.
-- Oggetti estranei in `public` (per esempio una vista) sono segnalati; bloccano solo se riguardano le nostre tabelle.
+- L'SQL composto con pezzi variabili dentro un `execute` non viene letto dal controllo dei file: lo vede solo la revisione.
+- Oggetti estranei (per esempio una vista) sono segnalati; bloccano se riguardano le nostre tabelle o i ruoli dell'app.
+- La pipeline lascia un segno nel database: il commento sulla tabella dello storico dice fin dove le verifiche sono
+  riuscite. Se si perde, il confronto diventa più severo, mai meno.
+- L'immagine del database temporaneo la sceglie la CLI, bloccata alla 3.8.0 dal lock: la versione è fissa ma il suo
+  digest non è controllato. Quel database non vede mai la password.

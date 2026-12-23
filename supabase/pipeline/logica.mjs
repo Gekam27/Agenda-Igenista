@@ -49,7 +49,7 @@ export function istruzioni(sql) {
         else if (sql[f] === "'") break
         else f++
       }
-      corpi.push(sql.slice(i + 1, f))
+      corpi.push(sql.slice(i + 1, f).replaceAll("''", "'"))
       testo += "''"
       i = f + 1
     } else if (c === '"') {
@@ -79,9 +79,16 @@ export function istruzioni(sql) {
   return out
 }
 
-// Corpo di un blocco DO, letto con le stesse regole; '' per ogni altra istruzione.
-const corpoDo = (s) =>
-  /^do\b/.test(s.testo) ? s.corpi.flatMap((c) => istruzioni(c)).map((x) => x.testo).join(' ; ') : ''
+// Comandi dentro i blocchi DO, senza la struttura attorno ("if … then drop …" → "drop …").
+// Gli "execute '…'" con testo fisso si aprono; quelli composti con pezzi variabili no: solo revisione.
+const comandiDo = (lista) => lista.filter((s) => /^do\b/.test(s.testo)).flatMap((s) => s.corpi.flatMap(dentro))
+function dentro(corpo) {
+  return istruzioni(corpo).flatMap((x) => {
+    const testo = x.testo.replace(/^.*\b(begin|then|else|loop)\b(?=\s*\S)/, '').trim()
+    const fissi = /^execute\b/.test(testo) ? x.corpi.flatMap((c) => { try { return istruzioni(c).map((y) => ({ ...y, daExecute: true })) } catch { return [] } }) : []
+    return [{ ...x, testo }, ...fissi]
+  })
+}
 
 const VIETATE = [
   [/^(begin|commit|rollback|abort|end|savepoint|release|start transaction|prepare transaction)\b/, 'comandi di transazione (ogni file è già una transazione)'],
@@ -94,45 +101,71 @@ const VIETATE = [
   [/\bsupabase_migrations\b/, 'lo storico delle migrazioni lo scrive solo la pipeline'],
 ]
 const DISTRUTTIVE = [
-  /^drop (table|schema|type|domain|sequence|materialized view|extension|owned|role)\b/,
+  /^drop (table|schema|type|domain|sequence|materialized view|extension|owned|role|user)\b/,
   /^drop\b.*\bcascade\b/,
-  /^(truncate|delete from)\b/,
+  /^truncate\b/,
+  /\bdelete from\b/, // anche in fondo a una "with …"
+  /\bmerge into\b.*\bthen delete\b/,
   /^alter table\b.*\bdrop (?!constraint\b|default\b|not null\b|identity\b|expression\b)/,
   /^alter table\b.*\balter (column )?\S+ (set data )?type\b/,
-  /^alter (table|type|function|schema|sequence|view)\b.*\brename\b/,
-  /^alter table\b.*\b(disable row level security|disable trigger)\b/,
+  /^alter\b.*\brename\b/,
+  /^alter table\b.*\b(disable trigger|set schema)\b/,
 ]
-const DISTRUTTIVE_DO = /\b(drop (table|schema|column|type|sequence)|truncate|delete from)\b/
+const SICUREZZA = [
+  /^alter table\b.*\b(disable|no force) row level security\b/,
+  /^(alter|create) (role|user)\b.*\b(bypassrls|superuser)\b/,
+  // Permessi su tabelle (o ruoli interi) a chi non ha un account.
+  /^grant\b(?!.*\bon (function|procedure|routine|schema|type|sequence|all (functions|procedures|routines|sequences) in schema)\b).*\bto\b.*\b(anon|public)\b/,
+  /^grant\b(?!.*\bon\b).*\bto\b.*\bauthenticated\b/,
+  /^alter default privileges\b.*\bgrant\b.*\bon tables\b.*\bto\b.*\b(anon|public)\b/,
+]
+const politica = (t, cosa) => new RegExp(`^${cosa} policy (?:if exists )?("[^"]+"|\\S+) on (?:only )?(\\S+)`).exec(t)?.slice(1).map((x) => x.replace(/^public\./, '')).join(' su ')
 const DATI = /^(insert|update|delete|merge|select|call|with|truncate)\b/
 
-// Limite noto: l’SQL costruito con "execute" in un blocco DO non viene letto.
-export const toccaDati = (sql) =>
-  istruzioni(sql).some((s) => DATI.test(s.testo) || /\b(insert into|update|delete from|perform|merge into)\b/.test(corpoDo(s)))
-export const distruttiva = (sql) => /^[ \t]*--[ \t]*DISTRUTTIVA:[ \t]*\S.{9,}/m.test(sql)
+// "with …" e "select" di primo livello possono chiamare funzioni che scrivono.
+export function toccaDati(sql) {
+  const lista = istruzioni(sql)
+  return lista.some((s) => DATI.test(s.testo)) ||
+    comandiDo(lista).some((s) => /\b(insert into|update|delete from|merge into)\b/.test(s.testo) || (!s.daExecute && /^perform\b/.test(s.testo)))
+}
+const segnata = (sql, parola) => new RegExp(`^[ \\t]*--[ \\t]*${parola}:[ \\t]*\\S.{9,}`, 'm').test(sql)
+export const distruttiva = (sql) => segnata(sql, 'DISTRUTTIVA')
 
 export function controllaSql(sql) {
   const errori = []
-  let lista
+  let lista, blocchi
   try {
     lista = istruzioni(sql)
+    blocchi = comandiDo(lista)
   } catch (e) {
     return [`SQL non leggibile: ${e.message}`]
   }
   if (!lista.length) errori.push('file senza istruzioni')
   const breve = (t) => (t.length > 80 ? t.slice(0, 80) + '…' : t)
-  for (const s of lista) {
-    const blocco = corpoDo(s)
-    for (const [re, perche] of VIETATE) if (re.test(s.testo)) errori.push(`vietato: ${perche} → ${breve(s.testo)}`)
-    if (/\b(commit|rollback)\b/.test(blocco)) errori.push('vietato: commit/rollback in un blocco DO')
-    if ((DISTRUTTIVE.some((re) => re.test(s.testo)) || DISTRUTTIVE_DO.test(blocco)) && !distruttiva(sql))
-      errori.push(`istruzione distruttiva senza la riga "-- DISTRUTTIVA: <motivo>" → ${breve(s.testo)}`)
+  for (const s of lista) for (const [re, perche] of VIETATE) if (re.test(s.testo)) errori.push(`vietato: ${perche} → ${breve(s.testo)}`)
+  for (const s of blocchi) if (/^(commit|rollback)\b/.test(s.testo)) errori.push('vietato: commit/rollback in un blocco DO')
+  const tutte = [...lista, ...blocchi]
+  const create = tutte.map((s) => politica(s.testo, 'create')).filter(Boolean)
+  for (const { testo } of tutte) {
+    if (DISTRUTTIVE.some((re) => re.test(testo)) && !distruttiva(sql)) errori.push(`istruzione distruttiva senza la riga "-- DISTRUTTIVA: <motivo>" → ${breve(testo)}`)
+    const tolta = politica(testo, 'drop')
+    if ((SICUREZZA.some((re) => re.test(testo)) || (tolta && !create.includes(tolta))) && !segnata(sql, 'SICUREZZA'))
+      errori.push(`riduce la protezione dei dati: serve la riga "-- SICUREZZA: <motivo>" → ${breve(testo)}`)
   }
   return errori
+}
+// Le verifiche girano sul database vero: solo letture, e almeno una.
+export function controllaVerifica(sql) {
+  try {
+    const lista = istruzioni(sql)
+    if (!lista.length) return 'è vuota'
+    return lista.every((s) => /^(select|with)\b/.test(s.testo) && !/\b(insert into|update|delete from|merge into)\b/.test(s.testo)) ? '' : 'può contenere solo "select"'
+  } catch (e) { return e.message }
 }
 
 // ---------- Controllo dei file ----------
 // file: {nome: sql} di adesso. base: {nome: sql} nel punto di partenza del ramo (null = nessun
-// confronto). numeriBase: numeri già su main adesso. verifiche: numeri con verifiche/NNNN.sql.
+// confronto). numeriBase: numeri già su main adesso. verifiche: {numero: sql} di verifiche/NNNN.sql.
 export function controllaFile({ file, base, numeriBase = [], verifiche, config }) {
   const errori = []
   const nomi = Object.keys(file).sort()
@@ -162,9 +195,10 @@ export function controllaFile({ file, base, numeriBase = [], verifiche, config }
     for (const e of controllaSql(file[n])) errori.push(`${n}: ${e}`)
     let dati = false
     try { dati = toccaDati(file[n]) } catch { /* già segnalato sopra */ }
-    if (dati && !verifiche.includes(numero(n)))
+    if (dati && !(numero(n) in verifiche))
       errori.push(`${n}: può modificare dati, serve supabase/pipeline/verifiche/${numero(n)}.sql`)
   }
+  for (const [n, sql] of Object.entries(verifiche)) if (controllaVerifica(sql)) errori.push(`verifiche/${n}.sql: ${controllaVerifica(sql)}`)
   return errori
 }
 
@@ -186,10 +220,18 @@ export function estranei(vergine, reale, toccate) {
 }
 // Il resto di ciò che non viene dalle migrazioni si mostra soltanto: per esempio una vista su una
 // nostra tabella (salta le regole RLS) o permessi cambiati sullo schema.
+// Chiavi che nessuna migrazione tocca ma da cui dipende tutto il resto: si confrontano sempre.
+export const SEMPRE = ['ruolo:anon', 'ruolo:authenticated', 'rls:storage.objects']
+// config.json › facoltative: oggetti che possono mancare (se ci sono devono essere giusti).
+// Anche un'estensione accesa dalla dashboard non è un problema: si segnala soltanto.
+export function separaFacoltative(diff, facoltative = {}) {
+  const lieve = (d) => (d.tipo === 'manca' && d.chiave in facoltative) || (d.tipo === 'in più' && d.chiave.startsWith('estensione:'))
+  return { diff: diff.filter((d) => !lieve(d)), facoltative: diff.filter(lieve) }
+}
 export const avvisi = (vergine, reale, toccate) =>
-  chiaviDiverse(vergine, reale).filter((k) => !toccate.has(k) && k in reale && /\bpublic\b|^illeggibile:/.test(k) && !/^predefiniti:/.test(k))
+  chiaviDiverse(vergine, reale).filter((k) => !toccate.has(k) && k in reale && !/^(predefiniti|estensione|sveglia):/.test(k))
     .map((chiave) => ({ chiave, tipo: 'non viene dalle migrazioni' }))
-const relazioni = (k) => k.match(/\b(public|storage|auth)\.[a-z_][a-z0-9_]*/g) ?? []
+const relazioni = (k) => k.match(/\b[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*/g) ?? []
 
 // ---------- Riconciliazione ----------
 // passi: [{file, prima, dopo}] nell'ordine di esecuzione. Per ogni migrazione dice se i suoi
@@ -199,23 +241,25 @@ const relazioni = (k) => k.match(/\b(public|storage|auth)\.[a-z_][a-z0-9_]*/g) ?
 //   vuota     = su questo database non cambia niente (es. correzioni già nei file precedenti)
 //   assente   = nessun effetto c'è          parziale = solo una parte: serve una persona
 // È solo una proposta: la prova vera è ricostruire esattamente l'insieme e confrontarlo.
-export function classifica(passi, reale) {
+export function classifica(passi, reale, facoltative = {}) {
   return passi.map(({ file, prima, dopo }, i) => {
     const delta = chiaviDiverse(prima, dopo)
     const mancanti = [], trovati = []
     for (const k of delta) {
+      if (k in facoltative && !(k in reale)) continue
       if (reale[k] === dopo[k]) trovati.push(k)
       else if (!passi.slice(i + 1).some((p) => p.prima[k] !== p.dopo[k] && p.dopo[k] === reale[k])) mancanti.push(k)
     }
     const stato = !delta.length ? 'vuota'
-      : trovati.length ? (mancanti.length ? 'parziale' : 'presente')
+      // Un'estensione può averla accesa la dashboard: da sola non prova niente.
+      : trovati.some((k) => !k.startsWith('estensione:') || !mancanti.length) ? (mancanti.length ? 'parziale' : 'presente')
         : mancanti.length ? 'assente' : 'superata'
-    return { file, stato, mancanti }
+    return { file, stato, mancanti, delta }
   })
 }
 
-// Insieme candidato. Una "vuota" si può contare solo se non tocca dati o ha una verifica scritta,
-// e solo se viene prima dell'ultima migrazione davvero presente.
+// Insieme candidato. Una "vuota" (nessun effetto visibile) non è provata: si accetta solo se è
+// dichiarata in config.json › senzaEffettoProprio o ha una verifica scritta, e se viene prima dell'ultima migrazione davvero presente.
 export function candidate(classi, provabile) {
   const ultima = classi.map((c) => c.stato).lastIndexOf('presente')
   const V = classi.filter((c, i) => ['presente', 'superata'].includes(c.stato) || (c.stato === 'vuota' && i < ultima && provabile(c.file))).map((c) => c.file)
@@ -242,24 +286,39 @@ export function piano({ file, storico, tabelleEsistono, config }) {
   const prima = P.filter((f) => f < ultima)
   const vietate = prima.filter((f) => !config.fuoriOrdine.includes(numero(f)))
   if (vietate.length) return { blocco: `fuori ordine e non dichiarate in config.json › fuoriOrdine: ${vietate.join(', ')}` }
-  // Un file corretto dopo un fallimento ma in realtà già applicato: serve il confronto completo.
-  const daVerificare = H.some((f) => numero(f) in config.maiApplicate)
-  return { H, P, rinviate, includeAll: prima.length > 0, daVerificare }
+  return { H, P, rinviate, includeAll: prima.length > 0 }
 }
 
 // Prima di applicare: il reale deve essere quello atteso da H su tutto ciò che H e P toccano.
-export function controlloPrima({ vergine, attesoH, attesoHP, reale, toccateDaAltre = [] }) {
-  const nuove = chiaviDiverse(attesoH, attesoHP).filter((k) => !(k in attesoH) && k in reale)
-  if (nuove.length) return { blocco: 'oggetti della nuova migrazione già presenti nel database (applicata a mano?)', diff: nuove.map((chiave) => ({ chiave, tipo: 'già presente' })) }
-  const toccate = new Set([...chiaviDiverse(vergine, attesoH), ...chiaviDiverse(attesoH, attesoHP), ...toccateDaAltre])
-  const diff = [...differenze(attesoH, reale, toccate), ...estranei(vergine, reale, toccate).map((chiave) => ({ chiave, tipo: 'estraneo' }))]
-  return diff.length ? { blocco: 'il database è stato cambiato fuori dalle migrazioni', diff } : {}
+export function controlloPrima({ vergine, attesoH, attesoHP, reale, facoltative }) {
+  // Un'estensione già accesa dalla dashboard non è un segno che la migrazione sia passata.
+  const nuove = chiaviDiverse(attesoH, attesoHP).filter((k) => !(k in attesoH) && k in reale && !k.startsWith('estensione:'))
+  if (nuove.length) return { blocco: 'oggetti della nuova migrazione già presenti nel database (applicata a mano?)', diff: nuove.map((chiave) => ({ chiave, tipo: 'già presente' })), facoltative: [] }
+  return controlloStato({ vergine, atteso: attesoH, reale, facoltative, altre: chiaviDiverse(attesoH, attesoHP) })
+}
+export function controlloStato({ vergine, atteso, reale, facoltative, altre = [] }) {
+  const toccate = new Set([...chiaviDiverse(vergine, atteso), ...altre, ...SEMPRE])
+  const e = separaFacoltative([...differenze(atteso, reale, toccate), ...estranei(vergine, reale, toccate).map((chiave) => ({ chiave, tipo: 'estraneo' }))], facoltative)
+  return { ...e, toccate, blocco: e.diff.length ? 'il database è stato cambiato fuori dalle migrazioni' : '' }
 }
 
 export const stessaLista = (a, b) => a.length === b.length && [...a].sort().every((x, i) => x === [...b].sort()[i])
 
-export const conteggiCalati = (prima, dopo, esclusi) =>
-  Object.keys(prima).filter((t) => !esclusi.includes(t) && (dopo[t] ?? -1) < prima[t]).sort()
+// Righe diminuite fra prima e dopo. L'app è in uso: qualche riga in meno è normale (lievi);
+// una tabella svuotata, sparita o calata di oltre il 5% e 10 righe no (gravi).
+export function righeCalate(prima, dopo, esclusi) {
+  const calate = Object.keys(prima).filter((t) => !esclusi.includes(t) && (dopo[t] ?? -1) < prima[t]).sort()
+  const gravi = calate.filter((t) => !dopo[t] || (prima[t] - dopo[t] > 10 && prima[t] - dopo[t] > prima[t] * 0.05))
+  return { gravi, lievi: calate.filter((t) => !gravi.includes(t)) }
+}
+
+// Ambiente GitHub "produzione": deve esistere e accettare solo il ramo main.
+export function ambienteProtetto(ambiente, regole) {
+  const p = ambiente?.deployment_branch_policy
+  if (!p?.custom_branch_policies || p.protected_branches) return 'deve accettare solo rami scelti (Selected branches and tags)'
+  const rami = (regole?.branch_policies ?? []).map((r) => `${r.type ?? 'branch'}:${r.name}`)
+  return rami.length === 1 && rami[0] === 'branch:main' ? '' : `deve accettare solo il ramo main, ora: ${rami.join(', ') || 'nessuno'}`
+}
 
 // ---------- Connessione ----------
 export function connessione(env, refApp) {
@@ -290,5 +349,19 @@ export function ripulisci(testo, segreti = []) {
     .replace(/(Failing row contains) [\s\S]*?\)\.?(\n|$)/g, '$1 (…)$2')
     .replace(/(invalid input syntax[^:]*:|invalid input value[^:]*:|value) "[^"]*"/gi, '$1 "…"')
     .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '…@…')
+}
+// Errore SQL dal database vero: i log sono pubblici e il testo può contenere valori delle righe.
+// Si stampano solo le frasi fisse di Postgres che nominano oggetti, il codice e la posizione.
+const FRASI = [
+  /^(relation|column|type|schema|function|role|constraint|policy|trigger|index|extension|table|view|sequence) [^:]*(does not exist|already exists)/,
+  /^permission denied (for|to) [a-z ]+( "?[\w.]+"?)?$/, /^must be (owner|member|superuser)[^:]*$/, /^canceling statement due to (lock timeout|statement timeout|user request)$/,
+  /^cannot (drop|alter) [^:]* because other objects depend on it$/, /^(deadlock detected|division by zero)$/, /^terminating connection due to administrator command$/,
+]
+// premesse = istruzioni aggiunte in testa alla copia data alla CLI (che conta da 0).
+export function errorePubblico(testo, premesse = 0) {
+  const codice = /SQLSTATE:? ?([0-9A-Z]{5})/.exec(testo)?.[1]
+  const posizione = /At statement: (\d+)/.exec(testo)?.[1]
+  const frase = testo.split('\n')[0].replace(/^.*?(ERROR|FATAL):\s*/, '').replace(/\s*\(SQLSTATE.*$/, '').trim()
+  return [`errore SQL ${codice ?? 'senza codice'}`, FRASI.some((re) => re.test(frase)) && frase.length < 200 && frase, posizione && `istruzione ${Number(posizione) + 1 - premesse} del file`].filter(Boolean).join(' · ')
 }
 export const varianti = (password) => [...new Set([password, encodeURIComponent(password), JSON.stringify(password).slice(1, -1)])]

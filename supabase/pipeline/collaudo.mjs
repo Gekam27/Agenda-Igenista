@@ -4,7 +4,8 @@
 //   node supabase/pipeline/collaudo.mjs            tutte le prove
 //   node supabase/pipeline/collaudo.mjs 4 5        solo alcune
 import { spawn, spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,11 +17,12 @@ const PASSWORD = 'Finta/Segr3ta@%+"x'
 const T = mkdtempSync(join(tmpdir(), 'collaudo-'))
 const FILE = join(T, 'migrations')
 const CONF = join(T, 'config.json')
+const VERIF = join(T, 'verifiche')
 const nudo = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(SUPABASE_(DB|PROJECT)|PG|GITHUB_STEP_SUMMARY)/.test(k)))
 let uscite = ''
 
 const url = `postgresql://postgres:${encodeURIComponent(PASSWORD)}@127.0.0.1:${PORTA}/postgres`
-const env = { ...nudo, CARTELLA_MIGRAZIONI: FILE, CONFIG_PIPELINE: CONF, TARGET_LOCALE_URL: url, GITHUB_ACTIONS: '' }
+const env = { ...nudo, CARTELLA_MIGRAZIONI: FILE, CONFIG_PIPELINE: CONF, CARTELLA_VERIFICHE: VERIF, TARGET_LOCALE_URL: url, GITHUB_ACTIONS: '' }
 const pipe = (...args) => {
   const r = spawnSync('node', [join(QUI, 'migrazioni.mjs'), ...args], { env, encoding: 'utf8', timeout: 180000 })
   uscite += r.stdout + r.stderr
@@ -31,9 +33,10 @@ function sql(testo, { utente = 'postgres', db = 'postgres', password = PASSWORD 
   if (r.status) throw new Error(`preparazione: ${r.stderr}`)
   return r.stdout.trim()
 }
-function admin(...comandi) {
+function admin(...comandi) { adminIn('template1', ...comandi) }
+function adminIn(db, ...comandi) {
   for (const c of comandi) {
-    const r = spawnSync('psql', ['-Xqt', '-v', 'ON_ERROR_STOP=1', '-c', c], { env: { ...nudo, PGHOST: '127.0.0.1', PGPORT: String(PORTA), PGUSER: 'supabase_admin', PGDATABASE: 'template1', PGPASSWORD: 'postgres' }, encoding: 'utf8' })
+    const r = spawnSync('psql', ['-Xqt', '-v', 'ON_ERROR_STOP=1', '-c', c], { env: { ...nudo, PGHOST: '127.0.0.1', PGPORT: String(PORTA), PGUSER: 'supabase_admin', PGDATABASE: db, PGPASSWORD: 'postgres' }, encoding: 'utf8' })
     if (r.status) throw new Error(`preparazione: ${r.stderr}`)
   }
 }
@@ -58,7 +61,10 @@ const vecchie = readdirSync(VERE).filter((f) => /^\d{4}_.*\.sql$/.test(f) && f <
 const vera15 = readdirSync(VERE).find((f) => f.startsWith('0015_'))
 const F15 = '0015_poltrona_pc.sql'
 const quindici = readFileSync(vera15 ? join(VERE, vera15) : join(QUI, 'collaudo/0015_poltrona_pc.copia.sql'), 'utf8')
-function repo(extra = {}, config = {}) {
+function repo(extra = {}, config = {}, verifiche = {}) {
+  rmSync(VERIF, { recursive: true, force: true })
+  cpSync(join(QUI, 'verifiche'), VERIF, { recursive: true })
+  for (const [n, s] of Object.entries(verifiche)) writeFileSync(join(VERIF, `${n}.sql`), s)
   rmSync(FILE, { recursive: true, force: true })
   mkdirSync(FILE)
   for (const f of vecchie) copyFileSync(join(VERE, f), join(FILE, f))
@@ -66,6 +72,14 @@ function repo(extra = {}, config = {}) {
   writeFileSync(CONF, JSON.stringify({ ...JSON.parse(readFileSync(join(QUI, 'config.json'), 'utf8')), ...config }))
 }
 const TUTTE = vecchie.map((f) => f.slice(0, 4)).filter((n) => n !== '0006')
+const cron6 = readFileSync(join(VERE, vecchie.find((f) => f.startsWith('0006'))), 'utf8')
+const conf = JSON.parse(readFileSync(join(QUI, 'config.json'), 'utf8'))
+const lancia = (args, extra = {}) => new Promise((ok) => {
+  const p = spawn('node', [join(QUI, 'migrazioni.mjs'), ...args], { env: { ...env, ...extra } })
+  let testo = ''
+  for (const s of [p.stdout, p.stderr]) s.on('data', (d) => (testo += d))
+  p.on('close', (codice) => { uscite += testo; ok({ codice, testo }) })
+})
 const NUOVA = 'create table if not exists public.collaudo_nuova (id int primary key);\nalter table public.collaudo_nuova enable row level security;\n'
 
 const prove = {
@@ -111,6 +125,19 @@ const prove = {
       ferma(cosa, pipe('riconcilia', '--registra'), 'niente è stato registrato')
       verifica('  storico assente', senzaStorico())
     }
+    // Cose che nessuna migrazione tocca ma che aprono i dati (alcune solo da amministratore).
+    for (const [cosa, danno, rimedio] of [
+      ['regola di riscrittura su una nostra tabella', 'create rule spia as on insert to public.vaults do also nothing'],
+      ['anon salta la RLS', 'alter role anon bypassrls', 'alter role anon nobypassrls'],
+      ['anon eredita service_role', 'grant service_role to anon', 'revoke service_role from anon'],
+      ['chiavi esterne spente', 'alter table public.memberships disable trigger all'],
+      ['RLS delle foto spenta', 'alter table storage.objects disable row level security'],
+    ]) {
+      torna('mano')
+      adminIn('postgres', danno)
+      ferma(cosa, pipe('riconcilia', '--registra'), 'niente è stato registrato')
+      if (rimedio) admin(rimedio)
+    }
     torna('mano')
     sql('create view public.spia as select owner_id from public.vaults')
     passa('una vista estranea si segnala', pipe('riconcilia'), 'vista:public.spia')
@@ -136,6 +163,14 @@ const prove = {
     ferma('errore solo con i dati veri', r, 'applicazione non completata', 'nessuna (storico invariato')
     verifica('i dati delle persone non finiscono nel log', !/example\.invalid|[0-9a-f]{8}-[0-9a-f]{4}-/.test(r.testo), r.testo)
     verifica('storico, tabelle e dati come prima', storico() === TUTTE.join(' ') && sql("select to_regclass('public.collaudo_nuova') is null") === 't' && dati() === prima)
+    // Errori che riportano il valore di una riga: nel log pubblico non deve arrivare niente.
+    sql("update public.organizations set name = 'Mario Rossi via Roma 3'")
+    for (const s of ['select name::jsonb from public.organizations;', 'select name::int[] from public.organizations;', "select to_date(name, 'YYYY-MM-DD') from public.organizations;",
+      "do $$ declare x text; begin select name into x from public.organizations limit 1; if x is not null then raise exception 'caso %', x; end if; end $$;"]) {
+      repo({ '0016_perde.sql': s })
+      const r = pipe('applica')
+      verifica(`niente dati nel log: ${s.slice(0, 45)}…`, r.codice === 1 && r.testo.includes('errore SQL') && r.testo.includes('istruzione 1 del file') && !/Mario|Rossi|Roma/.test(r.testo), r.testo)
+    }
     // Un'altra sessione tiene occupata la tabella: si rinuncia dopo 10 secondi invece di bloccare l'app.
     repo({ '0016_lenta.sql': 'alter table public.records add column if not exists collaudo int;' })
     const occupa = spawn('psql', ['-Xq', url.replace(/:[^:@]*@/, '@'), '-c', 'begin; lock table public.records in row exclusive mode; select pg_sleep(20); rollback'], { env: { ...nudo, PGPASSWORD: PASSWORD }, stdio: 'ignore' })
@@ -196,19 +231,13 @@ const prove = {
   10: ['due esecuzioni insieme e CLI uccisa a metà', async () => {
     torna('riconciliato')
     repo({ '0016_nuova.sql': `${NUOVA}select pg_sleep(4);` })
-    const lancia = (porta) => new Promise((ok) => {
-      const p = spawn('node', [join(QUI, 'migrazioni.mjs'), 'applica'], { env: { ...env, DB_TEMPORANEO_PORTA: String(porta) } })
-      let testo = ''
-      for (const s of [p.stdout, p.stderr]) s.on('data', (d) => (testo += d))
-      p.on('close', (codice) => { uscite += testo; ok({ codice, testo }) })
-    })
-    const due = (await Promise.all([lancia(55322), lancia(55322)])).sort((a, b) => a.codice - b.codice)
+    const due = (await Promise.all([lancia(['applica']), lancia(['applica'])])).sort((a, b) => a.codice - b.codice)
     passa('una applica', due[0], 'Applicate: 0016')
     ferma('l’altra si ferma subito', due[1], 'un’altra esecuzione')
     verifica('registrata una volta', storico() === [...TUTTE, '0016'].join(' '))
     // Il server finisce il lavoro anche se la CLI muore: il messaggio deve dire la verità.
     repo({ '0016_nuova.sql': `${NUOVA}select pg_sleep(4);`, '0017_altra.sql': 'select pg_sleep(8);\ncreate table if not exists public.collaudo_altra (id int primary key);' })
-    const attesa = lancia(55322)
+    const attesa = lancia(['applica'])
     const inCorso = () => sql("select count(*) from pg_stat_activity where usename = 'postgres' and pid <> pg_backend_pid() and state = 'active' and query like '%pg_sleep(8)%'")
     for (let i = 0; i < 120 && inCorso() === '0'; i++) await new Promise((ok) => setTimeout(ok, 250))
     spawnSync('pkill', ['-9', '-f', `supabase.*db push.*127.0.0.1:${PORTA}`])
@@ -216,7 +245,120 @@ const prove = {
     ferma('CLI uccisa: errore, ma dice cosa è stato applicato davvero', r, 'Applicate davvero: 0017_altra.sql')
     passa('ripetere è sicuro', pipe('applica'), 'già aggiornato')
     repo({ '0016_nuova.sql': NUOVA, '0017_altra.sql': 'create table if not exists public.collaudo_diversa (id int primary key);' }, { maiApplicate: { '0017': 'creduta fallita' } })
-    ferma('corretta credendola fallita, ma era passata', pipe('applica'), 'fuori dalle migrazioni')
+    ferma('corretta credendola fallita, ma era passata', pipe('applica'), 'non è quello previsto')
+  }],
+  12: ['fallita dopo il commit: resta rossa finché non è a posto', () => {
+    // a) la struttura finale non è quella prevista (un trigger del database cambia il risultato)
+    torna('riconciliato')
+    const senzaRls = 'create table if not exists public.collaudo_t (id int primary key);'
+    adminIn('postgres', `create function public.collaudo_auto() returns event_trigger language plpgsql as $$ begin if to_regclass('public.collaudo_t') is not null then execute 'alter table public.collaudo_t enable row level security'; end if; end $$`,
+      "create event trigger collaudo_auto on ddl_command_end when tag in ('CREATE TABLE') execute function public.collaudo_auto()")
+    repo({ '0016_t.sql': senzaRls })
+    ferma('risultato diverso dal previsto', pipe('applica'), 'GIÀ applicate', 'rls:public.collaudo_t')
+    ferma('rilanciata: ancora rossa', pipe('applica'), 'mai verificate: 0016')
+    adminIn('postgres', 'drop event trigger collaudo_auto', 'drop function public.collaudo_auto()')
+    sql('alter table public.collaudo_t disable row level security')
+    passa('rimesso a posto: verde', pipe('applica'), 'confrontato per intero')
+    // b) la verifica dei dati fallisce
+    torna('riconciliato')
+    repo({ '0016_n.sql': NUOVA }, {}, { '0016': "select 'riempimento mancante: ' || count(*) from public.collaudo_nuova having count(*) = 0" })
+    ferma('verifica dei dati fallita', pipe('applica', '--solo-prova').codice === 0 ? pipe('applica') : { codice: 0, testo: 'la prova doveva passare' }, 'riempimento mancante', 'GIÀ applicate')
+    ferma('rilanciata: ancora rossa', pipe('applica'), 'riempimento mancante')
+    // c) un trigger estraneo già presente ferma tutto prima
+    torna('riconciliato')
+    sql(`create function public.collaudo_svuota() returns trigger language plpgsql as 'begin if to_regclass(''public.collaudo_nuova'') is not null then delete from public.vaults; end if; return null; end'`)
+    repo({ '0016_n.sql': `${NUOVA}update public.organizations set updated_at = updated_at;` })
+    sql('create trigger collaudo_svuota after update on public.organizations for each statement execute function public.collaudo_svuota()')
+    const prima = pipe('applica')
+    verifica('trigger estraneo su una nostra tabella: si ferma prima', prima.codice === 1 && prima.testo.includes('collaudo_svuota') && storico() === TUTTE.join(' '), prima.testo)
+    // d) cambio a mano dopo una buona applicazione: avviso forte, ma l'app si può pubblicare
+    torna('riconciliato')
+    repo({ '0016_n.sql': NUOVA })
+    passa('applicata bene', pipe('applica'), 'Applicate: 0016')
+    sql('drop index public.records_org')
+    passa('cambio a mano, niente da applicare: solo avviso', pipe('applica'), 'ATTENZIONE', 'records_org')
+    repo({ '0016_n.sql': NUOVA, '0017_altra.sql': 'create table if not exists public.collaudo_b (id int primary key);\nalter table public.collaudo_b enable row level security;' })
+    ferma('ma la migrazione dopo si ferma', pipe('applica'), 'records_org')
+  }],
+  13: ['righe perse mentre si applica', async () => {
+    const durante = async (danno) => {
+      torna('riconciliato')
+      repo({ '0016_n.sql': `${NUOVA}select pg_sleep(4);` })
+      const p = lancia(['applica'])
+      const inCorso = () => sql("select count(*) from pg_stat_activity where usename = 'postgres' and pid <> pg_backend_pid() and state = 'active' and query like '%pg_sleep(4)%'")
+      for (let i = 0; i < 120 && inCorso() === '0'; i++) await new Promise((ok) => setTimeout(ok, 200))
+      sql(danno)
+      return p
+    }
+    passa('una persona cancella una riga: solo avviso', await durante('delete from public.records where ctid in (select ctid from public.records limit 1)'), 'meno righe', 'Applicate: 0016')
+    ferma('una tabella si svuota: errore', await durante('delete from public.records'), 'righe diminuite in: records', 'GIÀ applicate')
+    ferma('rilanciata: ancora rossa', pipe('applica'), 'anomalia')
+    passa('una persona controlla e chiude', pipe('riconcilia', '--registra'), 'Segnato come verificato')
+    passa('poi verde', pipe('applica'), 'già aggiornato')
+  }],
+  14: ['pg_cron acceso prima, dopo, a mano', () => {
+    torna('riconciliato')
+    repo({ [F15]: quindici })
+    passa('0015 senza pg_cron', pipe('applica'), 'Applicate: 0015')
+    foto('con15')
+    const attiva = { rinviate: {}, fuoriOrdine: [...conf.fuoriOrdine, '0006'] }
+    repo({ [F15]: quindici }, attiva)
+    passa('0006 attivata dopo la 0015', pipe('applica'), 'Applicate: 0006')
+    passa('e poi resta verde, con un avviso', pipe('applica'), 'già aggiornato', 'sveglia:poltrona-pulizia')
+    torna('con15')
+    sql(cron6)
+    repo({ [F15]: quindici, '0016_n.sql': NUOVA })
+    passa('0006 eseguita a mano dopo la 0015', pipe('applica'), 'Applicate: 0016')
+    passa('e la riconciliazione la registra', pipe('riconcilia', '--registra'), 'Registrate nello storico: 0006')
+    passa('tutto coerente', pipe('applica'), 'già aggiornato')
+    torna('con15')
+    sql('create extension if not exists pg_cron')
+    passa('pg_cron acceso dalla dashboard', pipe('applica'), 'Applicate: 0016', 'poltrona-pulizia')
+    torna('con15')
+    sql("create extension if not exists pg_cron; select cron.schedule('poltrona-pulizia', '* * * * *', 'select 1')")
+    ferma('la pulizia c’è ma è un’altra', pipe('applica'), 'sveglia:poltrona-pulizia')
+    torna('riconciliato')
+    adminIn('postgres', 'create extension pg_trgm with schema extensions')
+    repo({ '0016_t.sql': `create extension if not exists pg_trgm with schema extensions;\n${NUOVA}` })
+    passa('estensione già accesa a mano', pipe('applica'), 'Applicate: 0016')
+  }],
+  15: ['riconciliazione: niente dubbi promossi a certezze', () => {
+    torna('riconciliato')
+    sql(NUOVA)
+    const priv = { '0015_p.sql': "create schema if not exists privato;\ncreate or replace function privato.f() returns int language sql set search_path = '' as 'select 1';", '0016_n.sql': NUOVA }
+    repo(priv)
+    const r = pipe('riconcilia', '--registra')
+    verifica('oggetti in un altro schema: la 0015 non è registrata', /0015_p.sql \| non presente/.test(r.testo) && storico() === [...TUTTE, '0016'].join(' '), r.testo)
+    torna('riconciliato')
+    sql(NUOVA)
+    repo({ '0015_muta.sql': 'select 1;', '0016_n.sql': NUOVA })
+    const m = pipe('riconcilia', '--registra')
+    verifica('senza effetti visibili: non è registrata', /0015_muta.sql \| nessun effetto visibile/.test(m.testo) && !storico().includes('0015'), m.testo)
+    ferma('prova la rifiuta già nella PR', pipe('prova'), '0015_muta.sql')
+    repo({ '0015_aperta.sql': 'create table if not exists public.collaudo_aperta (id int primary key);' })
+    ferma('prova rifiuta una tabella senza RLS', pipe('prova'), 'senza RLS', 'collaudo_aperta')
+    // La prima versione della 0012 non aveva questa colonna.
+    torna('mano')
+    sql('alter table public.stripe_events drop column processed_at')
+    repo()
+    const v = pipe('riconcilia', '--registra')
+    ferma('0012 vecchia: si nomina solo lei', v, 'BLOCCATO: 0012: presente solo in parte', '0012 › colonna:public.stripe_events.processed_at')
+    verifica('  e nessun’altra è parziale', v.testo.match(/PARZIALE/g)?.length === 1, v.testo)
+    sql(readFileSync(join(VERE, vecchie.find((f) => f.startsWith('0012'))), 'utf8'))
+    passa('rimedio: rieseguita la 0012 a mano', pipe('riconcilia', '--registra'), 'Registrate nello storico')
+  }],
+  16: ['ambiente GitHub "produzione"', async () => {
+    let risposte
+    const server = createServer((q, a) => { const x = risposte[q.url.replace(/.*\/produzione/, '')]; a.statusCode = x ? 200 : 404; a.end(JSON.stringify(x ?? {})) })
+    await new Promise((ok) => server.listen(0, '127.0.0.1', ok))
+    const prova = (x) => { risposte = x; return lancia(['ambiente'], { GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GITHUB_REPOSITORY: 'a/b', GH_TOKEN: 'x' }) }
+    const scelti = { deployment_branch_policy: { protected_branches: false, custom_branch_policies: true } }
+    const rami = (...n) => ({ branch_policies: n.map((name) => ({ name, type: 'branch' })) })
+    passa('solo main', await prova({ '': scelti, '/deployment-branch-policies': rami('main') }), 'solo il ramo main')
+    ferma('ambiente inesistente', await prova({}), 'non esiste')
+    ferma('nessuna limitazione', await prova({ '': { deployment_branch_policy: null } }), 'rami scelti')
+    ferma('anche altri rami', await prova({ '': scelti, '/deployment-branch-policies': rami('main', 'claude/*') }), 'claude/*')
+    server.close()
   }],
 }
 
@@ -237,12 +379,13 @@ try {
   sql(`insert into public.vaults (owner_id, record, dek_check, updated_at) select id, '{}', 'x', now() from auth.users limit 1`)
   foto('mano')
   if (pipe('riconcilia', '--registra').codice) throw new Error(`la riconciliazione di base non riesce:\n${uscite}`)
+  verifica('riconciliazione di base', true)
   foto('riconciliato')
   for (const n of scelte) {
     console.log(`${n}. ${prove[n][0]}`)
     await prove[n][1]()
   }
-  console.log('11. la password non compare mai')
+  console.log('In tutte: la password non compare mai')
   const forme = [PASSWORD, encodeURIComponent(PASSWORD), JSON.stringify(PASSWORD).slice(1, -1)]
   verifica(`cercata in ${uscite.length} caratteri di messaggi`, forme.every((x) => !uscite.includes(x)))
 } catch (e) {

@@ -17,23 +17,31 @@ set local quote_all_identifiers = off;
 set local extra_float_digits = 1;
 
 with
+-- public più ogni schema creato dalle migrazioni: tutti tranne quelli di Postgres, di Supabase
+-- e delle estensioni.
+schemi as (
+  select n.* from pg_namespace n
+  where n.nspname !~ '^pg_' and n.nspname <> all (array['information_schema', 'auth', 'storage', 'extensions', 'vault', 'realtime', '_realtime',
+    'graphql', 'graphql_public', 'pgbouncer', 'supabase_functions', 'supabase_migrations', 'cron', 'net', 'pgsodium', 'pgsodium_masks', 'pgtle',
+    'pgmq', '_analytics', '_supavisor', 'tiger', 'tiger_data', 'topology'])
+    and not exists (select 1 from pg_depend d where d.classid = 'pg_namespace'::regclass and d.objid = n.oid and d.deptype = 'e')
+),
 ruoli(oid, nome) as (
   select 0::oid, 'PUBLIC'
   union all
   select oid, rolname::text from pg_roles where rolname in ('anon', 'authenticated', 'service_role')
 ),
--- Oggetti dello schema public creati da noi (non da un'estensione).
+-- Oggetti creati da noi (non da un'estensione).
 rel as (
   select c.*, n.nspname, format('%I.%I', n.nspname, c.relname) as nome
-  from pg_class c join pg_namespace n on n.oid = c.relnamespace
-  where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f', 'S')
+  from pg_class c join schemi n on n.oid = c.relnamespace
+  where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S')
     and not exists (select 1 from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e')
 ),
 fun as (
   select p.*, format('%I.%I(%s)', n.nspname, p.proname, oidvectortypes(p.proargtypes)) as nome
-  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-  where n.nspname = 'public'
-    and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')
+  from pg_proc p join schemi n on n.oid = p.pronamespace
+  where not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')
 ),
 -- cron e storage si leggono solo se esistono e si possono leggere: la domanda è un testo,
 -- eseguito da query_to_xml; la risposta passa in esadecimale per non subire modifiche.
@@ -96,8 +104,8 @@ voci(k, v) as (
       when 'd' then concat_ws(' ', 'dominio', format_type(t.typbasetype, t.typtypmod), case when t.typnotnull then 'not null' end, 'default ' || t.typdefault,
         (select string_agg(pg_get_constraintdef(c.oid), ' ' order by c.conname) from pg_constraint c where c.contypid = t.oid and c.contype = 'c'))
       else 'composto ' || md5((select string_agg(a.attname || ' ' || format_type(a.atttypid, a.atttypmod), ',' order by a.attnum) from pg_attribute a where a.attrelid = t.typrelid and a.attnum > 0 and not a.attisdropped)) end
-  from pg_type t join pg_namespace n on n.oid = t.typnamespace
-  where n.nspname = 'public' and (t.typtype in ('e', 'd') or t.typtype = 'c' and (select relkind from pg_class where oid = t.typrelid) = 'c')
+  from pg_type t join schemi n on n.oid = t.typnamespace
+  where (t.typtype in ('e', 'd') or t.typtype = 'c' and (select relkind from pg_class where oid = t.typrelid) = 'c')
     and not exists (select 1 from pg_depend d where d.classid = 'pg_type'::regclass and d.objid = t.oid and d.deptype = 'e')
   union all
   -- Funzioni: intestazione, corpo, impostazioni. Gli a capo di Windows non contano.
@@ -112,13 +120,27 @@ voci(k, v) as (
     case t.tgenabled when 'O' then '' when 'D' then 'SPENTO ' else 'modo ' || t.tgenabled::text || ' ' end || pg_get_triggerdef(t.oid)
   from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_namespace n on n.oid = c.relnamespace
   join pg_proc p on p.oid = t.tgfoid join pg_namespace pn on pn.oid = p.pronamespace
-  where not t.tgisinternal and (n.nspname = 'public' or n.nspname in ('auth', 'storage') and pn.nspname not in ('auth', 'storage'))
+  where not t.tgisinternal and (n.oid in (select oid from schemi) or n.nspname in ('auth', 'storage') and pn.nspname not in ('auth', 'storage'))
+  union all
+  -- Controlli interni (chiavi esterne) spenti con "disable trigger all"
+  select 'controlli spenti:' || rel.nome, count(*)::text from pg_trigger t join rel on rel.oid = t.tgrelid
+  where t.tgisinternal and t.tgenabled <> 'O' group by rel.nome
+  union all
+  -- Regole di riscrittura (CREATE RULE), diverse da quelle delle viste
+  select 'riscrittura:' || format('%I.%I.%I', n.nspname, c.relname, w.rulename), md5(pg_get_ruledef(w.oid))
+  from pg_rewrite w join pg_class c on c.oid = w.ev_class join pg_namespace n on n.oid = c.relnamespace
+  where w.rulename <> '_RETURN' and (n.oid in (select oid from schemi) or n.nspname in ('auth', 'storage'))
+  union all
+  -- I ruoli dell'app: se saltano le regole RLS o ereditano i poteri di un altro ruolo
+  select 'ruolo:' || o.rolname, concat_ws('; ', case when o.rolsuper then 'SUPERUTENTE' end, case when o.rolbypassrls then 'SALTA LA RLS' end,
+    'membro di=' || coalesce((select string_agg(g.rolname::text, ',' order by g.rolname) from pg_auth_members m join pg_roles g on g.oid = m.roleid where m.member = o.oid), 'nessuno'))
+  from pg_roles o where o.rolname in ('anon', 'authenticated')
   union all
   -- Regole di accesso (RLS)
   select 'regola:' || format('%I.%I.%I', schemaname, tablename, policyname),
     concat_ws('; ', cmd, lower(permissive), 'ruoli=' || (select string_agg(r::text, ',' order by r::text) from unnest(roles) r),
       'using=' || md5(qual), 'check=' || md5(with_check))
-  from pg_policies where schemaname in ('public', 'storage')
+  from pg_policies where schemaname = 'storage' or schemaname in (select nspname from schemi)
   union all
   -- Permessi su tabelle e sequenze
   select format('permessi:%s:%s', rel.nome, r.nome),
@@ -139,9 +161,11 @@ voci(k, v) as (
   from fun cross join lateral aclexplode(coalesce(fun.proacl, acldefault('f', fun.proowner))) a join ruoli r on r.oid = a.grantee
   group by fun.nome, r.nome
   union all
-  select 'permessi:schema public:' || r.nome, string_agg(a.privilege_type, ',' order by a.privilege_type)
-  from pg_namespace n cross join lateral aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) a join ruoli r on r.oid = a.grantee
-  where n.nspname = 'public' group by r.nome
+  select 'schema:' || quote_ident(nspname), 'proprietario=' || pg_get_userbyid(nspowner) from schemi where nspname <> 'public'
+  union all
+  select format('permessi:schema %I:%s', n.nspname, r.nome), string_agg(a.privilege_type, ',' order by a.privilege_type)
+  from schemi n cross join lateral aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) a join ruoli r on r.oid = a.grantee
+  group by n.nspname, r.nome
   union all
   -- Permessi che riceveranno da soli gli oggetti creati da "postgres" in public
   select format('predefiniti:%s:%s', case d.defaclobjtype when 'r' then 'tabelle' when 'S' then 'sequenze' when 'f' then 'funzioni' else d.defaclobjtype::text end, r.nome),
@@ -153,7 +177,7 @@ voci(k, v) as (
   select 'estensione:' || e.extname, n.nspname from pg_extension e join pg_namespace n on n.oid = e.extnamespace
   union all
   -- Tabelle nostre trasmesse in tempo reale
-  select format('pubblicazione:%s:%s', pubname, format('%I.%I', schemaname, tablename)), 'si' from pg_publication_tables where schemaname = 'public'
+  select format('pubblicazione:%s:%s', pubname, format('%I.%I', schemaname, tablename)), 'si' from pg_publication_tables where schemaname in (select nspname from schemi)
   union all
   select e.value ->> 'k', e.value ->> 'v' from esterne cross join lateral json_array_elements(coalesce(j, '[]')) e
 )

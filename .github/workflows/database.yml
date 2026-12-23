@@ -17,6 +17,10 @@ on:
       operazione:
         type: string
         required: true
+    outputs:
+      superato:
+        description: '"true" se main è già andato avanti: il database non è stato toccato'
+        value: ${{ jobs.produzione.outputs.superato }}
     secrets:
       SUPABASE_DB_PASSWORD:
         required: false
@@ -28,6 +32,9 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read # per leggere le protezioni dell'ambiente
     defaults:
       run:
         working-directory: supabase/pipeline
@@ -38,6 +45,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
+      # Se l'ambiente non esistesse, il lavoro qui sotto lo creerebbe senza protezioni.
+      - name: L'ambiente "produzione" deve accettare solo main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node migrazioni.mjs ambiente
       - run: npm ci --ignore-scripts
       - run: npm test
       - run: node migrazioni.mjs controlla
@@ -48,10 +60,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment: produzione
-    # Una alla volta e mai interrotta a metà.
+    # Una alla volta, mai interrotta a metà; queue: max = chi aspetta non viene annullato da chi arriva dopo.
     concurrency:
       group: database-produzione
       cancel-in-progress: false
+      queue: max
+    outputs:
+      superato: ${{ steps.main.outputs.superato }}
     defaults:
       run:
         working-directory: supabase/pipeline
@@ -65,7 +80,22 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Database temporaneo di confronto
         run: node migrazioni.mjs avvia
+      # Dopo l'attesa in coda può essere arrivato un push più nuovo: ci pensa la sua esecuzione.
+      - name: Questo push è ancora l'ultimo di main?
+        id: main
+        run: |
+          superato=false
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            ultimo=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)
+            [ -n "$ultimo" ] || { echo "::error::main non leggibile"; exit 1; }
+            if [ "$ultimo" != "$GITHUB_SHA" ]; then
+              superato=true
+              echo "Main è andato avanti: database non toccato, se ne occupa l'esecuzione più recente." | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "superato=$superato" >> "$GITHUB_OUTPUT"
       - name: ${{ inputs.operazione }}
+        if: steps.main.outputs.superato == 'false'
         env:
           OPERAZIONE: ${{ inputs.operazione }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
