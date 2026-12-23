@@ -59,8 +59,6 @@ export function StudioForm() {
   const [start, setStart] = useState<Studio>()
   const [pickedFrom, setPickedFrom] = useState<'mese' | 'prossimo' | 'sempre'>()
   const month = monthOf(today())
-  // Se un cambio è già fissato per il mese prossimo, un'altra modifica non lo anticipa.
-  const payFrom = pickedFrom ?? (start?.pay?.previous?.some((p) => p.until >= month) ? 'prossimo' : 'mese')
   useEffect(() => {
     if (form || existing === undefined || !all || (id && !existing)) return
     const used = all.filter((s) => !s.archived).map((s) => studioHex(s))
@@ -71,12 +69,18 @@ export function StudioForm() {
     setForm(existing ?? { name: `Studio ${n}`, color: free?.hex ?? STUDIO_PALETTE[0].hex, weekdays: [] })
   }, [existing, all, form, id])
 
+  // Un compenso già salvato e non toccato non deve impedire le altre modifiche.
+  const wrongPay = !form || sameJson(form.pay, start?.pay) ? undefined : checkPay(form.pay)
+  const payChanged = !!start && !!form && !wrongPay && payTermsChanged(start, form as Studio) && !onlyFillsPrices(start, form as Studio)
+  const hasHistory = !!form?.pay && !!start?.pay?.previous?.length
+  // Una scelta conta solo se il suo campo si vede ancora. Se un cambio è già fissato per il mese prossimo,
+  // un'altra modifica non lo anticipa.
+  const payFrom = (payChanged || hasHistory ? pickedFrom : undefined) ?? (start?.pay?.previous?.some((p) => p.until >= month) ? 'prossimo' : 'mese')
+
   const save = useAsyncAction(async () => {
     if (!form?.name?.trim()) throw new Error('Dai un nome allo studio.')
     if (form.startTime && form.endTime && toMinutes(form.endTime) <= toMinutes(form.startTime))
       throw new Error("Controlla l'orario: la fine viene prima dell'inizio.")
-    // Un compenso già salvato e non toccato non deve impedire le altre modifiche.
-    const wrongPay = sameJson(form.pay, start?.pay) ? undefined : checkPay(form.pay)
     if (wrongPay) throw new Error(wrongPay)
     if (start?.pay && !form.pay && !confirm('Togliere il compenso? Non si calcola più quanto ti deve questo studio, nemmeno per i mesi passati.')) return
     const mine = {
@@ -106,7 +110,6 @@ export function StudioForm() {
       </main>
     )
   if (!form) return <main className="page" aria-busy="true" />
-  const payChanged = !!start && !checkPay(form.pay) && payTermsChanged(start, form as Studio) && !onlyFillsPrices(start, form as Studio)
   const upd = (p: Partial<Studio>) => setForm((f) => ({ ...f, ...p }))
   return (
     <main className="page">
@@ -165,7 +168,7 @@ export function StudioForm() {
             </select>
           </label>
         )}
-        {!payChanged && form.pay && !!start?.pay?.previous?.length && (
+        {!payChanged && hasHistory && (
           <label className="field">
             <span>Compenso dei mesi passati</span>
             <select className="input" value={pickedFrom === 'sempre' ? 'sempre' : ''} onChange={(e) => setPickedFrom(e.target.value === 'sempre' ? 'sempre' : undefined)}>

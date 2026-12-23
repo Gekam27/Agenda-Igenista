@@ -175,6 +175,28 @@ describe('studio e compenso', () => {
     await waitFor(async () => expect((await store.studios.get(s.id))?.pay).toMatchObject({ trackFrom: '2026-09', paymentDays: 60 }))
   })
 
+  it('una scelta sul compenso annullata non cancella lo storico arrivato da un altro telefono', async () => {
+    const s = await store.studios.save({ ...S, pay: { model: 'seduta', amount: 30 } })
+    open(`/studi/${s.id}`)
+    const amount = await screen.findByLabelText(/Importo/)
+    type(amount, '31')
+    type(await screen.findByLabelText(/nuovo compenso vale/i), 'sempre')
+    type(amount, '30')
+    const previous = [{ model: 'seduta' as const, amount: 30, until: '2026-11' }]
+    await act(async () => void (await store.studios.save({ ...s, pay: { model: 'seduta', amount: 50, previous } })))
+    type(screen.getByLabelText('Indirizzo'), 'Via Milano')
+    press('Salva')
+    await waitFor(async () => expect((await store.studios.get(s.id))?.address).toBe('Via Milano'))
+    expect((await store.studios.get(s.id))?.pay).toMatchObject({ amount: 50, previous })
+  })
+
+  it("cambiando l'orario si chiede da quando vale anche con un compenso vecchio non toccato", async () => {
+    const s = await store.studios.save({ ...S, startTime: '09:00', endTime: '13:00', pay: { model: 'ora', amount: 10, trackFrom: '11/2026' } })
+    open(`/studi/${s.id}`)
+    type(await screen.findByLabelText(/^Alle/), '17:00')
+    expect(await screen.findByLabelText(/nuovo compenso vale/i)).toBeTruthy()
+  })
+
   it('uno studio che non esiste non ne crea uno nuovo', async () => {
     open('/studi/non-esiste')
     expect(await screen.findByText(/non c'è più/i)).toBeTruthy()
