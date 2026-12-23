@@ -285,3 +285,47 @@ export function markApproved(head: ChairDraft, ctx: Ctx): ChairDraft {
   delete next.redoId
   return next
 }
+
+const OTHER_DEVICE = 'Scritta anche su un altro dispositivo: scegli quale tenere.'
+
+/**
+ * Due bozze della stessa seduta riviste su due dispositivi senza vedersi: `win` resta la bozza corrente e riceve ciò
+ * che l'igienista ha scritto a mano solo in `lose`. undefined = in `lose` non c'è niente di suo, basta `win`.
+ * Le voci scritte in entrambe in modo diverso restano tutte e due e vanno controllate prima di approvare. I campi
+ * confermati valgono solo se confermati in entrambe. Nessun ordine o ora di adesso: ogni dispositivo ottiene lo stesso.
+ */
+export function mergeParallelDrafts(win: ChairDraft, lose: ChairDraft): ChairDraft | undefined {
+  const sameInput = win.inputFingerprint === lose.inputFingerprint
+  const items = [...win.items]
+  let changed = false
+  for (const it of lose.items) {
+    if (it.origin !== 'utente') continue
+    const i = items.findIndex((x) => x.id === it.id)
+    const cur = items[i]
+    if (cur && cur.text === it.text && cur.section === it.section && !!cur.excluded === !!it.excluded) continue
+    if (cur?.origin === 'regola' && sameInput) {
+      items[i] = it
+      changed = true
+      continue
+    }
+    if (it.excluded || items.some((x) => !x.excluded && x.section === it.section && x.text === it.text)) continue
+    const id = cur ? `${it.id}~${sha256Hex(it.text).slice(0, 12)}` : it.id
+    if (items.some((x) => x.id === id)) continue
+    // Senza fonti: gli appunti sono già coperti dalle voci di `win`.
+    const { proposedField: _p, display: _d, ...rest } = it
+    items.push({ ...rest, id, sources: [], originalText: it.originalText ?? '', reviewed: false, flags: [{ kind: 'ambiguo', reason: OTHER_DEVICE }] })
+    changed = true
+  }
+  if (!changed) return undefined
+  const related = markRelations(items)
+  const next: ChairDraft = {
+    ...win,
+    change: 'ricomposta',
+    items: related,
+    warnings: draftWarnings(related),
+    confirmedFields: win.confirmedFields.filter((f) => lose.confirmedFields.includes(f)),
+    status: statusFor(related, true),
+  }
+  delete next.redoId
+  return next
+}

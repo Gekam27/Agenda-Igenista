@@ -119,6 +119,10 @@ export function startAutoSync(): void {
   store.subscribe(() => {
     if (status.state !== 'syncing') soon()
   })
+  // Gli appunti In poltrona non passano da store.subscribe (niente riletture mentre si detta).
+  store.chairLocal.onCopyChange(() => {
+    if (status.state !== 'syncing') soon()
+  })
   window.addEventListener('online', () => soon(500))
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') soon(500)

@@ -331,6 +331,8 @@ export async function openChairPersistence(
   const owner = await local.owner()
   if (!owner) throw new ChairError('seduta-inesistente', 'Nessuna cassaforte su questo dispositivo.')
   await local.purge()
+  // Appunti arrivati da un altro dispositivo o da un backup, e sedute nate prima della copia di sicurezza.
+  await local.reconcile().catch(() => 0)
   const repo = new LocalChairRepository(local, owner)
   const manager = new ChairSessionManager({ ...deps, repo })
   const drafts = new LocalChairDraftRepository(local, owner, { now: deps.now, newId: deps.newId })

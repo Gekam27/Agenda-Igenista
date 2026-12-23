@@ -21,7 +21,8 @@ import { aad, decryptBytes, decryptJson, encryptJson, fromB64Url, importRawKey }
 import { newId, nextStamp } from '../data/util'
 import { conflictRecord, type ConflictDraft } from '../data/conflictRecord'
 import { validateKdf, type VaultRecord } from '../data/crypto/vault'
-import { deleteVisitChairIn } from '../data/chairLocal'
+import { copyInStep, deleteVisitChairIn, type ChairNoteRow } from '../data/chairLocal'
+import { joinCopies, parseNoteCopy, sameCopy, type NoteCopy } from '../domain/chair/copy'
 
 /**
  * Protocollo di sincronizzazione di questa versione dell'app. Si alza solo per
@@ -275,8 +276,9 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
   const chairVisitGone = new Set<string>()
 
   /**
-   * In poltrona, Fase 2 — tabelle SOLO LOCALI, mai sincronizzate: qui si cancellano soltanto. Per ogni visita
-   * cancellata altrove in questo giro (e non tornata) si cancellano seduta e bozze locali, TRANNE se la cancellazione
+   * In poltrona, Fase 2 — sedute e bozze di lavoro sono SOLO LOCALI (viaggia la loro copia, vedi applyNotes): qui si
+   * cancellano soltanto. Per ogni visita cancellata altrove in questo giro (e non tornata) si cancellano seduta,
+   * bozze e copia, TRANNE se la cancellazione
    * del suo paziente è contestata (conflitto aperto sul paziente: P2, risurrezione perché qui c'erano dati nuovi).
    * Allora la seduta è un dato nuovo che chi ha cancellato non conosceva: resta finché l'utente conferma la
    * cancellazione (conflicts.resolve 'apply-lost' → patients.remove, che la cancella).
@@ -285,10 +287,11 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     if (!chairVisitGone.size) return
     const ids = [...chairVisitGone]
     chairVisitGone.clear()
-    await db.transaction('rw', [db.visits, db.conflicts, db.chairSessions, db.chairDrafts], async () => {
+    await db.transaction('rw', [db.visits, db.conflicts, db.chairSessions, db.chairDrafts, db.chairNotes, db.outbox], async () => {
       for (const id of ids) {
         if (await db.visits.get(id)) continue
-        const session = await db.chairSessions.get(id)
+        const copy = (await db.chairNotes.get(id)) as LocalRow | undefined
+        const session = (await db.chairSessions.get(id)) ?? (copy as { patientId: string } | undefined)
         if (session) {
           const contested = await db.conflicts
             .where('[tbl+recordId]')
@@ -298,9 +301,24 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
           if (contested) continue
         }
         await deleteVisitChairIn(db, id)
+        if (copy) {
+          await db.chairNotes.delete(id)
+          await db.outbox.put({ tbl: 'chairNotes', id, at: nextStamp(copy.updatedAt), ...lineage(trustedLineage(copy)) })
+        }
       }
     })
   }
+
+  /** Sedute In poltrona e loro copie di nuovo pari. Una che non si riesce a unire non ferma la sincronizzazione. */
+  async function reconcileNotes() {
+    vault.key()
+    try {
+      if (await store.chairLocal.reconcile()) touched = true
+    } catch {
+      vault.key() // bloccata a metà giro: errore vero
+    }
+  }
+  const notesQueued = () => db.outbox.where('[tbl+id]').between(['chairNotes', Dexie.minKey], ['chairNotes', Dexie.maxKey]).count()
 
   async function getMeta(): Promise<SyncMeta | undefined> {
     return (await db.syncMeta.get('sync')) as SyncMeta | undefined
@@ -486,6 +504,17 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
           await db.outbox.bulkPut(send.map((r) => ({ tbl: tb, id: r.id as string, at: revive.includes(r.id as string) ? now : r.updatedAt! })))
           continue
         }
+        if (tb === 'chairNotes') {
+          // Appunti non approvati: come i conflitti si uniscono, perché altrove possono essercene di più nuovi e
+          // nessuno li ha ancora riletti. Quelli del cloud si riapplicano sotto, se il backup ha la loro visita.
+          const rows = (await db.chairNotes.toArray()) as LocalRow[]
+          for (const row of rows.filter((x) => !alive.has(`${tb}:${x.id}`))) {
+            const back = gone.has(`${tb}:${row.id}`)
+            if (back) await db.chairNotes.update(row.id as string, { updatedAt: now, verAt: now })
+            await db.outbox.put({ tbl: tb, id: row.id as string, at: back ? now : row.updatedAt!, sent: SENT_UNKNOWN })
+          }
+          continue
+        }
         if (tb === 'worked' && meta.keepWorked) {
           // Il backup non sa niente di queste righe: ognuna con la sua ora, e quelle del cloud si riapplicano sotto.
           await db.outbox.bulkPut((await db.worked.toArray()).map((r) => ({ tbl: tb, id: r.id, at: r.updatedAt, sent: SENT_UNKNOWN })))
@@ -498,9 +527,12 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         for (const k of keys) alive.delete(`${tb}:${k}`)
       }
       // Conflitti del cloud: si riapplicano (sono già oltre il cursore) e si uniscono a quelli del backup.
-      const keep = [...[...alive.values()].filter((r) => r.tbl === 'conflicts'), ...ledger.values()]
+      const notes = [...alive.values()].filter((r) => r.tbl === 'chairNotes')
+      const withVisit = notes.length ? await db.visits.bulkGet(notes.map((r) => r.id)) : []
+      const keep = [...[...alive.values()].filter((r) => r.tbl === 'conflicts'), ...notes.filter((_, i) => withVisit[i]), ...ledger.values()]
+      const kept = new Set(keep)
       // Lapidi per ciò che il backup non contiene (mai per i conflitti: sono le versioni perse).
-      await db.outbox.bulkPut([...alive.values()].filter((r) => r.tbl !== 'conflicts').map((r) => ({ tbl: r.tbl, id: r.id, at: now })))
+      await db.outbox.bulkPut([...alive.values()].filter((r) => !kept.has(r)).map((r) => ({ tbl: r.tbl, id: r.id, at: now })))
       await db.outbox.put({ tbl: 'vault', id: 'vault', at: now })
       const deferred = keep.map(({ tbl, id, updatedAt, deleted, payload, rev }) => ({ tbl, id, updatedAt, deleted, payload, rev, reason: 'da unire dopo il ripristino' }))
       await db.syncMeta.put({ ...meta, cursor, restorePending: false, keepWorked: undefined, deferred, contested: [], skipped: undefined } as SyncMetaRow)
@@ -1123,7 +1155,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
    */
   async function apply(remote: SyncRemote, link: string, r: RemoteRecord, last = false): Promise<boolean> {
     for (let attempt = 0; ; attempt++) {
-      const res = r.tbl === 'conflicts' ? await applyConflictRow(remote, link, r, last) : await applyOnce(remote, link, r)
+      const res = r.tbl === 'conflicts' ? await applyConflictRow(remote, link, r, last) : r.tbl === 'chairNotes' ? await applyNotes(link, r) : await applyOnce(remote, link, r)
       if (res !== 'retry') return res
       if (attempt >= 4) throw new Error('Dati cambiati durante la sincronizzazione, riprovo.')
     }
@@ -1263,6 +1295,112 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     })
   }
 
+  /**
+   * La copia degli appunti In poltrona di una visita (vedi domain/chair/copy.ts). Non sono ancora la nota clinica e
+   * nessuno li ha approvati: due versioni parallele si UNISCONO, senza conflitti da scegliere, e una cancellazione
+   * vale solo per gli appunti che chi ha cancellato conosceva. La seduta locale si aggiorna a fine ricezione
+   * (chairLocal.reconcile), quando è arrivata anche la visita.
+   */
+  async function applyNotes(link: string, r: RemoteRecord): Promise<boolean | 'retry'> {
+    const local0 = (await db.chairNotes.get(r.id)) as LocalRow | undefined
+    const pending0 = await db.outbox.get(['chairNotes', r.id])
+    const key = vault.key()
+    let row: LocalRow | undefined
+    let rLin: Lineage | undefined
+    let merged: { row: LocalRow; ours: boolean } | undefined
+    const open = async (x: LocalRow): Promise<NoteCopy> =>
+      parseNoteCopy((await decryptJson<{ copy?: unknown }>(key, x.payload!, aad('chairNotes', r.id))).copy, r.id, x.patientId as string)
+    if (r.deleted) {
+      if (r.payload) rLin = await decryptJson<Lineage>(key, r.payload, aad('sync:chairNotes', r.id)).catch(() => undefined)
+    } else {
+      let theirs: NoteCopy
+      try {
+        row = await decryptJson<LocalRow>(key, r.payload, aad('sync:chairNotes', r.id))
+        if (row.id !== r.id) throw new Error('id')
+        theirs = await open(row)
+      } catch {
+        throw new DeferError('contenuto illeggibile')
+      }
+      rLin = trustedLineage(row)
+      const mine = local0 && (await open(local0).catch(() => undefined))
+      const lLin = local0 && trustedLineage(local0)
+      const before = (x: Lineage | undefined, y: Lineage | undefined) => !!x?.ver && (x.ver === y?.ver || !!y?.anc?.includes(x.ver))
+      if (mine && !before(lLin, rLin)) {
+        const next = before(rLin, lLin) ? mine : joinCopies(mine, theirs)
+        if (!sameCopy(next, theirs)) {
+          const payload = sameCopy(next, mine) ? local0.payload! : await encryptJson(key, { copy: next }, aad('chairNotes', r.id))
+          merged = { row: { ...local0, payload }, ours: before(rLin, lLin) }
+        }
+      }
+    }
+    return db.transaction('rw', [db.chairNotes, db.chairSessions, db.chairDrafts, db.outbox, db.syncMeta, db.graves], async () => {
+      const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
+      if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
+      const local = (await db.chairNotes.get(r.id)) as LocalRow | undefined
+      const pending = await db.outbox.get(['chairNotes', r.id])
+      if (!same(local, local0) || !samePending(pending, pending0)) return 'retry' as const
+      const put = (x: LocalRow) => db.chairNotes.put(x as unknown as ChairNoteRow)
+      /** Riscrive la copia locale più nuova di quella del cloud, che così la riceve. */
+      const resend = async (x: LocalRow, lin: Lineage, known = false) => {
+        const at = nextStamp([x.updatedAt, pending?.at, r.updatedAt].filter((v): v is string => !!v).sort().pop())
+        await put({ ...x, updatedAt: at, verAt: at, ver: lin.ver, anc: lin.anc })
+        await db.outbox.put({ tbl: 'chairNotes', id: r.id, at, ...(known ? { sent: SENT_UNKNOWN } : {}) })
+        await db.graves.delete(['chairNotes', r.id])
+        touched = true
+      }
+      const grave = local ? undefined : (pending ?? (await db.graves.get(['chairNotes', r.id])))
+
+      if (r.deleted) {
+        if (!local) {
+          if (pending && t(pending.at) <= t(r.updatedAt)) await db.outbox.delete(['chairNotes', r.id])
+          if (rLin?.ver) await db.graves.put({ tbl: 'chairNotes', id: r.id, at: r.updatedAt, ver: rLin.ver, anc: rLin.anc ?? [] })
+          return false
+        }
+        const lLin = trustedLineage(local)
+        const session = await db.chairSessions.get(r.id)
+        // Chi ha cancellato conosceva questi appunti? (La seduta può averne di non ancora copiati.)
+        const known = !!lLin.ver && !!rLin?.anc?.includes(lLin.ver) && (!session || copyInStep(session, lLin.ver))
+        if (rLin?.ver && !known) {
+          await resend(local, lineage(lLin, [rLin.ver, ...(rLin.anc ?? [])]))
+          return false
+        }
+        await db.chairNotes.delete(r.id)
+        if (pending) await db.outbox.delete(['chairNotes', r.id])
+        // Senza discendenza è la lapide di un ripristino "vince il backup": la seduta di qui resta (e rifà la copia).
+        if (rLin?.ver) {
+          await db.graves.put({ tbl: 'chairNotes', id: r.id, at: r.updatedAt, ver: rLin.ver, anc: rLin.anc ?? [] })
+          await deleteVisitChairIn(db, r.id)
+        }
+        touched = true
+        return true
+      }
+
+      const rVer = rLin?.ver
+      if (!local && grave && rVer && (grave.ver === rVer || grave.anc?.includes(rVer))) return false // già cancellata qui, conoscendola
+      if (merged) {
+        if (merged.ours) {
+          // Quella di qui è più nuova. Se il cloud ne ha una con un'ora uguale o più recente non la prenderebbe.
+          if (t(local!.updatedAt) > t(r.updatedAt)) return false
+          await resend(local!, trustedLineage(local!), true)
+          return false
+        }
+        await resend(merged.row, lineage(trustedLineage(local!), [...(rVer ? [rVer] : []), ...(rLin?.anc ?? [])]))
+        return true
+      }
+      if (local && sameJson(local, row) && !pending) return false
+      if (pending && t(pending.at) > t(r.updatedAt)) {
+        // La nostra voce in coda (più recente) può aver già sostituito questa nel cloud: la si rimanda.
+        await resend(row!, trustedLineage(row!), true)
+        return true
+      }
+      await put(row!)
+      if (pending) await db.outbox.delete(['chairNotes', r.id])
+      await db.graves.delete(['chairNotes', r.id])
+      touched = true
+      return true
+    })
+  }
+
   async function applyOnce(remote: SyncRemote, link: string, r: RemoteRecord): Promise<boolean | 'retry'> {
     const table = db.table(r.tbl)
     const local0 = (await table.get(r.id)) as LocalRow | undefined
@@ -1295,7 +1433,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         ? { ver: pending0.ver, anc: pending0.anc }
         : grave0
 
-    if (wins && r.deleted && r.tbl === 'patients' && local0) {
+    if (wins && r.deleted && (r.tbl === 'patients' || r.tbl === 'visits') && local0) {
       const res = await resurrectIfNewData(link, r, local0, pending0, rLin)
       if (res !== 'no') return res
     }
@@ -1401,6 +1539,8 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
    * La versione è deterministica: più telefoni che fanno la stessa cosa producono la
    * stessa versione, senza conflitti doppi. Lapidi senza elenco (app vecchie, ripristino
    * da backup): nessuna resurrezione, si cancella come prima.
+   *
+   * Lo stesso vale per una visita con appunti In poltrona non approvati che chi l'ha cancellata non conosceva.
    */
   async function resurrectIfNewData(
     link: string,
@@ -1417,7 +1557,13 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       known.set(`${tbl}:${id}`, (vers ?? '').split('|'))
     }
     const unseen: string[] = []
-    for (const tbl of PATIENT_CHILD_TABLES) {
+    const notes = r.tbl === 'visits' ? ((await db.chairNotes.get(r.id)) as LocalRow | undefined) : undefined
+    if (r.tbl === 'visits') {
+      const session = await db.chairSessions.get(r.id)
+      const ver = notes && trustedLineage(notes).ver
+      if (notes && (!known.get(`chairNotes:${r.id}`)?.includes(ver ?? '') || (session && !copyInStep(session, ver)))) unseen.push(`chairNotes:${r.id}`)
+    }
+    for (const tbl of r.tbl === 'patients' ? PATIENT_CHILD_TABLES : []) {
       const rows = (await db.table(tbl).where('[patientId+date]').between([r.id, Dexie.minKey], [r.id, Dexie.maxKey], true, true).toArray()) as LocalRow[]
       for (const row of rows) {
         const k = `${tbl}:${row.id}`
@@ -1427,7 +1573,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     // Modifiche parallele di dati conosciuti, perse contro la loro cancellazione (arrivata
     // prima): sono conflitti aperti qui, anche loro dati nuovi.
     // Quelli che chi ha cancellato conosceva (e ha cancellato) non sono dati nuovi.
-    for (const c of (await db.conflicts.filter((x) => x.patientId === r.id && x.status === 'open' && x.tbl !== 'patients').toArray()) as LocalRow[]) {
+    if (r.tbl === 'patients') for (const c of (await db.conflicts.filter((x) => x.patientId === r.id && x.status === 'open' && x.tbl !== 'patients').toArray()) as LocalRow[]) {
       if (!known.has(`conflicts:${c.id}`)) unseen.push(`conflicts:${c.id}`)
     }
     if (!unseen.length) return 'no'
@@ -1437,15 +1583,15 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     const anc = [...new Set([rLin.ver, ...(base.ver ? [base.ver] : []), ...(base.anc ?? []), ...(rLin.anc ?? [])])].slice(0, 128)
     // Subito dopo la cancellazione, uguale su ogni telefono (niente "adesso").
     const at = new Date(t(r.updatedAt) + 1).toISOString()
-    const conflict = await buildConflict('patients', r.id, { kind: 'deleted-elsewhere', lostAt: r.updatedAt, lostVer: rLin.ver, winnerVer: ver, ...(rLin.unsent && rLin.unsent !== base.ver && !base.anc?.includes(rLin.unsent) ? { unsentEdit: true } : {}) })
+    const conflict = await buildConflict(r.tbl, r.id, { kind: 'deleted-elsewhere', lostAt: r.updatedAt, lostVer: rLin.ver, winnerVer: ver, ...(rLin.unsent && rLin.unsent !== base.ver && !base.anc?.includes(rLin.unsent) ? { unsentEdit: true } : {}) })
     return db.transaction('rw', [db.patients, db.outbox, db.syncMeta, db.conflicts, db.graves, ...PATIENT_CHILD_TABLES.map((x) => db.table(x))], async () => {
       const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
       if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
-      if (!same((await db.patients.get(r.id)) as LocalRow | undefined, local0) || !samePending(await db.outbox.get(['patients', r.id]), pending0)) return 'retry' as const
-      await db.patients.put({ ...local0, updatedAt: at, ver, anc, verAt: at, ...(base.ver ? { rez: base.ver } : {}) } as never)
+      if (!same((await db.table(r.tbl).get(r.id)) as LocalRow | undefined, local0) || !samePending(await db.outbox.get([r.tbl, r.id]), pending0)) return 'retry' as const
+      await db.table(r.tbl).put({ ...local0, updatedAt: at, ver, anc, verAt: at, ...(base.ver ? { rez: base.ver } : {}) } as never)
       // `sent`: questa versione può esistere anche altrove (stessa su ogni telefono).
-      await db.outbox.put({ tbl: 'patients', id: r.id, at, sent: ver })
-      await db.graves.delete(['patients', r.id])
+      await db.outbox.put({ tbl: r.tbl, id: r.id, at, sent: ver })
+      await db.graves.delete([r.tbl, r.id])
       await putConflict(conflict)
       touched = true
       return true
@@ -1564,14 +1710,18 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         try {
           await checkProtocol(remote)
           const run: Run = { link: linkOf(meta), key: vault.key() }
+          // Appunti In poltrona scritti prima di avere una copia, o la cui copia non era riuscita.
+          await reconcileNotes()
           await syncVault(remote, meta, run)
           let pushed = await push(remote, run)
           const fresh = await getMeta()
           if (!fresh || linkOf(fresh) !== linkOf(meta)) throw new SyncAbortedError()
           const { changed, deferred } = await pull(remote, fresh)
-          // Conflitti rilevati durante la ricezione: inviati subito, così gli altri
+          await purgeChairOfDeletedVisits()
+          await reconcileNotes()
+          // Conflitti rilevati durante la ricezione (e appunti uniti): inviati subito, così gli altri
           // dispositivi li vedono al loro prossimo giro (non a quello dopo).
-          if (conflictsQueued) pushed += await push(remote, run)
+          if (conflictsQueued || (await notesQueued())) pushed += await push(remote, run)
           await pruneGraves()
           await patchMeta(linkOf(meta), { lastSyncAt: new Date().toISOString() })
           const done = await getMeta()
