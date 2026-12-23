@@ -35,10 +35,19 @@ interfaccia che possono leggere la seduta.
 
 ## Differenze dal laboratorio
 
-Non ci sono, perché mancano i motori o perché sono in un'altra PR: trasferimento al PC (PR 52), stampa, formato
+Non ci sono, perché mancano i motori: stampa, formato
 discorsivo, allegati, cronometro. La categoria dell'appunto è "Nota clinica" o "Solo personale": la sezione la propone il
 motore e si corregge in revisione. In più rispetto al laboratorio: sondaggio completo, testi non salvati con "Salva qui",
 note già in cartella da aggiungere o sostituire, rettifica con motivo dopo la chiusura.
+
+## Trasferisci al PC (PR 52)
+
+Nei Documenti, scheda Studio, "Trasferisci al PC" apre `src/pages/chair/Transfer.tsx`: il lato telefono del
+laboratorio (`Transfer.tsx` e `transfer.css` di Codex), senza simulazione del PC e senza modalità Turno (solo
+modalità A). La logica è `PhoneTransfer` (`src/transfer/`): QR o invito incollato, codice di 6 cifre, conferma
+della postazione, sezioni intere, invio, revoca; parte solo la nota approvata, con lo stato dell'approvazione dal
+composer (una nota da riapprovare non parte). Uscendo a metà il collegamento si chiude. Il pulsante compare solo in
+**modalità di test** (Impostazioni › Prove tecniche) finché non è provato sui dispositivi e la 0015 non è applicata.
 
 ## Verificato in simulazione
 

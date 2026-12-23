@@ -189,3 +189,9 @@ La prova `#/prova/invia-pc` si apre solo in modalità di test: Impostazioni → 
 (spenta di default, flag `modalita-test` in localStorage, sempre accesa nella build "prova"). Accesa, compare il
 collegamento "Prova invio della nota al PC". Spenta, la pagina rimanda alle Impostazioni. Risolve D6 (prova raggiungibile
 da chiunque nella build di produzione). Sull'iPhone installato: Impostazioni → Modalità di test → Prova invio della nota al PC.
+
+### "Trasferisci al PC" nella schermata In poltrona (2026-12-24)
+Documenti › Studio › "Trasferisci al PC" (solo in modalità di test): `src/pages/chair/Transfer.tsx`, design del
+laboratorio di Codex, logica `PhoneTransfer`, stato dell'approvazione dal composer (chiude D4 per la UI vera).
+Test: `src/pages/chair/Transfer.test.tsx` (invio con sezione esclusa, personale mai inviato, "Non corrisponde",
+nota da riapprovare, revoca dopo l'invio, uscita a metà, invito non valido) e `Documents.transfer.test.tsx`.

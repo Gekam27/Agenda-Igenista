@@ -4,7 +4,9 @@ import type { ChairComposer } from '../../domain/chair/organize/composer'
 import { SECTION_TITLES, type TextOutput } from '../../domain/chair/organize/types'
 import { useQuery } from '../../ui/hooks'
 import { Icon } from '../../ui/Icon'
+import { testModeOn } from '../../ui/testMode'
 import { fieldLabel, fieldText } from './review'
+import { Transfer } from './Transfer'
 
 const TABS = ['Studio', 'Personale', 'Paziente', 'Richiamo'] as const
 type Tab = (typeof TABS)[number]
@@ -27,6 +29,7 @@ export function Documents({ composer, visit, back, finish }: { composer: ChairCo
   const [tab, setTab] = useState<Tab>('Studio')
   const [copied, setCopied] = useState('')
   const [show, setShow] = useState(false)
+  const [sending, setSending] = useState(false)
   const { data: out, error } = useQuery(() => composer.outputs({ visitId: visit.id, patientId: visit.patientId }), [composer, visit.id, visit.patientId])
   const note = visit.approvedNote
   if (!out || !note) {
@@ -49,6 +52,11 @@ export function Documents({ composer, visit, back, finish }: { composer: ChairCo
   const originals = note.originals ?? []
   const fields = out.campiStrutturati.filter((f) => tab === 'Studio' || (tab === 'Richiamo' && (f.field === 'nextRecall' || f.field === 'nextTime')))
 
+  // Trasferimento al PC (Fase 4): solo in modalità di test finché non è provato sui dispositivi e la 0015 non è
+  // applicata (decisione di Mario, 2026-12-23).
+  if (sending) {
+    return <Transfer visit={visit} status={() => composer.approvalStatus({ visitId: visit.id, patientId: visit.patientId })} close={() => setSending(false)} />
+  }
   if (show) {
     return (
       <section className="sc-show" aria-label={TITLE.Paziente}>
@@ -126,6 +134,11 @@ export function Documents({ composer, visit, back, finish }: { composer: ChairCo
             }
           >
             Copia la nota
+          </button>
+        )}
+        {tab === 'Studio' && testModeOn() && (
+          <button type="button" onClick={() => setSending(true)}>
+            Trasferisci al PC
           </button>
         )}
         {tab === 'Paziente' && now.sections.length > 0 && <button type="button" className="sc-main" onClick={() => setShow(true)}>Mostra al paziente</button>}
