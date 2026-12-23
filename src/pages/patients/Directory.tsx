@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { store } from '../../data'
 import { normalize } from '../../data/util'
-import { fullName } from '../../domain/patients'
+import { fullName, matchesPatient } from '../../domain/patients'
 import { useQuery } from '../../ui/hooks'
 import { StudioBadge } from '../../ui/studio'
 import { Icon } from '../../ui/Icon'
@@ -29,18 +29,11 @@ export function Directory({ selected }: { selected?: string }) {
       }
     // La ricerca dello store restituisce solo pazienti attivi.
     const rows = await store.patients.list({ ...options, includeArchived: true })
-    const tokens = normalize(q).split(' ')
     return {
       q,
       studioId,
       archived,
-      results: rows.filter(
-        (p) =>
-          p.archived &&
-          tokens.every((t) =>
-            normalize([fullName(p), p.taxCode, p.phone, p.birthDate].join(' ')).includes(t),
-          ),
-      ),
+      results: rows.filter((p) => p.archived && matchesPatient(p, q)),
     }
   }, [q, studioId, archived])
   const results =
