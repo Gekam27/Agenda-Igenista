@@ -632,7 +632,14 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       try {
         n += await pushEntries(remote, uid, entries, run, known, rejected)
       } catch (err) {
-        if (!isUnknownTable(err)) throw err
+        if (!isUnknownTable(err)) {
+          // Rete caduta: si ricorda comunque ciò che è stato rifiutato, per non ricaricarlo a ogni giro.
+          if (rejected.length) {
+            const all = new Map([...known.values(), ...rejected].map((x) => [`${x.tbl}:${x.id}`, x]))
+            await patchMeta(link, { rejected: [...all.values()] })
+          }
+          throw err
+        }
         if (!waiting.includes(tbl)) waiting.push(tbl)
       }
     }
@@ -679,7 +686,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
           // La lapide porta (cifrata) la sua discendenza: serve a riconoscere i conflitti.
           // Conflitto cancellato (paziente cancellato): via anche il file della versione persa.
           if (e.tbl === 'conflicts') resolvedFiles.push(conflictBlobPath(uid, e.id, 'image'), conflictBlobPath(uid, e.id, 'thumb'))
-          const lin = { ver: e.ver, anc: e.anc ?? [], ...(e.children ? { children: e.children } : {}), ...(e.unsent ? { unsent: true } : {}) }
+          const lin = { ver: e.ver, anc: e.anc ?? [], ...(e.children ? { children: e.children } : {}), ...(e.unsent ? { unsent: e.unsent } : {}) }
           const payload = e.ver ? await encryptJson(run.key, lin, aad(`sync:${e.tbl}`, e.id)) : ''
           out.push({ tbl: e.tbl, id: e.id, updatedAt: e.at, deleted: true, payload })
           continue
@@ -1217,7 +1224,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     const key = vault.key()
 
     let row: LocalRow | undefined
-    let rLin: (Lineage & { children?: string[]; unsent?: boolean }) | undefined
+    let rLin: (Lineage & { children?: string[]; unsent?: string }) | undefined
     if (!r.deleted) {
       try {
         row = await decryptJson<LocalRow>(key, r.payload, aad(`sync:${r.tbl}`, r.id))
@@ -1231,7 +1238,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       }
       rLin = trustedLineage(row)
     } else if (r.payload) {
-      rLin = await decryptJson<Lineage & { children?: string[]; unsent?: boolean }>(key, r.payload, aad(`sync:${r.tbl}`, r.id)).catch(() => undefined)
+      rLin = await decryptJson<Lineage & { children?: string[]; unsent?: string }>(key, r.payload, aad(`sync:${r.tbl}`, r.id)).catch(() => undefined)
     }
     const grave0 = local0 || pending0 ? undefined : await db.graves.get([r.tbl, r.id])
     const lLin: Lineage | undefined = local0
@@ -1352,7 +1359,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     r: RemoteRecord,
     local0: LocalRow,
     pending0: OutboxEntry | undefined,
-    rLin: (Lineage & { children?: string[]; unsent?: boolean }) | undefined,
+    rLin: (Lineage & { children?: string[]; unsent?: string }) | undefined,
   ): Promise<boolean | 'retry' | 'no'> {
     if (!rLin?.ver || !Array.isArray(rLin.children)) return 'no'
     // Per ogni dato conosciuto: la versione cancellata e le sue precedenti più recenti.
@@ -1382,7 +1389,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     const anc = [...new Set([rLin.ver, ...(base.ver ? [base.ver] : []), ...(base.anc ?? []), ...(rLin.anc ?? [])])].slice(0, 128)
     // Subito dopo la cancellazione, uguale su ogni telefono (niente "adesso").
     const at = new Date(t(r.updatedAt) + 1).toISOString()
-    const conflict = await buildConflict('patients', r.id, { kind: 'deleted-elsewhere', lostAt: r.updatedAt, lostVer: rLin.ver, winnerVer: ver, ...(rLin.unsent ? { unsentEdit: true } : {}) })
+    const conflict = await buildConflict('patients', r.id, { kind: 'deleted-elsewhere', lostAt: r.updatedAt, lostVer: rLin.ver, winnerVer: ver, ...(rLin.unsent && rLin.unsent !== base.ver && !base.anc?.includes(rLin.unsent) ? { unsentEdit: true } : {}) })
     return db.transaction('rw', [db.patients, db.outbox, db.syncMeta, db.conflicts, db.graves, ...PATIENT_CHILD_TABLES.map((x) => db.table(x))], async () => {
       const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
       if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()
@@ -1544,9 +1551,14 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
    */
   async function sendableCount(): Promise<number> {
     const meta = await getMeta()
-    const held = new Set((meta?.rejected ?? []).map((r) => `${r.tbl}:${r.id}`))
     const waiting = meta?.waitingTables ?? []
-    return db.outbox.filter((e) => !waiting.includes(e.tbl) && !held.has(`${e.tbl}:${e.id}`)).count()
+    const queued = new Set(((await db.outbox.toArray()).filter((e) => !waiting.includes(e.tbl))).map((e) => `${e.tbl}:${e.id}`))
+    // Rifiutato solo finché è ancora la stessa versione: sostituito con uno più piccolo può partire.
+    for (const r of meta?.rejected ?? []) {
+      const row = (await db.table(r.tbl).get(r.id)) as LocalRow | undefined
+      if (row && row.ver === r.ver) queued.delete(`${r.tbl}:${r.id}`)
+    }
+    return queued.size
   }
 
   return { link, adoptRemoteVault, resolveRestore, unlink, sync, getMeta, pendingCount, sendableCount }

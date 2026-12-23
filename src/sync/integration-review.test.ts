@@ -294,3 +294,89 @@ describe('invio', () => {
     expect(await a.engine.pendingCount()).toBe(1)
   })
 })
+
+describe('trovati dalla revisione indipendente', () => {
+  it('R-A: visita nuova da In poltrona, salvataggi automatici con l ultima versione salvata: la modifica di B resta', async () => {
+    const { cloud, a, b, p } = await setup()
+    // Come Chair.tsx persist(): modulo senza id, poi id e updatedAt dell'ultimo salvataggio.
+    const form = { ...VISIT, patientId: p.id, notes: 'uno' }
+    const v = await a.store.visits.save({ ...form, id: undefined } as never)
+    await syncAll(cloud, [a, b], 1)
+    await tick()
+    await b.store.visits.save({ ...(await b.store.visits.get(v.id))!, notes: 'B: allergia' })
+    await syncAll(cloud, [b, a], 1)
+    await a.store.visits.save({ ...form, notes: 'uno due', id: v.id, updatedAt: v.updatedAt } as never)
+    await syncAll(cloud, [a, b])
+    expect(await openLost(b)).toEqual(['B: allergia'])
+  })
+
+  it('R-B: didascalia riscritta da un app vecchia che copia ver: non passa per nostra', async () => {
+    const { a, p } = await setup()
+    const ph = await a.store.photos.add({ patientId: p.id, kind: 'altro', date: '2026-12-19', caption: 'base', image: new Blob(['x']), thumb: new Blob(['y']) } as never)
+    // L'app vecchia riscrive la riga tenendo ver/anc/verAt (docs/CONFLITTI-CLINICI.md).
+    const row = (await a.store.db.photos.get(ph.id))! as never as Record<string, unknown>
+    const sec = await import('../data/crypto/crypto')
+    const old = await sec.decryptJson<Record<string, unknown>>(a.store.vault.key(), row.payload as string, sec.aad('photos', ph.id))
+    const payload = await sec.encryptJson(a.store.vault.key(), { ...old, caption: 'da app vecchia' }, sec.aad('photos', ph.id))
+    await a.store.db.photos.put({ ...row, payload, updatedAt: new Date(Date.now() + 5).toISOString() } as never)
+    expect((await a.store.photos.get(ph.id))!.caption).toBe('da app vecchia')
+    await a.store.photos.update({ ...ph, caption: 'dal modulo' } as never)
+    expect((await a.store.conflicts.list()).map((c) => c.lost?.caption)).toEqual(['da app vecchia'])
+  })
+
+  it('R-C: un altra scrittura della stessa scheda assorbe la versione di B, poi salva il modulo aperto', async () => {
+    const { cloud, a, b, v } = await setup()
+    const form = (await a.store.visits.get(v.id))!
+    await tick()
+    await b.store.visits.save({ ...(await b.store.visits.get(v.id))!, notes: 'B: allergia' })
+    await syncAll(cloud, [b, a], 1)
+    await a.store.visits.save({ ...(await a.store.visits.get(v.id))!, plaqueIndex: 20 }) // es. applyField
+    await a.store.visits.save({ ...form, notes: 'A modulo' })
+    await syncAll(cloud, [a, b])
+    expect(await openLost(b)).toEqual(['B: allergia'])
+  })
+
+  it('R-D: S14 dopo un invio caduto: la perdita è dichiarata', async () => {
+    const { cloud, a, b, p } = await setup()
+    await b.store.visits.save({ ...VISIT, patientId: p.id, notes: 'nuova' } as never)
+    await tick()
+    await a.store.patients.save({ ...(await a.store.patients.get(p.id))!, allergies: 'mai arrivata' })
+    const r = cloud.remote()
+    r.push = async () => { throw new Error('Failed to fetch') }
+    await expect(a.engine.sync(r)).rejects.toThrow()
+    await a.store.patients.remove(p.id)
+    await syncAll(cloud, [a, b, a, b], 2)
+    expect((await b.store.patients.get(p.id))!.allergies).toBeUndefined()
+    expect((await b.store.conflicts.list()).map((c) => [c.tbl, c.unsentEdit])).toEqual([['patients', true]])
+  })
+
+  it('R-F: file sostituito con uno più piccolo durante un giro: può partire subito', async () => {
+    const { cloud, a } = await setup()
+    const base = { title: 'G', category: 'altro', date: '2026-12-01', fileName: 'g.pdf' }
+    const doc = await a.store.docs.save({ ...base, file: new Blob([new Uint8Array(2000)]) } as never)
+    const r = cloud.remote(), put = r.putBlob
+    r.putBlob = async (x, y) => { if (y.length > 1000) throw new Error('exceeded the maximum allowed size'); return put(x, y) }
+    const pull = r.pull
+    let once = true
+    r.pull = async (...x) => { if (once) { once = false; await a.store.docs.save({ ...base, id: doc.id, file: new Blob(['s']) } as never) } return pull(...x) }
+    await a.engine.sync(r)
+    expect(await a.engine.pendingCount()).toBe(1)
+    expect(await a.engine.sendableCount()).toBe(1)
+  })
+
+  it('R-G: l approvazione arriva mentre un salvataggio automatico è in corso: la nota approvata resta', async () => {
+    const { a, v } = await setup()
+    const form = (await a.store.visits.get(v.id))!
+    const approvedNote = { version: 1, hash: 'h', text: 'NOTA', sections: [], appliedFields: [], fromDraftId: 'd', sourceFingerprint: 'f', approvedAt: 'x' }
+    const get = a.store.db.visits.get.bind(a.store.db.visits)
+    let calls = 0
+    vi.spyOn(a.store.db.visits, 'get').mockImplementation((async (id: string) => {
+      const r = await get(id)
+      if (++calls === 1) await a.store.visits.save({ ...form, notes: 'NOTA', approvedNote } as never)
+      return r
+    }) as never)
+    await a.store.visits.save({ ...form, notes: 'autosave' })
+    vi.restoreAllMocks()
+    expect((await a.store.visits.get(v.id))!.approvedNote).toBeTruthy()
+  })
+})

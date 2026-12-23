@@ -17,6 +17,14 @@ nessuna nuova versione Dexie, `SYNC_PROTOCOL` resta 3, `min_protocol` resta 1, `
 | V8 | Media | Accesso scaduto con rete debole: l'app diceva "Accedi di nuovo". Su iPhone l'errore di rete compariva come "Load failed" | Riconosciuto come assenza di rete | `status.test.ts` |
 | V9 | Bassa | `filesNotResent` era calcolato ma non mostrato da nessuna parte. Con una tabella non accettata dal cloud l'app ripartiva ogni 3 secondi | Avviso nello stato; `sendableCount()` | `status.test.ts`, I5 |
 
+## Revisione indipendente
+
+Un revisore separato ha riprodotto altri 8 casi. Sette sono corretti, con i test "trovati dalla revisione indipendente" e
+`push-offline.test.ts`: visita nuova di In poltrona senza versione di partenza (`Chair.tsx`), versione di B assorbita da
+un'altra scrittura della stessa scheda, righe riscritte da app vecchie, S14 dopo un invio caduto, notifica del mattino che
+non si spegneva senza rete, file sostituito durante un giro, nota approvata persa se l'approvazione arrivava durante un
+salvataggio (difetto già presente su `main`). L'ottavo è il caso teorico elencato nei limiti.
+
 ## Simulazione casuale
 
 `src/sync/simulation.test.ts`: tre dispositivi con orologi sfasati, rete che cade prima o dopo l'effetto di una
@@ -30,7 +38,9 @@ sostituito l'avesse visto e che nessuna seduta sia senza paziente. In CI girano 
 - **S14**: vedi [PAZIENTE-CANCELLATO.md](PAZIENTE-CANCELLATO.md). La condizione esiste ancora; ora la perdita è dichiarata.
 - **Pagine che non passano `updatedAt`** (pagamenti, corsi ECM, scadenze, documenti in `Work.tsx`): per loro V1 vale
   solo quando il modulo passa `updatedAt` del record caricato.
-- **Due moduli aperti nella stessa scheda** sullo stesso record: vince l'ultimo salvataggio, senza conflitto.
+- **Due moduli aperti nella stessa scheda** sullo stesso record: vince l'ultimo salvataggio, senza conflitto. Le versioni
+  arrivate da altri dispositivi nel frattempo si conservano comunque (R-C).
+- **Scheda paziente oltre un milione di caratteri**: rifiutata dal cloud, ma le sue sedute partono lo stesso. Caso teorico.
 - **Web Locks**: dove il browser non li ha, due schede possono sincronizzare insieme. I controlli in transazione restano.
 
 ## Prove che richiedono dispositivi veri
