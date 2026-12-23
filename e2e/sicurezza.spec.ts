@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { enableLock, go, PASS, loadDemo, setUpVault, unlock, watchErrors } from './helpers'
+import { acceptDialogs, enableLock, go, PASS, loadDemo, setUpVault, unlock, watchErrors } from './helpers'
 
 test('blocco, frase sbagliata, sblocco e recupero con la chiave', async ({ page }) => {
   const errors = watchErrors(page)
@@ -78,4 +78,56 @@ test('backup e ripristino su un altro telefono', async ({ page, browser }, info)
     expect(errors2).toEqual([])
     await ctx.close()
   }
+})
+
+test('ripristino dalle Impostazioni: file sbagliato, chiave di recupero, annulla', async ({ page }, info) => {
+  const errors = watchErrors(page)
+  acceptDialogs(page)
+  const key = await setUpVault(page)
+  await go(page, '#/impostazioni#backup')
+  // Condivisione annullata: il file non è stato salvato, il promemoria deve restare.
+  await page.evaluate(() => {
+    Object.assign(navigator, { canShare: () => true, share: () => Promise.reject(new DOMException('annullato', 'AbortError')) })
+  })
+  const make = page.getByRole('button', { name: 'Fai il backup adesso' })
+  await make.click()
+  await expect(make).toBeEnabled()
+  await expect(page.getByText('Ultimo backup: mai')).toBeVisible()
+  await page.evaluate(() => Object.assign(navigator, { canShare: () => false }))
+  const dl = page.waitForEvent('download')
+  await make.click()
+  const file = info.outputPath('vuoto.agenda')
+  await (await dl).saveAs(file)
+  await expect(page.getByText('Ultimo backup: mai')).toBeHidden()
+
+  await loadDemo(page)
+  await go(page, '#/pazienti')
+  const count = (await page.getByText(/^\d+ pazienti$/).textContent())!
+
+  await go(page, '#/impostazioni#backup')
+  await page.getByRole('button', { name: 'Ripristina da un backup' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Ripristina da un backup' })
+  // Prima il file giusto, poi uno sbagliato: vale quello mostrato, non il precedente.
+  await sheet.getByLabel('File di backup').setInputFiles(file)
+  await sheet.getByLabel('File di backup').setInputFiles({ name: 'altro.agenda', mimeType: 'text/plain', buffer: Buffer.from('non sono un backup') })
+  await sheet.getByLabel('Frase segreta del backup').fill(PASS)
+  await sheet.getByRole('button', { name: 'Sostituisci i dati' }).click()
+  await expect(sheet.getByText('Il file non è un backup valido di Agenda Igienista.')).toBeVisible()
+
+  await sheet.getByLabel('File di backup').setInputFiles(file)
+  await sheet.getByLabel('Uso la chiave di recupero').check()
+  await sheet.getByRole('textbox', { name: 'Chiave di recupero' }).fill(key)
+  await sheet.getByLabel(/Nuova frase segreta/).fill('altra frase segreta lunghissima')
+  await sheet.getByRole('button', { name: 'Sostituisci i dati' }).click()
+  await expect(page.getByText('Backup ripristinato')).toBeVisible({ timeout: 30_000 })
+  await go(page, '#/pazienti')
+  await expect(page.getByText(count, { exact: true })).toBeHidden()
+
+  await go(page, '#/impostazioni#backup')
+  await expect(page.getByText('Prima di ripristinare un backup')).toBeVisible()
+  await page.getByRole('button', { name: /^Rimetti i dati/ }).click()
+  await expect(page.getByText('Dati di prima rimessi')).toBeVisible({ timeout: 30_000 })
+  await go(page, '#/pazienti')
+  await expect(page.getByText(count, { exact: true })).toBeVisible()
+  expect(errors).toEqual([])
 })

@@ -106,7 +106,6 @@ describe('dexieStore', () => {
     const text = JSON.stringify(file)
     expect(text).not.toContain('Rossi')
     expect(text).not.toContain('Studio 1')
-    expect((await store.settings.get()).lastBackupAt).toBe(file.exportedAt)
 
     const other = createDexieStore({ dbName: `restore-${Date.now()}`, fastKdfForTests: true })
     await expect(other.backup.importAll(file, { passphrase: 'sbagliata sbagliata' })).rejects.toThrow()
