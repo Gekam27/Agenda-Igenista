@@ -72,7 +72,7 @@ describe('vincoli della missione', () => {
 
   it('le tabelle sincronizzate sono quelle di prima (le tabelle della seduta non ci sono)', () => {
     expect([...SYNC_TABLES].sort()).toEqual(
-      ['studios', 'treatmentTypes', 'patients', 'appointments', 'visits', 'photos', 'shares', 'consents', 'aiNotes', 'payments', 'ecm', 'deadlines', 'docs', 'conflicts'].sort(),
+      ['studios', 'treatmentTypes', 'patients', 'appointments', 'visits', 'photos', 'shares', 'consents', 'aiNotes', 'payments', 'ecm', 'deadlines', 'docs', 'conflicts', 'worked'].sort(),
     )
   })
 

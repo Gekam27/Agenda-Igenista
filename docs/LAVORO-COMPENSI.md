@@ -30,10 +30,30 @@ Tutto sta nel payload cifrato: nessuna tabella nuova, nessuna migrazione.
 - **Scadenze annuali**: una già segnata oggi non avanza di un altro anno con un secondo tocco.
 - **ECM**: il triennio in corso non si salva nelle impostazioni, così il successivo parte da solo.
 
+## Eliminare un paziente non cambia i compensi
+
+Decisione di Mario, 23 dicembre 2026. Eliminando un paziente spariscono scheda, visite, foto, consensi e
+appuntamenti. Delle sedute fatte o non presentate resta una riga nella tabella `worked` (Dexie v9, nessun SQL).
+
+- **Cosa resta:** data, studio, tipo di seduta, durata, stato. Servono tutti al calcolo (giornata, turno, listino,
+  ore, non presentati). **Cosa non resta:** nome, codice del paziente, orario, note, date di creazione della seduta.
+- **Perché le sedute e non un importo:** turni e giornate si pagano una volta al giorno, insieme agli altri pazienti;
+  un importo fisso si conterebbe due volte. Così valgono anche le correzioni del compenso.
+- **Mai due volte:** la riga ha lo stesso id della seduta. `appointments.worked()` la ignora se la seduta esiste ancora
+  (backup vecchio, paziente tornato per dati nuovi). Togliere una singola seduta toglie anche la sua riga.
+- **Sincronizzazione:** la riga la scrive solo chi elimina e parte prima delle lapidi, così gli altri dispositivi non
+  vedono i compensi scendere. Vince la più recente, senza conflitti. Nel cloud è cifrata come tutto il resto.
+- **Ripristino:** l'eliminazione aggiunge le righe anche alle istantanee, quindi "Annulla ripristino" non riporta il
+  paziente e non abbassa i compensi. Sono nei backup; un backup vecchio, senza la tabella, resta valido.
+- **Collegabilità:** l'id non identifica nessuno da solo. Chi ha un backup fatto prima dell'eliminazione può
+  ricollegarlo, ma in quel file c'è già il paziente intero. L'id compare anche nella lapide cifrata del paziente.
+- **Limiti:** un'eliminazione fatta da un'app non aggiornata non lascia righe; i pazienti eliminati prima di questa
+  versione non si recuperano; una seduta passata rimasta "prevista" non è maturata e sparisce col paziente.
+  I riepiloghi non economici (Recap) contano solo i pazienti presenti.
+
 ## Limiti noti
 
 - Un prezzo mancante in un vecchio listino a percentuale non si può più aggiungere dopo essere passati a un altro modello.
-- Cancellare per sempre un paziente cancella anche le sue sedute: il maturato dei mesi passati scende.
 - Un'app non aggiornata conserva `previous`, ma calcola tutti i mesi con il compenso attuale.
 - Lo stesso pagamento segnato su due telefoni offline resta doppio: sono due record diversi.
 - "Da incassare" guarda gli ultimi 12 mesi; una seduta passata rimasta "prevista" non si conta.

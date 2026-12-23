@@ -22,7 +22,6 @@ import {
 } from './types'
 import { newId, nextStamp, normalize, nowIso } from './util'
 import { conflictRecord } from './conflictRecord'
-import { sha256Hex } from '../domain/chair/organize/sha256'
 import {
   aad,
   decryptBytes,
@@ -344,7 +343,7 @@ const PLAIN: Record<string, readonly string[]> = {
 function workedRow(a: Row, at: string, prev?: Row): Row | undefined {
   if (a.status !== 'fatto' && a.status !== 'non_presentato') return undefined
   const data = Object.fromEntries(PLAIN.worked.map((k) => [k, a[k]]))
-  const ver = `w${sha256Hex(JSON.stringify([a.id, ...Object.values(data)])).slice(0, 20)}`
+  const ver = `w ${Object.values(data).join(' ')}`
   const old = prev && trustedLineage(prev)
   if (prev && old?.ver === ver) return prev
   const anc = [...new Set([...(old?.ver ? [old.ver] : []), ...(old?.anc ?? [])])].slice(0, ANC_MAX)
