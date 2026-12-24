@@ -7,6 +7,7 @@ import type { Appointment, ISODate, Patient, Visit } from '../../src/data/types'
 import { addDays, ageAt, formatDate, formatLong, formatMonth, startOfWeek, today } from '../../src/domain/dates'
 import { buildPrepare } from '../../src/domain/giornale'
 import { comparePerio, hasPerioData, perioSummary } from '../../src/domain/perio'
+import { remindersBlocked } from '../../src/domain/informativa'
 import { RECALL_LOOKAHEAD_DAYS, addMonths, lastSession, recallDue, recallMonthsFor, recallState, type LastSession } from '../../src/domain/recalls'
 import { notesAsText } from '../../src/domain/tidyNotes'
 import type { Dataset } from './backup'
@@ -292,6 +293,7 @@ export class Views {
         `- ${this.p.label(r.p)} · scadenza ${formatMonth(r.due)}${late} · stato: ${r.state.replace('_', ' ')} · ultima seduta ${formatDate(
           r.last.date,
         )} (${this.treatment(r.last.treatmentTypeId)}, ${this.studio(r.last.studioId)})` +
+          (remindersBlocked(this.d.consents.filter((c) => c.patientId === r.p.id)) ? ' · NON VUOLE PROMEMORIA: non proporre messaggi o telefonate' : '') +
           (r.next ? ` · prenotato il ${formatDate(r.next.date)}` : ''),
       )
     }

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { store } from '../data'
-import type { Appointment, RecallContactStatus, Studio, TreatmentType } from '../data/types'
+import type { Appointment, Consent, RecallContactStatus, Studio, TreatmentType } from '../data/types'
 import { addDays, capitalize, displayTime, formatMonth, formatShort, startOfWeek, today, weekdayOf, weekdayShort } from '../domain/dates'
 import { DEFAULT_SLOT_MIN, STUDIO_DAYS_HORIZON, studioDays, studioDaysText, type StudioDay } from '../domain/recallDays'
 import {
@@ -15,6 +15,7 @@ import {
   type RecallItem,
   type RecallState,
 } from '../domain/recalls'
+import { remindersBlocked } from '../domain/informativa'
 import { Avatar } from '../ui/Avatar'
 import { Empty, PageHeader, Sheet, useToast } from '../ui/Feedback'
 import { useQuery } from '../ui/hooks'
@@ -46,6 +47,13 @@ export function Recalls() {
   const { data: list } = useQuery(() => buildRecallList(store, date, { studioId: studioId || undefined }), [date, studioId])
   const { data: upcoming } = useQuery(() => store.appointments.range(addDays(date, 1), addDays(date, STUDIO_DAYS_HORIZON)), [date])
   const { data: treatments } = useQuery(() => store.treatmentTypes.list({ includeArchived: true }), [])
+  // Chi ha detto no ai promemoria. Finché non si sa (undefined) non si propone di contattare nessuno.
+  const { data: refused } = useQuery(async () => {
+    const byPatient = new Map<string, Consent[]>()
+    for (const c of await store.consents.list()) byPatient.set(c.patientId, [...(byPatient.get(c.patientId) ?? []), c])
+    return new Set([...byPatient].filter(([, list]) => remindersBlocked(list)).map(([id]) => id))
+  }, [])
+  const mayContact = (x: RecallItem) => refused && !refused.has(x.patient.id)
   const [open, setOpen] = useState<RecallItem>()
   const [showDone, setShowDone] = useState(false)
 
@@ -103,7 +111,7 @@ export function Recalls() {
               <p className="eyebrow">{title} ({items.length})</p>
               {!items.length && <p className="muted">{empty}</p>}
               {items.map((x) => (
-                <RecallCard key={x.patient.id} item={x} studios={sMap} studio={studioOf(x, sMap, studioId)} days={daysFor(x)} onMessage={() => setOpen(x)} />
+                <RecallCard key={x.patient.id} item={x} studios={sMap} studio={studioOf(x, sMap, studioId)} days={daysFor(x)} mayContact={mayContact(x)} onMessage={() => setOpen(x)} />
               ))}
             </section>
           )
@@ -115,7 +123,7 @@ export function Recalls() {
         <Link to="/impostazioni#richiami" style={{ textDecoration: 'underline' }}>Impostazioni</Link>). Se nell’ultima seduta hai indicato il prossimo richiamo, vale quello.
       </p>
 
-      {open && (
+      {open && mayContact(open) && (
         <MessageSheet
           item={open}
           studio={studioOf(open, sMap, studioId)}
@@ -160,18 +168,21 @@ function RecallCard({
   studios,
   studio,
   days,
+  mayContact,
   onMessage,
 }: {
   item: RecallItem
   studios: Map<string, Studio>
   studio?: Studio
   days: StudioDay[]
+  /** false = ha negato o revocato i promemoria; undefined = non si sa ancora. */
+  mayContact?: boolean
   onMessage: () => void
 }) {
   const toast = useToast()
   const p = x.patient
-  const tel = telLink(p.phone)
-  const canWa = !!whatsappLink(p.phone, '')
+  const tel = mayContact ? telLink(p.phone) : undefined
+  const canWa = !!mayContact && !!whatsappLink(p.phone, '')
   const mark = async (status: RecallContactStatus | undefined, msg: string) => {
     await setRecallContact(store, p.id, x.due, status)
     toast(msg)
@@ -217,7 +228,13 @@ function RecallCard({
               </div>
             </div>
           )}
-          {p.phone && !tel && <p className="small muted">Il telefono in scheda non si riconosce (forse sono due numeri). <Link to={`/pazienti/${p.id}/modifica`}>Controllalo</Link></p>}
+          {mayContact === false && (
+            <p className="small muted">
+              Non vuole promemoria dei richiami: telefonata e WhatsApp sono bloccati. Puoi fissare il prossimo appuntamento in studio.{' '}
+              <Link to={`/pazienti/${p.id}/consenso`} style={{ textDecoration: 'underline' }}>Consenso</Link>
+            </p>
+          )}
+          {p.phone && mayContact && !tel && <p className="small muted">Il telefono in scheda non si riconosce (forse sono due numeri). <Link to={`/pazienti/${p.id}/modifica`}>Controllalo</Link></p>}
           {!p.phone && <p className="small muted">Nessun telefono in scheda. <Link to={`/pazienti/${p.id}/modifica`}>Aggiungilo</Link></p>}
           <div className="row wrap" style={{ gap: 8 }}>
             {tel && (

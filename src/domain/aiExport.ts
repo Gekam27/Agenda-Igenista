@@ -13,6 +13,7 @@ import { addDays, ageAt, capitalize, displayTime, formatDate, formatLong, format
 import { buildPrepare } from './giornale'
 import { initials } from './patients'
 import { perioSummary } from './perio'
+import { remindersBlocked } from './informativa'
 import { buildRecallList, lastSession, recallDue } from './recalls'
 import { summarize } from './recap'
 import { notesAsText } from './tidyNotes'
@@ -291,6 +292,8 @@ export async function exportWeek(store: DataStore, date: ISODate, opts: AiExport
     .filter((x) => x.due <= month && x.state !== 'prenotato')
     .map((x) => ({ p: x.patient, due: x.due, last: x.lastVisit.date }))
     .sort((a, b) => a.due.localeCompare(b.due))
+  const noReminders = new Set<string>()
+  for (const r of recalls) if (remindersBlocked(await store.consents.byPatient(r.p.id))) noReminders.add(r.p.id)
 
   const ids = [...new Set(appts.map((a) => a.patientId))]
   const patients = new Map((await store.patients.getMany(ids)).map((p) => [p.id, p]))
@@ -346,7 +349,7 @@ export async function exportWeek(store: DataStore, date: ISODate, opts: AiExport
   out.push('## Richiami da fissare', '')
   if (!recalls.length) out.push('Nessun richiamo scaduto senza appuntamento.')
   for (const r of recalls) {
-    out.push(`- ${an.label(r.p)}: richiamo ${formatMonth(r.due)}, ultima visita ${formatDate(r.last)}`)
+    out.push(`- ${an.label(r.p)}: richiamo ${formatMonth(r.due)}, ultima visita ${formatDate(r.last)}${noReminders.has(r.p.id) ? '. Non vuole promemoria: non proporre messaggi o telefonate' : ''}`)
   }
   out.push(...footer(opts))
   return { title, text: out.join('\n'), patients: an.count }

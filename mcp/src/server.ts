@@ -314,7 +314,7 @@ export function createServer(session: Session, unlockPage: UnlockPage): McpServe
   prompt(
     'chi_richiamare',
     'Chi devo richiamare?',
-    'Usa lo strumento richiami e dimmi chi devo richiamare questa settimana, dal più urgente. Per ognuno proponi un messaggio WhatsApp breve e cortese (senza dati clinici).',
+    'Usa lo strumento richiami e dimmi chi devo richiamare questa settimana, dal più urgente. Per ognuno proponi un messaggio WhatsApp breve e cortese (senza dati clinici), tranne a chi non vuole promemoria: quelli elencali a parte, senza messaggio.',
   )
 
   return server

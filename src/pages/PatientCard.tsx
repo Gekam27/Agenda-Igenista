@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { store } from '../data'
 import { PHOTO_KINDS, type Photo, type PhotoKind } from '../data/types'
 import { capitalize, formatDate, formatMonth, formatShort, fromISODate, today } from '../domain/dates'
-import { latestConsent, refusedPurposes, revokedSince } from '../domain/informativa'
+import { assertPhotoAllowed, latestConsent, needsPhotoConsent, photoBlocked, refusedPurposes, revokedSince } from '../domain/informativa'
 import { savePatientEdit } from '../data/rebase'
 import { fullName, nameAndBirth } from '../domain/patients'
 import { linksToClose, sentShares } from '../share/consentLinks'
@@ -567,11 +567,13 @@ function Info({ label, value, href, note }: { label: string; value?: string; hre
 
 function ProfilePhoto({ patientId }: { patientId: string }) {
   const { data: patient } = useQuery(() => store.patients.get(patientId), [patientId])
+  const refused = usePhotosRefused(patientId)
   const input = useRef<HTMLInputElement>(null)
   const toast = useToast()
   const onFile = async (f?: File) => {
     if (!f || !patient) return
     try {
+      await assertPhotoAllowed(store, patientId, 'profilo')
       const { image, thumb } = await prepareImage(f)
       const ph = await store.photos.add({ patientId, kind: 'profilo', date: today(), image, thumb })
       try {
@@ -589,7 +591,7 @@ function ProfilePhoto({ patientId }: { patientId: string }) {
     <>
       <button
         type="button"
-        onClick={() => input.current?.click()}
+        onClick={() => (refused ? toast(PHOTOS_REFUSED) : input.current?.click())}
         style={{ border: 0, padding: 0, background: 'none', cursor: 'pointer', position: 'relative' }}
         aria-label="Cambia foto profilo"
       >
@@ -625,6 +627,12 @@ function ProfilePhoto({ patientId }: { patientId: string }) {
   )
 }
 
+const PHOTOS_REFUSED = 'Il paziente ha negato o revocato il consenso alle foto: si possono aggiungere solo documenti.'
+/** Il paziente ha negato o revocato il consenso alle foto. */
+function usePhotosRefused(patientId: string): boolean {
+  return !!useQuery(async () => photoBlocked(await store.consents.byPatient(patientId), 'intraorale'), [patientId]).data
+}
+
 function PhotoSection({
   patientId,
   photos,
@@ -636,7 +644,9 @@ function PhotoSection({
 }) {
   const input = useRef<HTMLInputElement>(null)
   const [filter, setFilter] = useState('')
-  const [kind, setKind] = useState<PhotoKind>('intraorale')
+  const refused = usePhotosRefused(patientId)
+  const [picked, setKind] = useState<PhotoKind>('intraorale')
+  const kind = refused ? 'documento' : picked
   const [pending, setPending] = useState<File[]>()
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState<Photo>()
@@ -645,6 +655,13 @@ function PhotoSection({
   const save = async () => {
     if (!pending?.length) return
     setBusy(true)
+    try {
+      await assertPhotoAllowed(store, patientId, kind)
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Errore con la foto')
+      setBusy(false)
+      return
+    }
     // Una foto che non si legge non blocca le altre; da riprovare restano solo quelle non salvate (niente doppioni).
     const failed: File[] = []
     let reason = ''
@@ -687,6 +704,7 @@ function PhotoSection({
           if (files.length) setPending(files)
         }}
       />
+      {refused && <p className="muted small">{PHOTOS_REFUSED}</p>}
       {list.length > 0 ? (
         <>
           <select
@@ -720,7 +738,7 @@ function PhotoSection({
             Foto intraorali, radiografie e documenti restano cifrati su questo telefono.
           </p>
           <button type="button" className="btn" onClick={pick}>
-            <Icon name="camera" size={18} /> Aggiungi foto
+            <Icon name="camera" size={18} /> {refused ? 'Aggiungi documento' : 'Aggiungi foto'}
           </button>
         </div>
       )}
@@ -730,7 +748,7 @@ function PhotoSection({
           onClose={() => !busy && setPending(undefined)}
         >
           <div className="segmented" role="radiogroup" aria-label="Tipo di foto">
-            {PHOTO_KINDS.filter((k) => k !== 'profilo').map((k) => (
+            {PHOTO_KINDS.filter((k) => k !== 'profilo' && !(refused && needsPhotoConsent({ kind: k }))).map((k) => (
               <button
                 key={k}
                 type="button"
@@ -778,6 +796,7 @@ function PhotoViewer({ photo, onClose }: { photo: Photo; onClose: () => void }) 
   const [edit, setEdit] = useState(false)
   const [caption, setCaption] = useState(photo.caption ?? '')
   const [kind, setKind] = useState(photo.kind)
+  const refused = usePhotosRefused(photo.patientId)
   const toast = useToast()
   const ref = useModalFocus<HTMLDivElement>(onClose)
   return (
@@ -808,7 +827,7 @@ function PhotoViewer({ photo, onClose }: { photo: Photo; onClose: () => void }) 
           </label>
           <label className="field">
             <span>Tipo</span>
-            <select className="input" value={kind} onChange={(e) => setKind(e.target.value as PhotoKind)}>
+            <select className="input" value={refused ? photo.kind : kind} disabled={refused} onChange={(e) => setKind(e.target.value as PhotoKind)}>
               {PHOTO_KINDS.map((k) => (
                 <option key={k} value={k}>
                   {KIND_LABEL[k]}
@@ -832,7 +851,10 @@ function PhotoViewer({ photo, onClose }: { photo: Photo; onClose: () => void }) 
               className="btn btn-primary"
               onClick={async () => {
                 try {
-                  await store.photos.update({ ...photo, caption: caption.trim() || undefined, kind })
+                  // Cambiare tipo aggirerebbe il no alle foto, in un verso e nell'altro. La didascalia si corregge sempre.
+                  const newKind = refused ? photo.kind : kind
+                  if (newKind !== photo.kind) await assertPhotoAllowed(store, photo.patientId, photo.kind, newKind)
+                  await store.photos.update({ ...photo, caption: caption.trim() || undefined, kind: newKind })
                   toast('Foto aggiornata')
                 } catch (e) {
                   toast(e instanceof Error ? e.message : 'Foto non aggiornata')
