@@ -7,7 +7,7 @@ import type { Appointment, ISODate, Patient, Visit } from '../../src/data/types'
 import { addDays, ageAt, formatDate, formatLong, formatMonth, startOfWeek, today } from '../../src/domain/dates'
 import { buildPrepare } from '../../src/domain/giornale'
 import { comparePerio, hasPerioData, perioSummary } from '../../src/domain/perio'
-import { RECALL_LOOKAHEAD_DAYS, addMonths, lastSession, recallDue, recallMonthsFor, recallState, type LastSession } from '../../src/domain/recalls'
+import { DEFAULT_RECALL_MONTHS, RECALL_LOOKAHEAD_DAYS, addMonths, lastSession, recallDue, recallMonthsFor, recallState, type LastSession } from '../../src/domain/recalls'
 import { notesAsText } from '../../src/domain/tidyNotes'
 import type { Dataset } from './backup'
 import { Privacy, patientCode } from './privacy'
@@ -284,7 +284,10 @@ export class Views {
     }
     const rank: Record<string, number> = { da_contattare: 0, contattato: 1, prenotato: 2 }
     rows.sort((a, b) => rank[a.state] - rank[b.state] || a.due.localeCompare(b.due))
-    const out = [`# Richiami (scadenze fino a ${formatMonth(horizon)})`, this.header(), '']
+    const out = [`# Richiami (scadenze fino a ${formatMonth(horizon)})`, this.header()]
+    // Le impostazioni restano su ogni telefono: la sincronizzazione non le porta.
+    if (this.live) out.push(`Attenzione: l’intervallo predefinito scelto nell’app qui non è noto. Per chi non ha un richiamo suo si usano ${DEFAULT_RECALL_MONTHS} mesi: se nell’app è diverso, la lista giusta è quella dell’app.`)
+    out.push('')
     if (!rows.length) return [...out, 'Nessun paziente da richiamare.'].join('\n')
     for (const r of rows) {
       const late = r.due < month ? ` (in ritardo di ${monthsBetween(r.due, month)} mesi)` : ''

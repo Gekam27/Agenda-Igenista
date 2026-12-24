@@ -1,5 +1,5 @@
 import { mergeVisitAfterChair } from '../domain/approvedNoteMerge'
-import Dexie, { type Table } from 'dexie'
+import Dexie, { type Table, type Transaction } from 'dexie'
 import type { AppointmentSlot, DataStore, Draft, VisitDates } from './store'
 import {
   DEFAULT_SETTINGS,
@@ -269,8 +269,21 @@ export class AgendaDB extends Dexie {
     // mai sincronizzate, mai nei backup, mai nelle istantanee (LOCAL_ONLY_TABLES).
     this.version(8).stores(CHAIR_STORES)
     // v9: sedute pagabili dei pazienti eliminati, senza niente che li identifichi (vedi workedRow).
-    this.version(9).stores({ worked: 'id, date' })
+    this.version(9)
+      .stores({ worked: 'id, date' })
+      .upgrade((tx) => forgetUnknownDeletions(tx, 'worked'))
   }
+}
+
+/**
+ * Un'app che non conosceva ancora `tbl`, dopo "vince il backup", accodava lapidi per le righe viste nel cloud:
+ * inviarle dopo l'aggiornamento le cancellerebbe da tutti i dispositivi. Una tabella appena nata non può averne di
+ * vere: si tolgono e la tabella si riscarica.
+ */
+export async function forgetUnknownDeletions(tx: Transaction, tbl: string) {
+  if (!(await tx.table('outbox').filter((e) => e.tbl === tbl).delete())) return
+  const meta = (await tx.table('syncMeta').get('sync')) as { skipped?: { tables: string[] } } | undefined
+  if (meta) await tx.table('syncMeta').put({ ...meta, skipped: { tables: [...new Set([...(meta.skipped?.tables ?? []), tbl])], fromRev: 1 } })
 }
 
 /** Intestazione di un'istantanea (le righe sono in recoveryRows, così come erano: già cifrate). */
@@ -1024,6 +1037,26 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     return db.worked.filter((w) => !back.has(w.id)).toArray()
   }
 
+  /**
+   * Link della scheda ancora apribili. Un ripristino li toglierebbe dal registro, e con quello la possibilità di
+   * revocarli: a cassaforte chiusa (telefono nuovo) non ce ne sono da tenere.
+   */
+  async function openLinkRows(): Promise<Row[]> {
+    if (!vault.unlocked) return []
+    const rows = (await db.shares.toArray()) as Row[]
+    const all = await decodeAll<ShareRecord>('shares', rows)
+    const open = new Set(all.filter((s) => s.linkId && !s.linkRevokedAt && !(s.linkExpiresAt && Date.parse(s.linkExpiresAt) < Date.now())).map((s) => s.id))
+    return rows.filter((r) => open.has(r.id))
+  }
+  /** Dentro la transazione del ripristino, stessa agenda: rimette i link che mancano dei pazienti che ci sono. */
+  async function keepOpenLinksIn(rows: Row[]) {
+    for (const r of rows) {
+      if ((await db.shares.get(r.id)) || !(await db.patients.get(r.patientId as string))) continue
+      await db.shares.put(r as never)
+      await track('shares', r.id, r.updatedAt)
+    }
+  }
+
   /** Versioni perse di sedute del paziente, ancora da scegliere: possono dire che la seduta è stata fatta. */
   const lostAppointments = (patientId: string) =>
     db.conflicts.where('status').equals('open').filter((c) => c.tbl === 'appointments' && c.patientId === patientId)
@@ -1682,6 +1715,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           throw new Error("Questo backup è stato fatto da una versione più recente dell'app: aggiorna l'app e riprova. I dati di questo telefono non sono stati toccati.")
         }
         if (!o?.withoutSnapshot) await checkSnapshotSpace()
+        const links = await openLinkRows()
         let chairGone: string[] = []
         await db.transaction('rw', db.tables, async () => {
           // Prima di sostituire: istantanea dello stato attuale, nella stessa transazione.
@@ -1696,6 +1730,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           // Un backup di un'app che non aveva ancora le righe contabili non dice che non ce ne sono: quelle di
           // questa agenda restano, e se il backup sostituisce il cloud restano anche lì (vedi resolveRestore).
           const keepWorked = !tables.worked
+          const sameVault = (await db.vault.get('vault'))?.createdAt === rec.createdAt
           const worked = keepWorked ? await workedToKeep(rec.createdAt, (tables.appointments ?? []).map((a) => a.id as string)) : []
           await Promise.all(snapshotTables().filter((t) => t.name !== 'syncMeta').map((t) => t.clear()))
           // Nuova generazione del collegamento: un giro di sync in corso non scrive sul ripristino.
@@ -1708,6 +1743,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
             }
           }
           await db.worked.bulkPut(worked)
+          if (sameVault) await keepOpenLinksIn(links)
           if (tables.settings?.length) await db.settings.bulkPut(tables.settings as unknown as Settings[])
           // Il file appena letto esiste: è lui l'ultimo backup (dentro c'è scritto quello prima).
           await db.settings.put({ ...DEFAULT_SETTINGS, ...(await db.settings.get('app')), id: 'app', lastBackupAt: backup.head.exportedAt })
@@ -1772,14 +1808,22 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       async undoRestore(id) {
         if (!(await db.recovery.get(id))) throw new Error('Copia di sicurezza non trovata (forse scaduta).')
         await checkSnapshotSpace()
+        const links = await openLinkRows()
         let chairGone: string[] = []
         await db
           .transaction('rw', db.tables, async () => {
             const header = await db.recovery.get(id)
             if (!header) throw new Error('Copia di sicurezza non trovata (forse scaduta).')
-            type Meta = SyncMetaRow & { restorePending?: boolean; keepWorked?: boolean; linkId?: string; userId?: string }
+            type Meta = SyncMetaRow & { restorePending?: boolean; keepWorked?: boolean; linkId?: string; userId?: string; contested?: { tbl: string; id: string }[] }
             const before = (await db.syncMeta.get('sync')) as Meta | undefined
+            // Eliminazioni ricevute e non ancora decise (rete caduta a metà): l'annullamento non le annulla.
+            for (const r of before?.contested ?? []) if (r.tbl === 'patients') await purgePatientFromSnapshots(r.id)
             const vaultBefore = await db.vault.get('vault')
+            // Pazienti eliminati dopo il ripristino: l'istantanea non li ha più, ma la loro cancellazione deve ancora
+            // arrivare al cloud e agli altri dispositivi.
+            const deletions = await db.outbox.filter((e) => e.tbl === 'patients' && Array.isArray(e.children)).toArray()
+            const listed = new Set(deletions.flatMap((e) => e.children!.map((c) => c.split(':').slice(0, 2).join(':'))))
+            deletions.push(...(await db.outbox.filter((e) => listed.has(`${e.tbl}:${e.id}`)).toArray()))
             const device = (await db.table('vault').get('device')) as (DeviceUnlock & { id: string }) | undefined
             const attempts = (await db.table('vault').get('attempts')) as (AttemptState & { id: string }) | undefined
             const settingsBefore = await db.settings.get('app')
@@ -1806,6 +1850,10 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
             const sameVault = (await db.vault.get('vault'))?.createdAt === vaultBefore?.createdAt
             if (device) await db.table('vault').put(sameVault || !device.key ? device : { id: 'device', requireUnlock: device.requireUnlock })
             await keepDeviceSettingsIn(settingsBefore)
+            if (sameVault) {
+              await db.outbox.bulkPut(deletions)
+              await keepOpenLinksIn(links)
+            }
             for (const w of worked) {
               await db.worked.put(w)
               await track('worked', w.id, w.updatedAt)

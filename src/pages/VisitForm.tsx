@@ -274,6 +274,7 @@ function VisitEditor({ draftName }: { draftName: string }) {
     if (!form?.id || !confirm('Eliminare questa visita dallo storico?')) return
     await queue.current.catch(() => {})
     await store.visits.remove(form.id)
+    dropForm(draftName)
     toast('Visita eliminata')
     navigate(-1)
   })

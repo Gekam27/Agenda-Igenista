@@ -2,7 +2,7 @@ import { useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { store } from '../data'
 import { CONSENT_PURPOSES, SIGNER_ROLES, type Consent, type ConsentPurpose, type SignerRole } from '../data/types'
-import { formatDate, today } from '../domain/dates'
+import { formatDate, localDay, today } from '../domain/dates'
 import { CHOICE_LABEL, consentState, currentConsent, INFORMATIVA_VERSION, informativaText, isRefused, refusedPurposes, revocationDraft, revocationsOf } from '../domain/informativa'
 import { fullName, nameAndBirth } from '../domain/patients'
 import { buildConsentPdf } from '../share/consentPdf'
@@ -157,7 +157,7 @@ export function ConsentPage() {
             <div key={c.id} className="row-between">
               <span className="small">
                 {formatDate(c.date)} · {c.signerName}
-                {c.revokedAt ? ` · revocato il ${formatDate(c.revokedAt.slice(0, 10))}` : ''}
+                {c.revokedAt ? ` · revocato il ${formatDate(localDay(c.revokedAt))}` : ''}
                 {refusedPurposes([{ ...c, revokedAt: undefined }]) && ` · ${refusedPurposes([{ ...c, revokedAt: undefined }])}`}
               </span>
               <span className="row" style={{ gap: 4 }}>

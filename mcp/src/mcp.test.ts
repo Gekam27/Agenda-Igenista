@@ -80,6 +80,8 @@ describe('privacy', () => {
     const texts = [v.dayAgenda('oggi'), v.dayAgenda('domani'), v.period('ieri', 'domani'), v.recalls(), v.stats()]
     for (const n of names) texts.push(v.patientCard(patientCode(n.id), 50))
     const all = texts.join('\n')
+    // Il backup porta anche le impostazioni.
+    expect(all).not.toContain('qui non è noto')
     for (const n of names) {
       expect(all).not.toMatch(new RegExp(`\\b${n.last}\\b`))
       expect(all).not.toMatch(new RegExp(`\\b${n.first}\\b`))
