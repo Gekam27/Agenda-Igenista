@@ -131,7 +131,13 @@ finché l'utente non sceglie, e la scheda tolta compare tra le versioni da rived
 
 Test: `src/sync/patient-leftovers.test.ts`; la simulazione casuale controlla che non restino righe orfane.
 
-**Limite noto.** Un dispositivo registra un dato di un paziente che un altro ha eliminato e, prima di ricevere
-l'eliminazione, ripristina un backup scegliendo "vince il cloud". La copia della scheda non esiste più da
-nessuna parte (salvo l'istantanea di quel ripristino) e il dato resta senza paziente (2 semi su 2000 con
-ripristini). Non si toglie da solo: visto da un dispositivo è uguale a un dato la cui scheda sta per tornare.
+**"Vince il cloud" prima di ricevere un'eliminazione.** Un dispositivo registra un dato di un paziente che un
+altro ha eliminato e, prima di ricevere l'eliminazione, ripristina un backup scegliendo "vince il cloud". Tutto si
+riscarica, quindi la scheda non c'è e la regola P2 non poteva scattare: il dato restava senza paziente. Ora, a
+fine ricezione, se c'è un dato che chi ha eliminato non conosceva la scheda torna dall'istantanea fatta prima del
+ripristino e si chiede di confermare. Se non c'è niente di nuovo, il paziente sparisce anche dalle istantanee.
+Limite: senza più nessuna istantanea con la scheda (scaduta o sostituita da ripristini successivi) il dato resta
+senza paziente.
+Regole: se la domanda sulla scheda è già aperta non se ne apre una seconda; se una foto aspetta ancora il suo file si
+decide quando arriva; se prima di decidere si scollega, si ripristina di nuovo o si annulla, l'eliminazione vale e il
+paziente sparisce dalle istantanee.
