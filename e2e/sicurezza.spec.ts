@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { acceptDialogs, enableLock, go, PASS, loadDemo, setUpVault, unlock, watchErrors } from './helpers'
+import { acceptDialogs, enableLock, go, PASS, loadDemo, setUpVault, skipLockOffer, unlock, watchErrors } from './helpers'
 
 test('blocco, frase sbagliata, sblocco e recupero con la chiave', async ({ page }) => {
   const errors = watchErrors(page)
@@ -72,6 +72,7 @@ test('backup e ripristino su un altro telefono', async ({ page, browser }, info)
       await p2.getByLabel('Nuova frase segreta').fill('altra frase segreta lunghissima')
     }
     await p2.getByRole('button', { name: 'Ripristina' }).click()
+    await skipLockOffer(p2)
     await expect(p2.getByRole('navigation', { name: 'Navigazione principale' })).toBeVisible({ timeout: 30_000 })
     await go(p2, '#/pazienti')
     await expect(p2.getByText(/^\d+ pazienti$/)).toHaveText(count!)
