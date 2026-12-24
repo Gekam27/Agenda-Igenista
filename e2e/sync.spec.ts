@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Page, type TestInfo } from '@playwright/test'
 import { fakeSupabase } from './fakeSupabase'
-import { go, PASS, loadDemo, setUpVault, unlock, watchErrors } from './helpers'
+import { go, PASS, loadDemo, setUpVault, skipLockOffer, unlock, watchErrors } from './helpers'
 
 // Gira sulla build con il cloud configurato (progetto «sync»), contro un Supabase finto.
 const EMAIL = 'prova@example.com'
@@ -54,10 +54,9 @@ test('due telefoni: attiva, collega, modifiche in entrambe le direzioni', async 
   await B.page.getByRole('button', { name: 'Accedi' }).click()
   await codice(B.page)
   // serve la frase segreta dell'altro dispositivo per aprire i dati scaricati
-  const bentornata = B.page.getByRole('heading', { name: 'Bentornata' })
-  const nav = B.page.getByRole('navigation', { name: 'Navigazione principale' })
-  await expect(bentornata.or(nav)).toBeVisible({ timeout: 30_000 })
-  if (await bentornata.isVisible()) await unlock(B.page, PASS)
+  await expect(B.page.getByRole('heading', { name: 'Bentornata' })).toBeVisible({ timeout: 30_000 })
+  await unlock(B.page, PASS)
+  await skipLockOffer(B.page)
   await expect(B.page.getByRole('navigation', { name: 'Navigazione principale' })).toBeVisible({ timeout: 30_000 })
   await go(B.page, '#/pazienti')
   await expect(B.page.getByText('31 pazienti')).toBeVisible({ timeout: 30_000 })

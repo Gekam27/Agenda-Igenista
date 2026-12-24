@@ -9,7 +9,7 @@ import { Agenda } from './pages/Agenda'
 import { AiExport } from './pages/AiExport'
 import { Chair } from './pages/Chair'
 import { AppointmentForm } from './pages/AppointmentForm'
-import { RecoveryKeyScreen, SetupScreen, UnlockScreen } from './pages/Lock'
+import { LockOfferScreen, RecoveryKeyScreen, SetupScreen, UnlockScreen } from './pages/Lock'
 import { Oggi } from './pages/Oggi'
 import { ConsentPage } from './pages/ConsentPage'
 import { PatientCard } from './pages/PatientCard'
@@ -64,18 +64,24 @@ function Gate() {
   const unlocked = useUnlocked()
   const [setUp, setSetUp] = useState<boolean>()
   const [recoveryKey, setRecoveryKey] = useState<string | null>(null)
+  // Primo avvio in corso (nuova agenda, backup o altro dispositivo): alla fine si suggerisce il blocco, una volta.
+  const [offerLock, setOfferLock] = useState(false)
   useEffect(() => {
+    const update = (exists: boolean) => {
+      setSetUp(exists)
+      if (!exists) setOfferLock(true)
+    }
     // Se il blocco all'apertura è spento, la cassaforte si apre da sola.
     const check = () =>
       vault
         .openFromDevice()
         .catch(() => false)
         .then(() => vault.isSetUp())
-        .then(setSetUp)
+        .then(update)
     check()
     return vault.onChange(() => {
       if (!vault.unlocked) check()
-      else vault.isSetUp().then(setSetUp)
+      else vault.isSetUp().then(update)
     })
   }, [])
   useEffect(() => {
@@ -83,10 +89,16 @@ function Gate() {
     if (unlocked) refreshMorningPush(store).catch(() => {})
   }, [unlocked])
 
+  useEffect(() => {
+    // Blocco già attivo su questo dispositivo: niente da suggerire, nemmeno se poi si spegne.
+    if (unlocked && offerLock && vault.requireUnlock) setOfferLock(false)
+  }, [unlocked, offerLock])
+
   if (setUp === undefined) return null
   if (!setUp) return <SetupScreen onDone={(k) => { setRecoveryKey(k); setSetUp(true) }} />
   if (recoveryKey) return <RecoveryKeyScreen recoveryKey={recoveryKey} onDone={() => setRecoveryKey(null)} />
   if (!unlocked) return <UnlockScreen />
+  if (offerLock && !vault.requireUnlock) return <LockOfferScreen onDone={() => setOfferLock(false)} />
   return (
     <>
       <ScrollTop />

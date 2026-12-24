@@ -23,8 +23,15 @@ export function acceptDialogs(page: Page) {
   page.on('dialog', (d) => d.accept())
 }
 
-/** Primo avvio: crea la cassaforte e supera la schermata della chiave di recupero. */
+/** Primo avvio: crea la cassaforte, supera la chiave di recupero e salta il suggerimento del blocco. */
 export async function setUpVault(page: Page): Promise<string> {
+  const key = await setUpToLockOffer(page)
+  await skipLockOffer(page)
+  return key
+}
+
+/** Come setUpVault, ma si ferma al suggerimento del blocco. */
+export async function setUpToLockOffer(page: Page): Promise<string> {
   await page.goto('./')
   await expect(page.getByRole('heading', { name: 'Proteggi i dati dei pazienti' })).toBeVisible()
   await page.getByLabel('Frase segreta', { exact: true }).fill(PASS)
@@ -33,8 +40,16 @@ export async function setUpVault(page: Page): Promise<string> {
   await expect(page.getByRole('heading', { name: 'La tua chiave di recupero' })).toBeVisible({ timeout: 30_000 })
   const key = (await page.getByLabel('Chiave di recupero').textContent())!.trim()
   await page.getByLabel("L'ho scritta e messa al sicuro").check()
-  await page.getByRole('button', { name: "Inizia a usare l'app" }).click()
+  await page.getByRole('button', { name: 'Continua' }).click()
   return key
+}
+
+export const lockOffer = (page: Page) => page.getByRole('heading', { name: "Vuoi bloccare l'app?" })
+
+/** Primo avvio: il suggerimento del blocco si può sempre saltare. */
+export async function skipLockOffer(page: Page) {
+  await expect(lockOffer(page)).toBeVisible({ timeout: 30_000 })
+  await page.getByRole('button', { name: 'Non ora' }).click()
 }
 
 export async function loadDemo(page: Page) {

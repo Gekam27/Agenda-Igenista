@@ -2,6 +2,7 @@ import { PasswordInput } from '../ui/PasswordInput'
 import { useState, type FormEvent } from 'react'
 import { MIN_PASSPHRASE_LENGTH, store, vault } from '../data'
 import { getPrf, isCancel } from '../platform/passkey'
+import { useToast } from '../ui/Feedback'
 import { useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { cloudConfigured } from '../sync/cloud'
@@ -49,9 +50,8 @@ export function SetupScreen({ onDone }: { onDone: (recoveryKey: string | null) =
       <h1 className="title">Proteggi i dati dei pazienti</h1>
       <p className="soft">
         Tutto quello che scrivi resta sul telefono, cifrato. Scegli una frase segreta di almeno{' '}
-        {MIN_PASSPHRASE_LENGTH} caratteri: serve per i backup, per gli altri dispositivi e se un giorno vorrai
-        chiudere l'app con un blocco. L'app si apre senza chiederla ogni volta: puoi cambiare idea in
-        Impostazioni › Sicurezza.
+        {MIN_PASSPHRASE_LENGTH} caratteri: serve per i backup, per gli altri dispositivi e per il blocco dell'app,
+        se lo vorrai: tra poco puoi scegliere se attivarlo.
       </p>
       <form
         className="stack"
@@ -103,8 +103,41 @@ export function RecoveryKeyScreen({ recoveryKey, onDone }: { recoveryKey: string
         L'ho scritta e messa al sicuro
       </label>
       <button className="btn btn-primary btn-block" disabled={!ok} onClick={onDone}>
-        Inizia a usare l'app
+        Continua
       </button>
+    </Shell>
+  )
+}
+
+/**
+ * Primo avvio, con l'app già aperta: suggerisce il blocco all'apertura. È solo un suggerimento:
+ * resta spento finché non lo si attiva, qui o da Impostazioni › Sicurezza.
+ */
+export function LockOfferScreen({ onDone }: { onDone: () => void }) {
+  const toast = useToast()
+  const activate = useAsyncAction(async () => {
+    await vault.setLockOnOpen(true)
+    toast("Blocco all'apertura attivo")
+    onDone()
+  })
+  return (
+    <Shell>
+      <h1 className="title" data-hold-update>Vuoi bloccare l'app?</h1>
+      <p className="soft">
+        Te lo consigliamo: senza blocco, chi ha in mano il dispositivo sbloccato può aprire l'app e vedere i pazienti.
+      </p>
+      <p className="soft">
+        Con il blocco serve la frase segreta quando apri l'app e dopo qualche minuto senza usarla. Se il
+        dispositivo lo permette, puoi usare Face ID o l'impronta al suo posto: si attivano in Impostazioni › Sicurezza.
+      </p>
+      {activate.error && <p role="alert" className="error-text">{activate.error}</p>}
+      <button type="button" className="btn btn-primary btn-block" disabled={activate.busy} onClick={() => activate.run()}>
+        {activate.busy ? 'Attivo…' : 'Attiva il blocco'}
+      </button>
+      <button type="button" className="btn btn-ghost" disabled={activate.busy} onClick={onDone}>
+        Non ora
+      </button>
+      <p className="muted small">Puoi cambiare idea quando vuoi in Impostazioni › Sicurezza.</p>
     </Shell>
   )
 }
