@@ -12,6 +12,8 @@ export async function deletePatient(
   store: Pick<DataStore, 'shares' | 'patients'>,
   id: string,
   ask: (message: string) => boolean,
+  /** Come si cancella: da "Da rivedere" si risolve il conflitto, che cancella anche il paziente. */
+  remove: () => Promise<void> = () => store.patients.remove(id),
 ): Promise<boolean> {
   const now = Date.now()
   const active = (await store.shares.byPatient(id)).filter(
@@ -21,16 +23,25 @@ export async function deletePatient(
     active.map((s) => within(8000, revokeShareLink(s.linkId!).then(() => true, () => false))),
   )
   const left = active.filter((_, i) => !revoked[i])
+  // Il paziente resta: il registro deve dire che questi link sono già chiusi.
+  const noteRevoked = async () => {
+    const linkRevokedAt = new Date().toISOString()
+    for (const s of active.filter((_, i) => revoked[i])) await store.shares.add({ ...s, linkRevokedAt })
+  }
   if (left.length) {
     const until = left.map((s) => s.linkExpiresAt ?? '').sort().pop()
     const when = until ? ` fino al ${new Date(until).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })}` : ''
     const what = left.length === 1 ? 'Un link di questa scheda è ancora attivo' : `${left.length} link di questa scheda sono ancora attivi`
     if (!ask(`${what}${when} e non riesco a revocarlo adesso (serve la rete e l'accesso al cloud). Se cancelli la scheda non potrai più farlo. Cancellare lo stesso?`)) {
-      const linkRevokedAt = new Date().toISOString()
-      for (const s of active.filter((_, i) => revoked[i])) await store.shares.add({ ...s, linkRevokedAt })
+      await noteRevoked()
       return false
     }
   }
-  await store.patients.remove(id)
+  try {
+    await remove()
+  } catch (e) {
+    await noteRevoked().catch(() => undefined)
+    throw e
+  }
   return true
 }

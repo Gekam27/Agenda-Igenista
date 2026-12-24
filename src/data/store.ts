@@ -18,6 +18,7 @@ import type {
   Deadline,
   WorkDoc,
   WorkDocInput,
+  WorkedSession,
   ConflictView,
 } from './types'
 import type { ChairLocalStore } from './chairLocal'
@@ -74,7 +75,8 @@ export interface DataStore {
     save(draft: Draft<Patient>): Promise<Patient>
     /**
      * Cancella per sempre il paziente e tutto ciò che lo riguarda
-     * (appuntamenti, visite, foto, consensi, registro delle condivisioni).
+     * (appuntamenti, visite, foto, consensi, registro delle condivisioni). Delle sedute fatte o
+     * non presentate resta solo la riga contabile anonima (WorkedSession): i compensi non cambiano.
      * Con `known` (versioni della scheda viste e scartate, vedi conflicts.resolve) toglie ciò che resta di un
      * paziente la cui scheda è già stata cancellata: se intanto la scheda è tornata non fa niente e dà errore.
      */
@@ -87,6 +89,11 @@ export interface DataStore {
     byPatient(patientId: string): Promise<Appointment[]>
     /** Come range, senza le note: solo i dati in chiaro, quindi veloce anche su tutto lo storico. */
     slots(from: ISODate, to: ISODate): Promise<AppointmentSlot[]>
+    /**
+     * Sedute per i compensi, date incluse: gli appuntamenti più le righe contabili dei pazienti eliminati,
+     * ognuna una volta sola.
+     */
+    worked(from: ISODate, to: ISODate): Promise<WorkedSession[]>
     save(draft: Draft<Appointment>): Promise<Appointment>
     setStatus(id: string, status: AppointmentStatus): Promise<void>
     remove(id: string): Promise<void>
@@ -178,8 +185,10 @@ export interface DataStore {
      * - 'keep-current': si tiene la versione attuale, il conflitto si chiude;
      * - 'apply-lost': per `edit` la versione persa diventa la nuova versione attuale;
      *   per `deleted-here`/`deleted-elsewhere` si conferma la cancellazione.
+     * `seen`: l'updatedAt della versione attuale mostrata a chi sceglie (null = non c'era). Se intanto è
+     * cambiata non si fa niente e si dà un errore: la scelta riguardava un'altra versione.
      */
-    resolve(id: string, choice: 'keep-current' | 'apply-lost'): Promise<void>
+    resolve(id: string, choice: 'keep-current' | 'apply-lost', seen?: string | null): Promise<void>
   }
   settings: {
     get(): Promise<Settings>

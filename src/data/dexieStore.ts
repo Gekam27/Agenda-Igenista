@@ -214,6 +214,7 @@ export class AgendaDB extends Dexie {
   deadlines!: Table<Row, string>
   docs!: Table<PhotoRow, string>
   conflicts!: Table<Row, string>
+  worked!: Table<Row, string>
   graves!: Table<Grave, [string, string]>
   recovery!: Table<SnapshotHeader, string>
   recoveryRows!: Table<{ n?: number; snap: string; tbl: string; row: unknown }, number>
@@ -267,6 +268,8 @@ export class AgendaDB extends Dexie {
     // v8: In poltrona v2, Fase 2 — sedute e versioni di bozza (vedi chairLocal.ts). SOLO LOCALI e cifrate:
     // mai sincronizzate, mai nei backup, mai nelle istantanee (LOCAL_ONLY_TABLES).
     this.version(8).stores(CHAIR_STORES)
+    // v9: sedute pagabili dei pazienti eliminati, senza niente che li identifichi (vedi workedRow).
+    this.version(9).stores({ worked: 'id, date' })
   }
 }
 
@@ -280,6 +283,8 @@ export interface SnapshotHeader {
   rows: number
   /** Generazione del collegamento scritta dall'operazione distruttiva (vedi undoRestore). */
   linkAfter?: string
+  /** L'istantanea conosce le righe contabili (`worked`): senza, è di un'app più vecchia e su quelle non dice niente. */
+  worked?: boolean
 }
 export type SnapshotReason = 'import' | 'cloud' | 'adopt' | 'undo'
 /** Istantanee tenute al massimo (la più recente e quella prima). */
@@ -337,7 +342,31 @@ const PLAIN: Record<string, readonly string[]> = {
   deadlines: ['due'],
   docs: ['date'],
   conflicts: ['tbl', 'recordId', 'status', 'file', 'patientId'],
+  worked: ['date', 'studioId', 'treatmentTypeId', 'durationMin', 'status'],
 }
+
+/**
+ * Riga contabile di una seduta di un paziente eliminato, o undefined se non può valere un compenso.
+ * - Stesso id della seduta: due telefoni che eliminano lo stesso paziente scrivono la stessa riga, e se la seduta
+ *   torna (backup vecchio, P2) si conta una volta sola.
+ * - L'ora `at` è quella della seduta (vedi workedAt), mai quella dell'eliminazione, e createdAt è uguale per tutte:
+ *   altrimenti gli orari direbbero quali righe erano dello stesso paziente.
+ * - Solo campi che la seduta ha già in chiaro su questo dispositivo, quindi payload vuoto: si può scrivere dentro
+ *   una transazione (cifrare no) e anche nelle istantanee di un'altra cassaforte. Nel cloud va tutta cifrata.
+ */
+function workedRow(a: Row, at: string, prev?: Row): Row | undefined {
+  if (a.status !== 'fatto' && a.status !== 'non_presentato') return undefined
+  const data = Object.fromEntries(PLAIN.worked.map((k) => [k, a[k]]))
+  return { id: a.id, createdAt: WORKED_CREATED, updatedAt: at, ...data, payload: '', ...lineage(prev && trustedLineage(prev)), verAt: at }
+}
+const WORKED_CREATED = '2000-01-01T00:00:00.000Z'
+/**
+ * Un attimo dopo la versione della seduta da cui la riga discende. Così fra più dispositivi vale la seduta più
+ * recente, non l'ultimo che elimina il paziente (che può non aver visto una modifica o una cancellazione).
+ */
+const workedAt = (appointmentAt: string) => nextStamp(appointmentAt, appointmentAt)
+/** Mai pagabile, per quanto se ne sa qui: non serve nemmeno dire agli altri dispositivi che non lo è. */
+const neverWorked = (a: Row, known: string | undefined) => a.status === 'previsto' && !a.anc?.length && !known
 /** Tabelle con file cifrati a parte (campi image e thumb, ognuno con la sua chiave per file). */
 export const BLOB_TABLES = ['photos', 'docs']
 const ALWAYS_PLAIN = ['id', 'createdAt', 'updatedAt']
@@ -487,13 +516,15 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   }
   async function removeIn(table: 'appointments' | 'visits' | 'photos' | 'payments' | 'ecm' | 'deadlines' | 'docs', id: string) {
     const guard = writeGuard()
-    await db.transaction('rw', db[table], db.outbox, db.vault, async () => {
+    await db.transaction('rw', db[table], db.outbox, db.worked, db.graves, db.vault, async () => {
       await guard()
       const prev = await db[table].get(id)
       await db[table].delete(id)
       // La lapide è sempre più recente della versione che cancella (vedi nextStamp)
       // e ne discende (vedi lineage): così le modifiche parallele si riconoscono.
-      await track(table, id, nextStamp(prev?.updatedAt), prev ? await lineIn(table, id, prev) : undefined)
+      const at = nextStamp(prev?.updatedAt)
+      if (table === 'appointments') await unworkIn(prev, id, at)
+      await track(table, id, at, prev ? await lineIn(table, id, prev) : undefined)
     })
     changed()
   }
@@ -513,7 +544,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
 
   async function decode<T>(table: string, row: Row, key = vault.key()): Promise<T> {
     const { payload, ver: _ver, anc: _anc, verAt: _verAt, ...plain } = row
-    const secret = await decryptJson<Record<string, unknown>>(key, payload, aad(table, row.id))
+    // Le righe contabili non hanno una parte cifrata (vedi workedRow), ma si leggono solo a cassaforte aperta.
+    const secret = table === 'worked' && !payload ? {} : await decryptJson<Record<string, unknown>>(key, payload, aad(table, row.id))
     const out: Record<string, unknown> = { ...secret, ...plain }
     // Righe scritte da versioni vecchie dell'app possono avere ver/anc dentro il payload.
     delete out.ver
@@ -792,7 +824,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
    * da lei sia dalla versione che l'aveva superata (`extra`): sugli altri telefoni non
    * è una modifica parallela e non crea un nuovo conflitto.
    */
-  async function restoreVersion(tbl: string, recordId: string, lostRow: Row, extra: string[], file?: { image: Uint8Array<ArrayBuffer>; thumb: Uint8Array<ArrayBuffer> }) {
+  async function restoreVersion(tbl: string, recordId: string, lostRow: Row, extra: string[], file?: { image: Uint8Array<ArrayBuffer>; thumb: Uint8Array<ArrayBuffer> }, seen?: string) {
     if (tbl === 'photos' || tbl === 'docs') {
       const guard = writeGuard()
       const cur = await db[tbl].get(recordId)
@@ -826,18 +858,26 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     }
     const lost = await decode<Record<string, unknown>>(tbl, lostRow)
     const { createdAt: _c, updatedAt: _u, ...draft } = lost
-    await saveIn(tbl as 'visits', { ...(draft as object), id: recordId } as Draft<Visit>, extra)
+    await saveIn(tbl as 'visits', { ...(draft as object), id: recordId, updatedAt: seen } as Draft<Visit>, extra)
   }
 
   async function removeAny(tbl: string, id: string) {
     if (tbl === 'patients') return store.patients.remove(id)
     const guard = writeGuard()
-    await db.transaction('rw', db.table(tbl), db.outbox, db.vault, async () => {
+    const leavingPatients = tbl === 'appointments' ? await leavingConflicts((await db.appointments.get(id))?.patientId) : []
+    await db.transaction('rw', [...new Set<Table>([db.table(tbl), db.outbox, db.worked, db.graves, db.conflicts, db.vault])], async () => {
       await guard()
       const prev = (await db.table(tbl).get(id)) as Row | undefined
       if (!prev) return
       await db.table(tbl).delete(id)
-      await track(tbl, id, nextStamp(prev.updatedAt), await lineIn(tbl, id, prev))
+      const at = nextStamp(prev.updatedAt)
+      if (tbl === 'appointments') {
+        // Con l'eliminazione del paziente ancora da confermare, la seduta se ne va perché se ne va lui: il compenso resta.
+        const stillOpen = (await db.conflicts.bulkGet(leavingPatients)).some((c) => c?.status === 'open')
+        if (stillOpen) await keepWorkedIn([prev])
+        else await unworkIn(prev, id, at)
+      }
+      await track(tbl, id, at, await lineIn(tbl, id, prev))
     })
     changed()
   }
@@ -885,7 +925,9 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       await db.recoveryRows.where('[snap+tbl]').equals([h.id, 'patients']).filter((r) => (r.row as Row).id === id).delete()
       for (const t of PATIENT_CHILD_TABLES) {
         const rows = db.recoveryRows.where('[snap+tbl]').equals([h.id, t]).filter((r) => (r.row as Row).patientId === id)
-        for (const r of await rows.toArray()) known.add(`${t}:${(r.row as Row).id}`)
+        const found = (await rows.toArray()).map((r) => r.row as Row)
+        for (const r of found) known.add(`${t}:${r.id}`)
+        if (t === 'appointments') await keepWorkedInSnapshot(h.id, found)
         await rows.delete()
       }
       await db.recoveryRows
@@ -900,6 +942,91 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       await db.recovery.update(h.id, { rows: left })
     }
   }
+
+  /**
+   * Come keepWorkedIn, per le sedute di un'istantanea: un annullamento di ripristino non riporta il paziente, ma
+   * non deve nemmeno abbassare i compensi. Anche in coda, così dopo l'annullamento gli altri dispositivi la ricevono.
+   */
+  async function keepWorkedInSnapshot(snap: string, appts: Row[]) {
+    if (!appts.length) return
+    const inTable = (tbl: string) => db.recoveryRows.where('[snap+tbl]').equals([snap, tbl])
+    const ids = new Set(appts.map((a) => a.id))
+    const old = new Map((await inTable('worked').filter((r) => ids.has((r.row as Row).id)).toArray()).map((r) => [(r.row as Row).id, r]))
+    for (const a of appts) {
+      const prev = old.get(a.id)
+      const queued = inTable('outbox').filter((r) => (r.row as OutboxEntry).tbl === 'worked' && (r.row as OutboxEntry).id === a.id)
+      const known = [(prev?.row as Row | undefined)?.updatedAt, ...(await queued.toArray()).map((r) => (r.row as OutboxEntry).at)].filter((x): x is string => !!x).sort().pop()
+      const at = workedAt(a.updatedAt)
+      if (neverWorked(a, known) || (known && known >= at)) continue
+      const row = workedRow(a, at, prev?.row as Row | undefined)
+      if (prev) await db.recoveryRows.delete(prev.n!)
+      if (row) await db.recoveryRows.add({ snap, tbl: 'worked', row })
+      await queued.delete()
+      await db.recoveryRows.add({ snap, tbl: 'outbox', row: { tbl: 'worked', id: a.id, at, ...(row ? {} : lineage(prev && trustedLineage(prev.row as Row))) } })
+    }
+  }
+
+  /**
+   * Le sedute pagabili di un paziente che si sta eliminando restano come righe contabili anonime. Dentro la
+   * transazione dell'eliminazione, con worked, graves e outbox. Della stessa seduta si possono passare più versioni
+   * (quella attuale e quelle perse nei conflitti aperti): vale la più recente.
+   */
+  async function keepWorkedIn(versions: Row[]) {
+    for (const a of versions) {
+      const prev = await db.worked.get(a.id)
+      const known = await lastKnownAt('worked', a.id, prev)
+      const at = workedAt(a.updatedAt)
+      if (neverWorked(a, known) || (known && known >= at)) continue
+      const row = workedRow(a, at, prev)
+      if (row) {
+        await db.worked.put(row)
+        await track('worked', a.id, at)
+      } else {
+        await dropWorkedIn(a.id, at)
+      }
+    }
+  }
+
+  /** Via la riga contabile di una seduta, qui e (lapide con ora `at`) sugli altri dispositivi. */
+  async function dropWorkedIn(id: string, at: string) {
+    const prev = await db.worked.get(id)
+    await db.worked.delete(id)
+    await track('worked', id, at, await lineIn('worked', id, prev))
+  }
+
+  /**
+   * Una seduta tolta apposta non si paga, nemmeno se un altro dispositivo ha eliminato il paziente senza saperlo:
+   * la lapide parte anche se qui la riga contabile non c'è.
+   */
+  async function unworkIn(prev: Row | undefined, id: string, removedAt: string) {
+    const kept = await db.worked.get(id)
+    const known = await lastKnownAt('worked', id, kept)
+    // Anche se qui risulta annullata: prima può essere stata "fatto", e un altro dispositivo può essere fermo lì.
+    if (!prev ? !kept : neverWorked(prev, known)) return
+    await dropWorkedIn(id, nextStamp(known, workedAt(removedAt)))
+  }
+
+  /** Conflitti aperti che aspettano la conferma dell'eliminazione del paziente (eliminato qui o altrove, non modifiche). */
+  async function leavingConflicts(patientId: unknown): Promise<string[]> {
+    if (typeof patientId !== 'string') return []
+    const open = await db.conflicts.where('[tbl+recordId]').equals(['patients', patientId]).filter((c) => c.status === 'open').toArray()
+    const kinds = await Promise.all(open.map((c) => decode<StoredConflict>('conflicts', c)))
+    return kinds.filter((c) => c.kind !== 'edit').map((c) => c.id)
+  }
+
+  /**
+   * Righe contabili da tenere quando i dati di questa agenda vengono sostituiti da altri che non le conoscono (backup
+   * o istantanea di un'app più vecchia). Non quelle delle sedute che tornano: vale la seduta.
+   */
+  async function workedToKeep(vaultCreatedAt: unknown, comingBack: Iterable<string>): Promise<Row[]> {
+    if ((await db.vault.get('vault'))?.createdAt !== vaultCreatedAt) return []
+    const back = new Set(comingBack)
+    return db.worked.filter((w) => !back.has(w.id)).toArray()
+  }
+
+  /** Versioni perse di sedute del paziente, ancora da scegliere: possono dire che la seduta è stata fatta. */
+  const lostAppointments = (patientId: string) =>
+    db.conflicts.where('status').equals('open').filter((c) => c.tbl === 'appointments' && c.patientId === patientId)
 
   /** Toglie le istantanee scadute e le più vecchie oltre `keep` (per ordine di creazione). */
   async function pruneSnapshotsIn(keep: number) {
@@ -920,7 +1047,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       }
     }
     const last = await db.recovery.orderBy('seq').last()
-    await db.recovery.put({ id, seq: (last?.seq ?? 0) + 1, at: nowIso(), reason, rows, ...(linkAfter ? { linkAfter } : {}) })
+    await db.recovery.put({ id, seq: (last?.seq ?? 0) + 1, at: nowIso(), reason, rows, worked: true, ...(linkAfter ? { linkAfter } : {}) })
     return id
   }
 
@@ -1095,50 +1222,64 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           t.where('[patientId+date]').between([id, MIN], [id, MAX], true, true)
         const tables = PATIENT_CHILD_TABLES
         let chairGone: string[] = []
-        await db.transaction('rw', [db.patients, ...tables.map((t) => db[t]), db.outbox, db.conflicts, db.graves, db.recovery, db.recoveryRows, db.chairSessions, db.chairDrafts], async () => {
-          if (known && !(await patientGone(id))) throw new Error('La scheda di questo paziente è appena cambiata, forse da un altro dispositivo: ricontrolla e scegli di nuovo.')
-          // Sedute In poltrona e bozze del paziente (Fase 2): solo locali, si cancellano con lui.
-          chairGone = await deletePatientChairIn(db, id)
-          // Cancellare un paziente lo toglie anche dalle istantanee locali (P4): un annullamento
-          // di ripristino non lo riporta indietro (GDPR, cancellazione confermata).
-          await purgePatientFromSnapshots(id)
-          const gone: [string, string][] = [['patients', id]]
-          const children: string[] = []
-          for (const t of tables) {
-            // Ogni cancellazione va in coda, così sparisce anche dagli altri telefoni.
-            for (const row of (await range(db[t]).toArray()) as Row[]) {
-              await track(t, row.id, nextStamp(row.updatedAt), await lineIn(t, row.id, row))
-              gone.push([t, row.id])
-              // Versione attuale e le precedenti più recenti: un telefono rimasto indietro
-              // su questo dato lo conosce comunque (non è un dato nuovo).
-              const tl = trustedLineage(row)
-              children.push(`${t}:${row.id}:${[tl.ver ?? '', ...(row.anc ?? []).slice(0, CHILD_ANC)].join('|')}`)
+        // Decifrare non si può dentro la transazione: se intanto i conflitti cambiano si ricomincia.
+        await retrying(async () => {
+          const lostRows = await lostAppointments(id).toArray()
+          const lostVersions: Row[] = []
+          for (const c of lostRows) {
+            const { lostRow } = await decode<StoredConflict>('conflicts', c)
+            if (lostRow) lostVersions.push({ ...(lostRow as Row), id: c.recordId as string })
+          }
+          const seen = (rows: Row[]) => rows.map((c) => `${c.id} ${c.updatedAt}`).sort().join()
+          return db.transaction('rw', [db.patients, ...tables.map((t) => db[t]), db.outbox, db.conflicts, db.worked, db.graves, db.recovery, db.recoveryRows, db.chairSessions, db.chairDrafts], async () => {
+            if (known && !(await patientGone(id))) throw new Error('La scheda di questo paziente è appena cambiata, forse da un altro dispositivo: ricontrolla e scegli di nuovo.')
+            if (seen(await lostAppointments(id).toArray()) !== seen(lostRows)) return 'retry' as const
+            // Sedute In poltrona e bozze del paziente (Fase 2): solo locali, si cancellano con lui.
+            chairGone = await deletePatientChairIn(db, id)
+            // Cancellare un paziente lo toglie anche dalle istantanee locali (P4): un annullamento
+            // di ripristino non lo riporta indietro (GDPR, cancellazione confermata).
+            await purgePatientFromSnapshots(id)
+            const gone: [string, string][] = [['patients', id]]
+            const children: string[] = []
+            for (const t of tables) {
+              // Ogni cancellazione va in coda, così sparisce anche dagli altri telefoni.
+              const rows = (await range(db[t]).toArray()) as Row[]
+              // Prima di cancellarle: ciò che serve ai compensi resta, senza il paziente.
+              if (t === 'appointments') await keepWorkedIn([...rows, ...lostVersions])
+              for (const row of rows) {
+                await track(t, row.id, nextStamp(row.updatedAt), await lineIn(t, row.id, row))
+                gone.push([t, row.id])
+                // Versione attuale e le precedenti più recenti: un telefono rimasto indietro
+                // su questo dato lo conosce comunque (non è un dato nuovo).
+                const tl = trustedLineage(row)
+                children.push(`${t}:${row.id}:${[tl.ver ?? '', ...(row.anc ?? []).slice(0, CHILD_ANC)].join('|')}`)
+              }
+              await range(db[t]).delete()
             }
-            await range(db[t]).delete()
-          }
-          // Anche le versioni perse (conflitti) del paziente e dei suoi dati: cancellare
-          // un paziente cancella tutto ciò che lo riguarda, su ogni dispositivo e nel cloud.
-          const own = (await db.conflicts.where('[tbl+recordId]').anyOf(gone).toArray()) as Row[]
-          // Anche le versioni perse di dati suoi che qui non ci sono più.
-          const lost = (await db.conflicts.filter((c) => c.patientId === id).toArray()) as Row[]
-          for (const c of new Map([...own, ...lost].map((x) => [x.id, x])).values()) {
-            await db.conflicts.delete(c.id)
-            // Con una versione: distingue questa cancellazione dalle voci in coda lasciate da un
-            // ripristino di un'app senza P1 (vedi engine, adoptLegacyPending).
-            await track('conflicts', c.id, nextStamp(c.updatedAt), lineage())
-            // Anche i conflitti nell'elenco: chi riceve la lapide e li ha ancora aperti (la loro
-            // cancellazione arriva dopo, o è stata superata da una risoluzione) non li conta come nuovi.
-            children.push(`conflicts:${c.id}:`)
-          }
-          const prev = await db.patients.get(id)
-          const queued = await db.outbox.get(['patients', id])
-          // Anche se un invio l'ha già letta (`sent`): può essere caduta la rete. Decide chi fa tornare il paziente.
-          const unsent = prev?.anc?.length && queued && queued.sent !== SENT_UNKNOWN ? prev.ver : undefined
-          await db.patients.delete(id)
-          // La lapide dice quali dati si conoscevano: chi riceve la cancellazione e ha dati
-          // nuovi del paziente (scritti senza vederla) non li perde (vedi engine, P2).
-          const lin = prev || known ? await lineIn('patients', id, prev, known) : lineage()
-          await track('patients', id, nextStamp(await lastKnownAt('patients', id, prev)), { ...lin, children, ...(unsent ? { unsent } : {}) })
+            // Anche le versioni perse (conflitti) del paziente e dei suoi dati: cancellare
+            // un paziente cancella tutto ciò che lo riguarda, su ogni dispositivo e nel cloud.
+            const own = (await db.conflicts.where('[tbl+recordId]').anyOf(gone).toArray()) as Row[]
+            // Anche le versioni perse di dati suoi che qui non ci sono più.
+            const lost = (await db.conflicts.filter((c) => c.patientId === id).toArray()) as Row[]
+            for (const c of new Map([...own, ...lost].map((x) => [x.id, x])).values()) {
+              await db.conflicts.delete(c.id)
+              // Con una versione: distingue questa cancellazione dalle voci in coda lasciate da un
+              // ripristino di un'app senza P1 (vedi engine, adoptLegacyPending).
+              await track('conflicts', c.id, nextStamp(c.updatedAt), lineage())
+              // Anche i conflitti nell'elenco: chi riceve la lapide e li ha ancora aperti (la loro
+              // cancellazione arriva dopo, o è stata superata da una risoluzione) non li conta come nuovi.
+              children.push(`conflicts:${c.id}:`)
+            }
+            const prev = await db.patients.get(id)
+            const queued = await db.outbox.get(['patients', id])
+            // Anche se un invio l'ha già letta (`sent`): può essere caduta la rete. Decide chi fa tornare il paziente.
+            const unsent = prev?.anc?.length && queued && queued.sent !== SENT_UNKNOWN ? prev.ver : undefined
+            await db.patients.delete(id)
+            // La lapide dice quali dati si conoscevano: chi riceve la cancellazione e ha dati
+            // nuovi del paziente (scritti senza vederla) non li perde (vedi engine, P2).
+            const lin = prev || known ? await lineIn('patients', id, prev, known) : lineage()
+            await track('patients', id, nextStamp(await lastKnownAt('patients', id, prev)), { ...lin, children, ...(unsent ? { unsent } : {}) })
+          })
         })
         if (chairGone.length) chairLocal.emitDeleted({ visitIds: chairGone })
         changed()
@@ -1167,6 +1308,23 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         vault.key()
         const rows = await db.appointments.where('date').between(from, to, true, true).toArray()
         return rows.map((r) => plainRow<AppointmentSlot>('appointments', r)).sort(byDateTime)
+      },
+      async worked(from, to) {
+        vault.key()
+        const [appts, kept] = await db.transaction('r', db.appointments, db.worked, async () => {
+          const rows = await db.worked.where('date').between(from, to, true, true).toArray()
+          // Seduta tornata in vita (backup vecchio, paziente risorto): vale lei, anche se ora ha un'altra data.
+          const alive = await db.appointments.bulkGet(rows.map((r) => r.id))
+          return [await db.appointments.where('date').between(from, to, true, true).toArray(), rows.filter((_, i) => !alive[i])]
+        })
+        return [...appts, ...kept].map((r) => ({
+          id: r.id,
+          date: r.date as string,
+          studioId: r.studioId as string,
+          treatmentTypeId: r.treatmentTypeId as string,
+          durationMin: r.durationMin as number,
+          status: r.status as Appointment['status'],
+        }))
       },
       save: (d) => saveIn<Appointment>('appointments', d),
       async setStatus(id, status) {
@@ -1396,27 +1554,37 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           const c = await decode<StoredConflict>('conflicts', r)
           if (c.status !== 'open' && !o?.includeResolved) continue
           const lost = c.lostRow ? await decode<Record<string, unknown>>(c.tbl, c.lostRow as Row).catch(() => undefined) : undefined
-          out.push({ id: c.id, tbl: c.tbl, recordId: c.recordId, kind: c.kind, status: c.status, lostAt: c.lostAt, lost, hasFile: !!c.file, resolution: c.resolution, ...(c.unsentEdit ? { unsentEdit: true } : {}) })
+          const cur = c.status === 'open' && ENCRYPTED_TABLES.includes(c.tbl) ? ((await db.table(c.tbl).get(c.recordId)) as Row | undefined) : undefined
+          const current = cur && (await decode<Record<string, unknown>>(c.tbl, cur))
+          out.push({ id: c.id, tbl: c.tbl, recordId: c.recordId, kind: c.kind, status: c.status, lostAt: c.lostAt, lost, ...(current ? { current } : {}), hasFile: !!c.file, resolution: c.resolution, ...(c.unsentEdit ? { unsentEdit: true } : {}) })
         }
         return out.sort((a, b) => b.lostAt.localeCompare(a.lostAt))
       },
       async count() {
         return db.conflicts.where('status').equals('open').count()
       },
-      async resolve(id, choice) {
+      async resolve(id, choice, seen) {
         vault.key()
         const row = await db.conflicts.get(id)
         // Già chiuso insieme a un altro (la scheda del suo paziente) o da un altro dispositivo.
         if (!row) return
         const c = await decode<StoredConflict>('conflicts', row)
         if (c.status !== 'open') return
+        if (seen !== undefined) {
+          const cur = (await db.table(c.tbl).get(c.recordId)) as Row | undefined
+          if ((cur?.updatedAt ?? null) !== seen) {
+            changed()
+            throw new Error('Questa voce è cambiata proprio adesso, forse da un altro dispositivo: ricontrolla e scegli di nuovo.')
+          }
+        }
         if (choice === 'apply-lost') {
           if (c.kind === 'edit') {
             if (!c.lostRow) throw new Error('Versione non disponibile.')
+            if (c.tbl !== 'patients' && c.patientId && (await patientGone(c.patientId))) throw new Error('Il paziente è stato cancellato: ripristina prima la sua scheda, poi questa voce.')
             const f = row as Row & { image?: Uint8Array<ArrayBuffer>; thumb?: Uint8Array<ArrayBuffer> }
             const file = c.file && f.image && f.thumb ? { image: f.image, thumb: f.thumb } : undefined
             if (c.file && !file) throw new Error('Il file di questa versione non è ancora arrivato su questo dispositivo: riprova dopo la sincronizzazione.')
-            await restoreVersion(c.tbl, c.recordId, c.lostRow as Row, [c.lostVer, c.winnerVer].filter((v): v is string => !!v), file)
+            await restoreVersion(c.tbl, c.recordId, c.lostRow as Row, [c.lostVer, c.winnerVer].filter((v): v is string => !!v), file, seen ?? undefined)
           } else {
             await removeAny(c.tbl, c.recordId)
           }
@@ -1521,9 +1689,13 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           const settingsBefore = await db.settings.get('app')
           // Si tiene la scelta "chiedi la frase all'apertura", non la vecchia chiave.
           const device = (await db.table('vault').get('device')) as DeviceUnlock | undefined
+          // Un backup di un'app che non aveva ancora le righe contabili non dice che non ce ne sono: quelle di
+          // questa agenda restano, e se il backup sostituisce il cloud restano anche lì (vedi resolveRestore).
+          const keepWorked = !tables.worked
+          const worked = keepWorked ? await workedToKeep(rec.createdAt, (tables.appointments ?? []).map((a) => a.id as string)) : []
           await Promise.all(snapshotTables().filter((t) => t.name !== 'syncMeta').map((t) => t.clear()))
           // Nuova generazione del collegamento: un giro di sync in corso non scrive sul ripristino.
-          if (syncMeta) await db.syncMeta.put({ ...syncMeta, restorePending: true, linkId: linkAfter })
+          if (syncMeta) await db.syncMeta.put({ ...syncMeta, restorePending: true, keepWorked: keepWorked || undefined, linkId: linkAfter })
           for (const t of ENCRYPTED_TABLES) {
             const rows = tables[t] ?? []
             for (let i = 0; i < rows.length; i += chunkOf(t)) {
@@ -1531,6 +1703,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
               await db.table(t).bulkPut(part)
             }
           }
+          await db.worked.bulkPut(worked)
           if (tables.settings?.length) await db.settings.bulkPut(tables.settings as unknown as Settings[])
           // Il file appena letto esiste: è lui l'ultimo backup (dentro c'è scritto quello prima).
           await db.settings.put({ ...DEFAULT_SETTINGS, ...(await db.settings.get('app')), id: 'app', lastBackupAt: backup.head.exportedAt })
@@ -1600,7 +1773,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           .transaction('rw', db.tables, async () => {
             const header = await db.recovery.get(id)
             if (!header) throw new Error('Copia di sicurezza non trovata (forse scaduta).')
-            type Meta = SyncMetaRow & { restorePending?: boolean; linkId?: string; userId?: string }
+            type Meta = SyncMetaRow & { restorePending?: boolean; keepWorked?: boolean; linkId?: string; userId?: string }
             const before = (await db.syncMeta.get('sync')) as Meta | undefined
             const vaultBefore = await db.vault.get('vault')
             const device = (await db.table('vault').get('device')) as (DeviceUnlock & { id: string }) | undefined
@@ -1612,6 +1785,9 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
             // (sempre quella che si annulla e quella appena fatta).
             const others = (await db.recovery.orderBy('seq').reverse().toArray()).filter((h) => h.id !== id && h.id !== undoId)
             for (const [i, h] of others.entries()) if (i >= MAX_SNAPSHOTS - 1 || expired(h)) await dropSnapshot(h.id)
+            // Istantanea di un'app senza righe contabili: come per un backup vecchio (vedi importAll).
+            const inSnap = async (tbl: string) => (await db.recoveryRows.where('[snap+tbl]').equals([id, tbl]).toArray()).map((r) => r.row as Row)
+            const worked = header.worked ? [] : await workedToKeep((await inSnap('vault')).find((v) => v.id === 'vault')?.createdAt, (await inSnap('appointments')).map((a) => a.id))
             await Promise.all(snapshotTables().map((t) => t.clear()))
             for (const t of snapshotTables()) {
               const keys = await db.recoveryRows.where('[snap+tbl]').equals([id, t.name]).primaryKeys()
@@ -1626,6 +1802,10 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
             const sameVault = (await db.vault.get('vault'))?.createdAt === vaultBefore?.createdAt
             if (device) await db.table('vault').put(sameVault || !device.key ? device : { id: 'device', requireUnlock: device.requireUnlock })
             await keepDeviceSettingsIn(settingsBefore)
+            for (const w of worked) {
+              await db.worked.put(w)
+              await track('worked', w.id, w.updatedAt)
+            }
             // Sedute In poltrona: non sono nell'istantanea e restano come sono, tranne quelle di un'altra agenda
             // o di pazienti che dopo l'annullamento non esistono più.
             chairGone = await reconcileChairIn(db, { orphans: true })
@@ -1639,12 +1819,12 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
                 // corso si ferma). La sync riparte da sola solo se il ripristino annullato è proprio
                 // quello ancora in attesa (niente è uscito da qui); altrimenti aspetta una scelta.
                 const unresolved = !!before.restorePending && !!header.linkAfter && before.linkId === header.linkAfter
-                await db.syncMeta.put({ ...meta, id: 'sync', linkId: newId(), ...(unresolved ? {} : { restorePending: true }) } as SyncMetaRow)
+                await db.syncMeta.put({ ...meta, id: 'sync', linkId: newId(), ...(unresolved ? {} : { restorePending: true }), keepWorked: !header.worked || (meta.restorePending && meta.keepWorked) || undefined } as SyncMetaRow)
               }
             } else if (before) {
               // Collegato dopo l'istantanea: il collegamento resta, ma i dati rimessi non sono
               // quelli del cloud: la sync aspetta che l'utente scelga chi vince.
-              await db.syncMeta.put({ ...before, id: 'sync', linkId: newId(), restorePending: true } as SyncMetaRow)
+              await db.syncMeta.put({ ...before, id: 'sync', linkId: newId(), restorePending: true, keepWorked: !header.worked || undefined } as SyncMetaRow)
             }
           })
           .catch((e) => {

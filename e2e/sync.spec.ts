@@ -88,6 +88,33 @@ test('due telefoni: attiva, collega, modifiche in entrambe le direzioni', async 
   await go(B.page, '#/pazienti')
   await expect(B.page.getByText('31 pazienti')).toBeVisible({ timeout: 30_000 })
 
+  // Stessa scheda modificata su due dispositivi, uno senza rete: niente si perde, si sceglie da «Da rivedere»
+  await go(A.page, '#/pazienti')
+  await A.page.getByText(/Barbieri/).first().click()
+  await expect(A.page).toHaveURL(/#\/pazienti\/[0-9a-f-]{36}/)
+  const card = new URL(A.page.url()).hash.replace(/\?.*/, '')
+  await A.ctx.setOffline(true)
+  for (const [p, value] of [[A.page, 'Lattice, scritto da A'], [B.page, 'Penicillina, scritto da B']] as const) {
+    await go(p, `${card}/modifica`)
+    await p.getByLabel(/Allergie/).fill(value)
+    await p.getByRole('button', { name: 'Salva' }).click()
+    await expect(p.getByText('Scheda aggiornata')).toBeVisible()
+  }
+  await go(B.page, '#/impostazioni#sincronizzazione')
+  await B.page.getByRole('button', { name: 'Sincronizza adesso' }).click()
+  await expect(B.page.getByText(/modifiche da inviare/)).toBeHidden({ timeout: 30_000 })
+  await A.ctx.setOffline(false)
+  await go(A.page, '#/impostazioni#sincronizzazione')
+  await A.page.getByRole('button', { name: 'Sincronizza adesso' }).click()
+  await expect(A.page.getByText('Una versione da rivedere')).toBeVisible({ timeout: 30_000 })
+  await A.page.getByRole('link', { name: 'Rivedi' }).click()
+  await expect(A.page.getByRole('heading', { name: 'Da rivedere' })).toBeVisible()
+  await expect(A.page.getByText('Lattice, scritto da A')).toBeVisible()
+  await expect(A.page.getByText('Penicillina, scritto da B')).toBeVisible()
+  if (process.env.E2E_SHOTS) await A.page.screenshot({ path: `${process.env.E2E_SHOTS}/da-rivedere.png`, fullPage: true })
+  await A.page.getByRole('button', { name: 'Usa l’altra versione' }).click()
+  await expect(A.page.getByText(/Niente da rivedere/)).toBeVisible()
+
   expect(A.errors).toEqual([])
   expect(B.errors).toEqual([])
   await A.ctx.close()
