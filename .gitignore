@@ -29,3 +29,4 @@ dist-ssr
 /e2e/zz-*
 /dist-sync
 /dist-prova
+supabase/.temp/

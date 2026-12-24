@@ -47,6 +47,62 @@ jobs:
           cp -r supabase/functions /tmp/funzioni && cd /tmp/funzioni
           echo '{"nodeModulesDir":"auto"}' > deno.json
           deno check */index.ts
+  # Le stesse migrazioni su un Supabase temporaneo vero (Docker), con lo strumento che le
+  # applicherà in produzione, più il collaudo degli incidenti. Nessun segreto, mai.
+  # Spiegazione: docs/database/PIPELINE.md
+  migrazioni:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: supabase/pipeline
+    steps:
+      - name: La password di produzione non deve essere visibile qui
+        working-directory: /
+        env:
+          VISIBILE: ${{ secrets.SUPABASE_DB_PASSWORD != '' }}
+        run: |
+          if [ "$VISIBILE" != "false" ]; then
+            echo "::error::SUPABASE_DB_PASSWORD è fra i segreti del repository: va spostata nell'ambiente 'produzione'."
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - name: Controllo dei file
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node migrazioni.mjs controlla --base "$BASE"
+      - name: Prova su un database temporaneo
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node migrazioni.mjs prova --base "$BASE"
+  # Una finta produzione e tutti gli incidenti che la pipeline deve fermare. In parti: durano minuti.
+  migrazioni-collaudo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        prove: ['1 2 3 9', '4 5 6 7 8', '10 12 13 14 15 16']
+    defaults:
+      run:
+        working-directory: supabase/pipeline
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: node collaudo.mjs ${{ matrix.prove }}
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 30

@@ -31,7 +31,7 @@ finché Mario non esegue i passi in fondo, e sempre prima sull'ambiente di prova
 | Addebito non riuscito, Stripe riprova (past_due) | completo |
 | Tentativi finiti (unpaid) | sola lettura, `read_only_since` per i promemoria |
 | Disdetta | completo fino a fine periodo pagato, poi sola lettura |
-| Account nati prima della piattaforma (la compagna di Mario) | piano **omaggio**, sempre completo |
+| Account nati prima della piattaforma (già in uso prima degli abbonamenti) | piano **omaggio**, sempre completo |
 
 Regola dei termini: per un mancato pagamento i dati **non si cancellano mai**: si può
 sempre leggere ed esportare tutto. La sola lettura sarà applicata dalle regole del
@@ -74,10 +74,9 @@ organizzazioni o vedere dati altrui.
 
 - La build di prova si chiama "PROVA · Agenda Igienista" e **si ferma** se `.env.prova`
   punta al database di produzione.
-- Il database cambia solo con le migrazioni numerate, tramite `supabase/migra.sh`
-  (registro in `migrazioni_applicate`, ognuna in una transazione) o il workflow
-  GitHub **Aggiorna database**, che prima fa le prove e poi applica. Mai a mano dalla
-  dashboard.
+- Il database cambia solo con le migrazioni numerate, applicate dal workflow GitHub
+  **Database**, che prima fa le prove e poi applica (`docs/database/PIPELINE.md`). Mai a
+  mano dalla dashboard.
 
 ## Cosa deve fare Mario (quando decide di partire)
 
@@ -85,12 +84,12 @@ Prima l'ambiente di prova, poi la produzione.
 
 1. **Secondo progetto Supabase** "agenda-prova", regione Frankfurt. Mandare nel thread
    URL e chiave publishable (vanno in `.env.prova`).
-2. **GitHub › Settings › Environments**: creare `prova` e `produzione`, ognuno con il
-   segreto `SUPABASE_DB_URL` (Supabase › Connect › stringa *Session pooler*). Su
-   `produzione` attivare **Required reviewers: Gekam27**.
-3. Produzione, una volta: `supabase/migra.sh --gia-applicate 0009` (o chiedere al
-   thread) per registrare le migrazioni già eseguite a mano, poi il workflow applica le
-   nuove.
+2. **GitHub › Settings › Environments**: creare `produzione`, usabile solo dal ramo
+   `main`, con il segreto `SUPABASE_DB_PASSWORD` e le variabili `SUPABASE_DB_HOST`
+   (Supabase › Connect › *Session pooler*) e `SUPABASE_PROJECT_REF`.
+3. Produzione, una volta: la riconciliazione, che registra le migrazioni già eseguite a
+   mano dopo averne verificato gli effetti; poi il workflow applica le nuove.
+   (La pipeline segue solo la produzione: il progetto di prova si aggiorna a mano.)
 4. **Stripe** (account intestato alla società, quando c'è): creare i prodotti/prezzi,
    attivare il portale clienti (disdetta immediata a fine periodo, cambio piano), in
    *Billing › Revenue recovery* impostare "dopo i tentativi: segna come non pagato".

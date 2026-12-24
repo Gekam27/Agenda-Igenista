@@ -1,0 +1,8 @@
+{
+  "name": "pipeline-migrazioni",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "node --test logica.prova.mjs" },
+  "devDependencies": { "supabase": "3.8.0" }
+}

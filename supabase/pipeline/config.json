@@ -1,0 +1,16 @@
+{
+  "primaControllata": "0015",
+  "rinviate": {
+    "0006": "sveglia del mattino: richiede i segreti nel Vault e la funzione pubblicata (supabase/LEGGIMI.md)"
+  },
+  "numeriRiservati": {
+    "0015": "In poltrona, PR 52: la 0016 può arrivare su main prima"
+  },
+  "maiApplicate": {},
+  "fuoriOrdine": ["0005", "0015"],
+  "senzaEffettoProprio": ["0008"],
+  "facoltative": {
+    "sveglia:poltrona-pulizia": "la 0015 la crea solo se pg_cron è già attivo; senza, la pulizia avviene a ogni nuovo abbinamento"
+  },
+  "tabelleSenzaConteggio": ["shared_cards", "poltrona_sessions", "poltrona_transfers", "poltrona_usage", "push_subscriptions"]
+}

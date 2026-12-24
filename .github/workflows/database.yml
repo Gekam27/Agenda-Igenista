@@ -1,52 +1,112 @@
-# Aggiorna il database di un ambiente con le migrazioni numerate (supabase/migra.sh).
-# Si avvia a mano: Actions › "Aggiorna database" › Run workflow › ambiente.
-# Ogni ambiente GitHub (Settings › Environments) ha il suo segreto SUPABASE_DB_URL;
-# "produzione" va protetto con "Required reviewers" = Mario, così niente parte
-# senza la sua approvazione. Prima le prove su PostgreSQL vuoto, poi l'ambiente.
-name: Aggiorna database
+# Migrazioni del database di produzione (docs/database/PIPELINE.md).
+# - A mano: Actions › "Database" › Run workflow › operazione ("stato" legge soltanto).
+# - Da sola a ogni push su main, prima della pubblicazione dell'app (pages.yml), ma solo
+#   se la variabile del repository MIGRAZIONI_AUTOMATICHE vale "attive".
+# La password sta solo nell'ambiente GitHub "produzione" e la vede un solo passo.
+name: Database
 on:
   workflow_dispatch:
     inputs:
-      ambiente:
-        description: Ambiente da aggiornare
+      operazione:
+        description: Cosa fare
         type: choice
-        options: [prova, produzione]
-        default: prova
-      solo_elenco:
-        description: Mostra solo cosa verrebbe applicato
-        type: boolean
-        default: true
+        options: [stato, riconcilia-prova, riconcilia-registra, applica-prova, applica]
+        default: stato
+  workflow_call:
+    inputs:
+      operazione:
+        type: string
+        required: true
+    outputs:
+      superato:
+        description: '"true" se main è già andato avanti: il database non è stato toccato'
+        value: ${{ jobs.produzione.outputs.superato }}
+    secrets:
+      SUPABASE_DB_PASSWORD:
+        required: false
 permissions:
   contents: read
-concurrency:
-  group: database-${{ inputs.ambiente }}
-  cancel-in-progress: false
 jobs:
+  # Nessun segreto qui: file in regola e catena intera su un database temporaneo.
   prove:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: prova
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
-    env:
-      PGHOST: localhost
-      PGUSER: postgres
-      PGPASSWORD: prova
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read # per leggere le protezioni dell'ambiente
+    defaults:
+      run:
+        working-directory: supabase/pipeline
     steps:
-      - uses: actions/checkout@v4
-      - run: supabase/tests/run.sh
-  aggiorna:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      # Se l'ambiente non esistesse, il lavoro qui sotto lo creerebbe senza protezioni.
+      - name: L'ambiente "produzione" deve accettare solo main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node migrazioni.mjs ambiente
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: node migrazioni.mjs controlla
+      - run: node migrazioni.mjs prova
+  produzione:
     needs: prove
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: ${{ inputs.ambiente }}
+    timeout-minutes: 25
+    environment: produzione
+    # Una alla volta, mai interrotta a metà; queue: max = chi aspetta non viene annullato da chi arriva dopo.
+    concurrency:
+      group: database-produzione
+      cancel-in-progress: false
+      queue: max
+    outputs:
+      superato: ${{ steps.main.outputs.superato }}
+    defaults:
+      run:
+        working-directory: supabase/pipeline
     steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get install -y -qq postgresql-client >/dev/null
-      - name: Migrazioni
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - name: Database temporaneo di confronto
+        run: node migrazioni.mjs avvia
+      # Dopo l'attesa in coda può essere arrivato un push più nuovo: ci pensa la sua esecuzione.
+      - name: Questo push è ancora l'ultimo di main?
+        id: main
+        run: |
+          superato=false
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            ultimo=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)
+            [ -n "$ultimo" ] || { echo "::error::main non leggibile"; exit 1; }
+            if [ "$ultimo" != "$GITHUB_SHA" ]; then
+              superato=true
+              echo "Main è andato avanti: database non toccato, se ne occupa l'esecuzione più recente." | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "superato=$superato" >> "$GITHUB_OUTPUT"
+      - name: ${{ inputs.operazione }}
+        if: steps.main.outputs.superato == 'false'
         env:
-          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-        run: supabase/migra.sh ${{ inputs.solo_elenco && '--solo-elenco' || '' }}
+          OPERAZIONE: ${{ inputs.operazione }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_DB_HOST: ${{ vars.SUPABASE_DB_HOST }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+        run: |
+          case "$OPERAZIONE" in
+            stato)               node migrazioni.mjs stato ;;
+            riconcilia-prova)    node migrazioni.mjs riconcilia ;;
+            riconcilia-registra) node migrazioni.mjs riconcilia --registra ;;
+            applica-prova)       node migrazioni.mjs applica --solo-prova ;;
+            applica)             node migrazioni.mjs applica ;;
+            *) echo "operazione sconosciuta"; exit 2 ;;
+          esac

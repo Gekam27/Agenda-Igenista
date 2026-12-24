@@ -6,6 +6,9 @@ note, date degli appuntamenti né foto leggibili.
 
 ## Da fare una volta (Mario), circa 10 minuti
 
+(Le migrazioni del progetto già in uso le applica GitHub: `docs/database/PIPELINE.md`. I passi con il
+SQL Editor servono solo per un progetto nuovo.)
+
 1. Su <https://supabase.com> crea un progetto, regione **Central EU (Frankfurt)**.
    Il piano gratuito va bene per provare (si mette in pausa dopo una settimana senza
    uso); per l'uso vero conviene Pro, che ha anche i backup giornalieri.
@@ -17,7 +20,8 @@ note, date degli appuntamenti né foto leggibili.
    compensi, ECM, scadenze e documenti, e vale anche per le tabelle future).
    Poi `0010`…`0014` e `0016_permessi_espliciti.sql`, che va dopo la 0005 e la 0010: scrive per esteso
    i permessi, perché Supabase ha cambiato quelli predefiniti (dettagli in `docs/sicurezza/VERIFICA-ACCESSI.md`).
-   (`0005` e `0006` servono solo per la notifica del mattino ad app chiusa: vedi sotto.)
+   (`0005` e `0006` riguardano la notifica del mattino ad app chiusa, vedi sotto; ma la `0005` va eseguita
+   comunque, prima della `0016`, che senza la sua tabella fallisce e viene annullata.)
 3. **Authentication › Users › Add user › Create new user**: email e password
    (almeno 12 caratteri, diversa dalla frase segreta), spunta **Auto Confirm User**.
    Così non serve nessuna email di conferma.
@@ -91,7 +95,7 @@ giornale di oggi è pronto»: nessun nome, nessun orario di appuntamento.
 1. **Chiavi VAPID** (servono a firmare le notifiche). Su un computer con Node:
    `npx web-push generate-vapid-keys`. Escono una *Public Key* e una *Private Key*.
    La privata non va mai nel repo né in chat.
-2. **SQL Editor** › esegui `migrations/0005_notifica_mattino.sql`.
+2. La `0005_notifica_mattino.sql` la applica GitHub (progetto nuovo: **SQL Editor**).
 3. **Edge Functions › Deploy a new function › Via editor**: nome
    `giornale-mattino`, incolla il contenuto di `functions/giornale-mattino/index.ts`,
    pubblica. Poi nei dettagli della funzione spegni **Verify JWT** (l'accesso è
@@ -106,7 +110,7 @@ giornale di oggi è pronto»: nessun nome, nessun orario di appuntamento.
    select vault.create_secret('https://<progetto>.supabase.co', 'agenda_url');
    select vault.create_secret('<lo stesso CRON_SECRET del passo 4>', 'agenda_cron_secret');
    ```
-6. **SQL Editor** › esegui `migrations/0006_cron_mattino.sql`: ogni 5 minuti
+6. Attiva la `0006_cron_mattino.sql` (come: `docs/database/PIPELINE.md`; progetto nuovo: **SQL Editor**): ogni 5 minuti
    il database sveglia la funzione, che manda la notifica a chi tocca.
 7. Nel repo, in `.env.production`, aggiungi `VITE_VAPID_PUBLIC_KEY=<chiave pubblica>`
    (è pubblica per natura) e fai ripartire la pubblicazione dell'app.
