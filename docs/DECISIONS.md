@@ -36,7 +36,7 @@ come superata, senza cancellarla. Decisioni ancora da prendere: [BACKLOG.md](BAC
 | 19/12/2026 | Niente orologio logico ibrido (HLC) | con i conflitti conservati aggiunge complessità senza beneficio |
 | 19/12/2026 | S14 resta un fallimento atteso | la lapide nel cloud non può contenere dati del paziente cancellato (GDPR); la perdita viene dichiarata |
 | 19/12/2026 | `min_protocol` resta 1 e `LEGACY_BLOB_WRITE` attivo finché tutti i dispositivi non sono aggiornati | dispositivi vecchi non bloccati |
-| 23/12/2026 | Eliminare un paziente conserva compensi e storico economico, separati dai dati clinici e identificativi | PR 59; i report passati non cambiano |
+| 23/12/2026 | Eliminare un paziente conserva compensi e storico economico, separati dai dati clinici e identificativi | [LAVORO-COMPENSI](LAVORO-COMPENSI.md); i report passati non cambiano |
 
 Regole di codice che ne derivano:
 
@@ -66,4 +66,4 @@ Regole di codice che ne derivano:
 | 22/12/2026 | In cartella entra solo la nota approvata con "Approvo la nota" | |
 | 22/12/2026 | Trasferimento al PC con QR monouso, senza accesso all'account dal PC | PR 52 |
 | 23/12/2026 | La 0015 non va in produzione e la PR 52 resta aperta fino alle prove su dispositivi veri | |
-| 23/12/2026 | Bozze non approvate solo locali: accettato **temporaneamente** | lavoro dedicato in corso, separato dalle note definitive |
+| 23/12/2026 | Bozze non approvate solo locali: accettato **temporaneamente** | soluzione nella PR 68, da approvare: copia cifrata separata dalle note definitive |

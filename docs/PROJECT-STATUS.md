@@ -1,6 +1,6 @@
 # Stato del progetto
 
-**Aggiornato: 24/12/2026, main `9380bc6` (PR 61 unita).** Punto di partenza per chi arriva, persona o agente (Claude, Codex).
+**Aggiornato: 24/12/2026, main `d906278` (PR 59 unita).** Punto di partenza per chi arriva, persona o agente (Claude, Codex).
 Dopo questo: [DECISIONS.md](DECISIONS.md) (regole da non riaprire), [BACKLOG.md](BACKLOG.md) (cosa resta),
 [TECHNICAL-DEBT.md](TECHNICAL-DEBT.md) (limiti noti), [ARCHITETTURA.md](ARCHITETTURA.md) (codice).
 
@@ -24,10 +24,10 @@ dispositivo, sincronizzazione cifrata facoltativa. Online: https://gekam27.githu
 | Pazienti, visite, foto, documenti, consensi | online | [PAZIENTI-E-CARTELLE.md](PAZIENTI-E-CARTELLE.md) |
 | In poltrona: diario, nota rivista e approvata, sondaggio | online (PR 45, 46, 50, 51, 61) | [in-poltrona/INTERFACCIA-NORDIC.md](in-poltrona/INTERFACCIA-NORDIC.md), progetto [IN-POLTRONA-ARCHITETTURA.md](IN-POLTRONA-ARCHITETTURA.md) |
 | In poltrona: trasferimento telefono-PC con QR | PR 52, non unita | richiede la migrazione 0015 |
-| Studi, compensi, ECM, scadenze | online; correzioni in PR 59 | |
+| Studi, compensi, ECM, scadenze | online; i compensi restano se si elimina un paziente | [LAVORO-COMPENSI.md](LAVORO-COMPENSI.md) |
 | Backup, esportazione, ripristino annullabile | online | [BACKUP-ED-ESPORTAZIONE.md](BACKUP-ED-ESPORTAZIONE.md), [RIPRISTINO-SICURO.md](RIPRISTINO-SICURO.md) |
 | Sincronizzazione cifrata | online | [INTEGRAZIONE-SYNC.md](INTEGRAZIONE-SYNC.md), [PROTOCOLLO-SYNC.md](PROTOCOLLO-SYNC.md) |
-| Scelta tra versioni in conflitto ("Da rivedere") | PR 62, approvata | [CONFLITTI-CLINICI.md](CONFLITTI-CLINICI.md) |
+| Scelta tra versioni in conflitto ("Da rivedere") | online | [CONFLITTI-CLINICI.md](CONFLITTI-CLINICI.md) |
 | Accessi, Face ID, link della scheda con PIN e revoca | online | [sicurezza/VERIFICA-ACCESSI.md](sicurezza/VERIFICA-ACCESSI.md) |
 | Collegamento alla propria AI (MCP) | online, mai provato su Claude Desktop vero | [../mcp/LEGGIMI.md](../mcp/LEGGIMI.md) |
 | Design Nordic Clinical | online | mancano disegni propri per alcune schermate, vedi BACKLOG |
@@ -36,33 +36,33 @@ dispositivo, sincronizzazione cifrata facoltativa. Online: https://gekam27.githu
 
 ## PR aperte
 
-| PR | Contenuto | Stato e dipendenze |
-| --- | --- | --- |
-| 62 | Schermata "Da rivedere" | approvata, in corso di unione |
-| 59 | Compensi corretti e conservati se si elimina un paziente | approvata, ultima della sequenza. Porta Dexie alla v9, **senza ritorno**: backup prima |
-| 65 | Ripristino "vince il cloud" senza appuntamenti rimasti senza paziente | attende l'approvazione di Mario; dopo la 62 |
-| 63 | Migrazioni Supabase automatiche | attende l'approvazione di Mario e le sue credenziali. Unirla non tocca il database |
-| 52 | Trasferimento con QR | attende le prove su dispositivi veri; la 0015 non va in produzione prima |
-| 64 | Prova d'insieme | **mai da unire**; si chiude dopo i merge |
+Tutte attendono l'approvazione di Mario. Ordine consigliato: 65, 67, 68, poi 66, 63 e per ultima la 52.
 
-Unite: tutte le altre fino alla 61. Nessuna issue e nessun commento di PR senza risposta (verificato il 24/12/2026).
+| PR | Contenuto | Dipendenze e avvertenze |
+| --- | --- | --- |
+| 65 | Ripristino "vince il cloud" senza appuntamenti rimasti senza paziente | nessuna |
+| 67 | Manutenzioni: informativa e copie di recupero scadute, dipendenze, cancellazioni protette | da riallineare a main; tocca `dexieStore.ts` come la 65 |
+| 68 | Appunti di In poltrona non approvati protetti in backup e sincronizzazione | Dexie v10, **senza ritorno**: backup prima. Aggiornare tutti i dispositivi |
+| 66 | Questi documenti | da aggiornare con l'esito della revisione finale |
+| 63 | Migrazioni Supabase automatiche | servono le credenziali di Mario. Unirla non tocca il database |
+| 52 | Trasferimento con QR | prove su dispositivi veri; la 0015 non va in produzione prima |
+
+Tutte le altre sono unite, tranne la 64 (prova d'insieme), chiusa senza unirla. Nessuna issue aperta.
 
 ## Numeri condivisi
 
 | Cosa | Su main | Prenotati | Primo libero |
 | --- | --- | --- | --- |
-| Versione Dexie | 8 | 9 (PR 59), 10 (protezione bozze In poltrona) | 11 |
-| Migrazione SQL | 0014 e 0016 | 0015 (PR 52), 0017 (protezione bozze) | 0018 |
+| Versione Dexie | 9 | 10 (PR 68) | 11 |
+| Migrazione SQL | 0014 e 0016 | 0015 (PR 52) | 0017 |
 | `SYNC_PROTOCOL` dell'app | 3 | | `min_protocol` sul server resta 1 |
 
 Quali migrazioni siano davvero in produzione **non è verificato**: lo dirà l'operazione `stato` della PR 63. La 0016 non è applicata.
 
 ## Lavoro in corso
 
-- Unione di 62 e 59, poi revisione indipendente dell'app completa.
-- Protezione, recupero e sincronizzazione delle bozze In poltrona non ancora approvate, separate dalle note definitive.
+- Revisione indipendente dell'app completa, con attenzione alle interazioni fra le modifiche appena unite. L'esito andrà riportato qui.
 - Allineamento della PR 52 a main.
-- Manutenzioni: informativa sulle copie di recupero locali, dipendenze, cancellazioni dirette.
 
 ## Come si lavora
 
@@ -77,8 +77,8 @@ Quali migrazioni siano davvero in produzione **non è verificato**: lo dirà l'o
 | Ramo | Contenuto | Cosa farne |
 | --- | --- | --- |
 | `codex/oggi-concepts` | laboratorio di design: DESIGN.md, prototipi, `design/chair-contract.md`, prove visive | **tenere**, è il riferimento di Codex |
-| rami delle PR 52, 59, 62, 63, 65 | vedi sopra | tenere fino all'unione |
-| `claude/in-poltrona-architettura` | progetto tecnico | portato su main con questa PR, poi eliminabile |
+| rami delle PR 52, 63, 65, 67, 68 | vedi sopra | tenere fino all'unione |
+| `claude/in-poltrona-architettura` | progetto tecnico | portato su main dalla PR 66, poi eliminabile |
 | `claude/in-poltrona-fase4` e `-a1`, `-a2`, `-a3` | pezzi confluiti nella PR 52 | eliminabili dopo la 52 |
 | `claude/project-thread-afuqj9`, `feat/app-v1`, `feat/grafica-v0.1.1` | storia iniziale, già unita con le PR 8, 1, 2 | eliminabili solo con il sì di Mario |
 
@@ -87,16 +87,16 @@ i tre commit solo locali sono superati o hanno lo stesso contenuto di commit gi�
 
 ## Conversazioni di lavoro
 
-Lette tutte e 42. Le decisioni sono in DECISIONS, il lavoro rimasto in BACKLOG.
+Lette tutte. Le decisioni sono in DECISIONS, il lavoro rimasto in BACKLOG.
 
-**Aperte, lavoro in corso o attesa di Mario**: Proteggere le bozze di In poltrona; Provare insieme tutte le PR;
-Progettare la nuova modalità In poltrona (PR 52); Automatizzare le migrazioni Supabase (PR 63); Verificare
-sincronizzazione, conflitti e offline (PR 62, 65); Verificare studi, compensi e amministrazione (PR 59); Verificare pazienti,
-cartelle e allegati (una decisione sui consensi); Consolidare inventario, stato e backlog.
+**Aperte, lavoro in corso o attesa di Mario**: Revisionare l'app integrata in modo indipendente; Proteggere le bozze di
+In poltrona (PR 68); Chiudere le manutenzioni tecniche rimaste (PR 67); Progettare la nuova modalità In poltrona (PR 52);
+Automatizzare le migrazioni Supabase (PR 63); Verificare sincronizzazione, conflitti e offline (PR 65); Verificare pazienti,
+cartelle e allegati (decisione D8 sui consensi); Consolidare inventario, stato e backlog (PR 66).
 
 **Archiviabili, lavoro online**: Verificare backup e ripristino; Verificare mobile, accessibilità e prestazioni;
 Verificare accessi e isolamento dei dati; Pubblicare il design Nordic Clinical; Rivedere il frontend di Codex;
-Collegare Nordic Clinical a In poltrona.
+Collegare Nordic Clinical a In poltrona; Verificare studi, compensi e amministrazione; Provare insieme tutte le PR.
 
 **Archiviabili, seguito nel backlog**: Rendere l'app multi-utente con abbonamenti; Progettare la sicurezza della versione
 pubblica; Preparare l'apertura della società; Disegnare onboarding, prezzi e sito; Preparare documenti legali e privacy;

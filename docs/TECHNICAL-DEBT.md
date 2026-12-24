@@ -8,16 +8,18 @@ Gravità: **alta** = possibile perdita di dati o rischio di sicurezza; **media**
 | Gravità | Limite | Che cosa fare oggi | Fonte |
 | --- | --- | --- | --- |
 | Alta | Due dispositivi senza rete cambiano uno la frase segreta e l'altro la chiave di recupero: un cambio si perde | sincronizzare subito dopo ogni cambio | [VERIFICA-ACCESSI](sicurezza/VERIFICA-ACCESSI.md) |
-| Alta | Le bozze In poltrona non approvate vivono solo sul dispositivo: né cloud né backup | approvare la nota a fine seduta. In lavorazione | [INTERFACCIA-NORDIC](in-poltrona/INTERFACCIA-NORDIC.md) |
+| Alta | Le bozze In poltrona non approvate vivono solo sul dispositivo: né cloud né backup | approvare la nota a fine seduta. Risolto dalla PR 68, da approvare | [INTERFACCIA-NORDIC](in-poltrona/INTERFACCIA-NORDIC.md) |
 | Media | S14: un telefono modifica un paziente e lo cancella prima di sincronizzare; se un altro lo fa tornare con dati nuovi, quella modifica non c'è più. Il conflitto lo dichiara | scelta voluta, vedi DECISIONS | [PAZIENTE-CANCELLATO](PAZIENTE-CANCELLATO.md) |
 | Media | Un salvataggio che parte dopo il blocco automatico fallisce | sbloccare e salvare di nuovo | [INTEGRAZIONE-SYNC](INTEGRAZIONE-SYNC.md) |
-| Media | Stesso pagamento registrato su due telefoni senza rete: resta doppio | controllare l'elenco dei pagamenti | PR 59 |
+| Media | Stesso pagamento registrato su due telefoni senza rete: resta doppio | controllare l'elenco dei pagamenti | [LAVORO-COMPENSI](LAVORO-COMPENSI.md) |
 | Bassa | Due moduli sullo stesso record nella stessa scheda: vince l'ultimo | | |
 | Bassa | Record oltre 1 milione di caratteri rifiutato dal cloud, segnalato, gli altri passano | | [INTEGRAZIONE-SYNC](INTEGRAZIONE-SYNC.md) |
 | Bassa | File di caricamenti interrotti mai tolti del tutto dal cloud | | [FILE-IMMUTABILI](FILE-IMMUTABILI.md) |
 | Bassa | Il controllo del protocollo minimo non copre il deposito dei file | | [PROTOCOLLO-SYNC](PROTOCOLLO-SYNC.md) |
-| Bassa | Pazienti eliminati prima della PR 59: i loro compensi non si recuperano | | PR 59 |
-| Bassa | `patients.remove` e `visits.remove` non passano da `writeGuard` | lapide isolata, nessun dato perso | BACKLOG |
+| Bassa | Pazienti eliminati prima della PR 59: i loro compensi non si recuperano | | [LAVORO-COMPENSI](LAVORO-COMPENSI.md) |
+| Bassa | Un'app non aggiornata che elimina un paziente o fa vincere un suo backup perde le righe dei compensi | aggiornare tutti i dispositivi | idem |
+| Media | Ripristino "vince il cloud" subito dopo un'eliminazione altrui: può restare un appuntamento senza paziente | risolto dalla PR 65, da approvare; dopo resta solo il caso senza più copie di recupero | [PAZIENTE-CANCELLATO](PAZIENTE-CANCELLATO.md) |
+| Bassa | `patients.remove` e `visits.remove` non passano da `writeGuard` | lapide isolata, nessun dato perso. Risolto dalla PR 67, da approvare | PR 67 |
 
 ## Sicurezza
 
@@ -28,16 +30,17 @@ Gravità: **alta** = possibile perdita di dati o rischio di sicurezza; **media**
 | Media | Indirizzo push libero: da limitare prima di aprire le registrazioni | [VERIFICA-ACCESSI](sicurezza/VERIFICA-ACCESSI.md) |
 | Media | Piano gratuito Supabase: nessun backup automatico, sospensione dopo una settimana senza uso | [PIATTAFORMA](PIATTAFORMA.md) |
 | Media | `main` non protetto su GitHub | BACKLOG D10 |
+| Media | Le copie di recupero scadute si tolgono solo aprendo le Impostazioni o al ripristino dopo: possono superare i 30 giorni. Risolto dalla PR 67, da approvare | [RIPRISTINO-SICURO](RIPRISTINO-SICURO.md) |
 | Bassa | Il testo cifrato di un link scaduto resta sul server fino al link successivo; non si apre | [VERIFICA-ACCESSI](sicurezza/VERIFICA-ACCESSI.md) |
 | Bassa | I 30 giorni massimi di un link si calcolano da un'ora scritta dal client | idem |
-| Bassa | Quattro avvisi moderati di `npm audit`, solo strumenti di build | BACKLOG |
+| Bassa | Quattro avvisi moderati di `npm audit`, solo strumenti di build. Risolti dalla PR 67, da approvare | PR 67 |
 
 ## Funzioni incomplete
 
 | Limite | Fonte |
 | --- | --- |
 | Organizzazioni e abbonamenti solo nel database; `org_access` in sola lettura non fatto rispettare; registro degli accessi solo progettato | [PIATTAFORMA](PIATTAFORMA.md) |
-| Notifica del mattino ad app chiusa scollegata (`VITE_VAPID_PUBLIC_KEY` assente, l'app la nasconde) | BACKLOG D9 |
+| Notifica del mattino ad app chiusa scollegata (`VITE_VAPID_PUBLIC_KEY` assente, l'app la nasconde) | BACKLOG D12 |
 | Sovrapposizioni solo segnalate, non a cavallo della mezzanotte; i giorni proposti per i richiami non si prenotano | [AGENDA-RICHIAMI](AGENDA-RICHIAMI.md) |
 | Niente allegati PDF, unione di pazienti doppi, spostamento di una visita; `Photo.visitId` esiste ma nessuna schermata lo usa | [PAZIENTI-E-CARTELLE](PAZIENTI-E-CARTELLE.md) |
 | In poltrona: stampa, forma discorsiva, allegati, cronometro | [INTERFACCIA-NORDIC](in-poltrona/INTERFACCIA-NORDIC.md) |
@@ -51,8 +54,8 @@ Dettagli: [VERIFICA-MOBILE-ACCESSIBILITA.md](VERIFICA-MOBILE-ACCESSIBILITA.md).
 
 ## Codice
 
-- `src/sync/engine.ts` (circa 1.600 righe) e `src/data/dexieStore.ts` (circa 1.700) concentrano troppa logica. Dividerli solo con i test di simulazione verdi e nessuna altra PR aperta su quei file.
-- `date-fns` è tra le dipendenze ma non è mai importato. `axe-core` e `workbox-core` sembrano inutilizzati ma servono.
+- `src/sync/engine.ts` (circa 1.600 righe) e `src/data/dexieStore.ts` (circa 1.900) concentrano troppa logica. Dividerli solo con i test di simulazione verdi e nessuna altra PR aperta su quei file.
+- `date-fns` è tra le dipendenze ma non è mai importato (tolto dalla PR 67). `axe-core` e `workbox-core` sembrano inutilizzati ma servono.
 - `src/ui/TreatmentChip.tsx` non è usato da nessuna schermata: verificare con Codex prima di toglierlo.
 - 72 esportazioni usate solo nel proprio file: innocue.
 - `npm run lint` termina senza errori, con pochi avvisi (`Studios.tsx`, alcuni test).

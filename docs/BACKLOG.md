@@ -7,45 +7,81 @@ Quando una voce è finita si toglie da qui e si aggiorna [PROJECT-STATUS.md](PRO
 
 | # | Decisione | Raccomandazione | Che cosa sblocca |
 | --- | --- | --- | --- |
-| D1 | Unire la PR 65 | Sì, subito dopo la 62: chiude l'ultimo caso di appuntamenti senza paziente dopo un ripristino | correttezza del ripristino |
-| D2 | Unire la PR 63 e configurare le credenziali | Sì. Primo passo: controllare in Supabase che "Deploy to production" dell'integrazione GitHub sia spento | D3, D4 e ogni modifica futura al database |
-| D3 | Applicare la 0016 (solo permessi) | Sì, con la pipeline, dopo la riconciliazione | permessi espliciti |
-| D4 | Dove provare la 0015 e quando unire la PR 52 | Prova su un secondo progetto Supabase gratuito; unire solo dopo la prova iPhone più MacBook | trasferimento al PC |
-| D5 | Bloccare per mancato consenso anche l'aggiunta di foto e i messaggi di richiamo | Sì, stessa regola già usata per la condivisione | coerenza dei consensi |
-| D6 | Indirizzo dedicato ([INDIRIZZO-DEDICATO.md](INDIRIZZO-DEDICATO.md)) | Sì, prima di usare dati veri: dati, Face ID e link non seguono il cambio di indirizzo | uso reale |
-| D7 | Repository pubblico o privato | Decidere prima della commercializzazione. Con il piano gratuito GitHub Pages richiede il repository pubblico, quindi va con D6 | prodotto commerciale |
-| D8 | Alzare `min_protocol` a 3, poi `LEGACY_BLOB_WRITE = false` | Sì, ma solo quando tutti i dispositivi sono aggiornati ([PROTOCOLLO-SYNC.md](PROTOCOLLO-SYNC.md)) | fine della doppia scrittura dei file |
-| D9 | Attivare la notifica del mattino ad app chiusa | Dopo D2: servono 0005 e 0006, chiavi VAPID e la funzione `giornale-mattino` | notifiche su iPhone |
+| D1 | Unire la PR 65 | Sì: chiude l'ultimo caso di appuntamenti senza paziente dopo un ripristino | correttezza del ripristino |
+| D2 | Unire la PR 67 | Sì, dopo la 65: le copie di recupero scadute oggi possono restare oltre 30 giorni | privacy, dipendenze |
+| D3 | Unire la PR 68 | Sì, dopo un backup e dopo la revisione finale. Anche gli appunti "Solo personale" viaggiano, cifrati, ma solo verso i propri dispositivi e il proprio backup | bozze non più perse con il telefono |
+| D4 | Unire la PR 66 (documenti) | Sì, dopo l'aggiornamento con la revisione finale | |
+| D5 | Unire la PR 63 e configurare le credenziali | Sì. Primo passo: controllare in Supabase che "Deploy to production" dell'integrazione GitHub sia spento | D6, D7 e ogni modifica futura al database |
+| D6 | Applicare la 0016 (solo permessi) | Sì, con la pipeline, dopo la riconciliazione | permessi espliciti |
+| D7 | Dove provare la 0015 e quando unire la PR 52 | Prova su un secondo progetto Supabase gratuito; unire solo dopo la prova iPhone più MacBook | trasferimento al PC |
+| D8 | Bloccare per mancato consenso anche l'aggiunta di foto e i messaggi di richiamo | Sì, stessa regola già usata per la condivisione | coerenza dei consensi |
+| D9 | Indirizzo dedicato ([INDIRIZZO-DEDICATO.md](INDIRIZZO-DEDICATO.md)) | Sì, prima di usare dati veri: dati, Face ID e link non seguono il cambio di indirizzo | uso reale |
 | D10 | Proteggere il ramo `main` su GitHub | Sì: richiedere la CI verde, è gratuito sui repository pubblici | meno rischio di pubblicare codice rotto |
-| D11 | Consigliare il blocco all'apertura al primo avvio | Sì, come suggerimento: oggi è spento | protezione se si perde il telefono |
+| D11 | Alzare `min_protocol` a 3, poi `LEGACY_BLOB_WRITE = false` | Sì, ma solo quando tutti i dispositivi sono aggiornati ([PROTOCOLLO-SYNC.md](PROTOCOLLO-SYNC.md)) | fine della doppia scrittura dei file |
+| D12 | Attivare la notifica del mattino ad app chiusa | Dopo D5: servono 0005 e 0006, chiavi VAPID e la funzione `giornale-mattino` | notifiche su iPhone |
+| D13 | Consigliare il blocco all'apertura al primo avvio | Sì, come suggerimento: oggi è spento | protezione se si perde il telefono |
+| D14 | Repository pubblico o privato | Decidere prima della commercializzazione. Con il piano gratuito GitHub Pages richiede il repository pubblico, quindi va con D9 | prodotto commerciale |
 
 ## 2. Lavoro tecnico pronto, senza decisioni
 
 | Attività | Dipende da | Note |
 | --- | --- | --- |
-| Bozze In poltrona: protezione, recupero, sincronizzazione | PR 61 | in corso |
-| Due schede sulla stessa seduta: provare che nessun appunto si perda | PR 61 | sembra già risolto nel codice, manca la prova (D1 di `in-poltrona/FASI2-3-QA.md`) |
-| Informativa: citare le copie di recupero locali tenute 30 giorni | PR 59 | requisito 5 di `RIPRISTINO-SICURO.md` |
-| Avvisi moderati di `npm audit` e dipendenza `date-fns` mai usata | PR 62, 59 | solo strumenti di build |
-| `patients.remove` e `visits.remove` dentro `writeGuard` | PR 62, 59 | rischio basso |
-| Lista "Richiami" a gruppi | nessuna | con 2.000 pazienti si apre in 4-5 secondi; coinvolge il layout, quindi Codex |
-| Chiudere la PR 64 | fine dei merge | mai da unire |
+| Correggere ciò che emerge dalla revisione finale | revisione in corso | |
+| Lista "Richiami" a gruppi | Codex | con 2.000 pazienti si apre in 4-5 secondi; tocca il layout |
 
 ## 3. Prove su dispositivi veri
 
-Con pazienti inventati. I passi sono nei documenti indicati, qui c'è solo l'elenco.
+Unico elenco. Usare **solo pazienti inventati**. Ogni prova può essere fatta da sola, tranne la prima.
 
-- **iPhone**: aggiornamento dell'app installata, avvio senza rete, tastiera nei moduli ([VERIFICA-MOBILE-ACCESSIBILITA.md](VERIFICA-MOBILE-ACCESSIBILITA.md)); Face ID, blocco in secondo piano, revoca di un link senza rete ([sicurezza/VERIFICA-ACCESSI.md](sicurezza/VERIFICA-ACCESSI.md)); dettatura e tastiera ([in-poltrona/INTERFACCIA-NORDIC.md](in-poltrona/INTERFACCIA-NORDIC.md)); richiami e notifiche ([AGENDA-RICHIAMI.md](AGENDA-RICHIAMI.md)).
-- **iPhone e MacBook insieme**: stesso appuntamento modificato su entrambi; backup e ripristino ([BACKUP-ED-ESPORTAZIONE.md](BACKUP-ED-ESPORTAZIONE.md)); revoca del consenso e link ([PAZIENTI-E-CARTELLE.md](PAZIENTI-E-CARTELLE.md)); trasferimento con QR dopo D4 (`in-poltrona/FASE4-QA.md` nella PR 52).
-- **MacBook**: collegamento MCP su Claude Desktop vero ([../mcp/LEGGIMI.md](../mcp/LEGGIMI.md)).
-- **Android**: mai provato su un telefono vero.
+### Prima di tutto: il backup
+
+1. Su ogni dispositivo con dati: Impostazioni, "Fai il backup adesso", salva il file `.agenda` fuori dal telefono. Farlo **prima di accettare l'aggiornamento** (la versione nuova dei dati non torna indietro) e di nuovo prima della PR 68.
+2. Aggiorna l'app su iPhone e MacBook. I dati devono esserci tutti e la sincronizzazione deve finire senza errori.
+
+### iPhone da solo
+
+3. App dalla schermata Home in modalità aereo: si apre e mostra la giornata.
+4. Nuovo appuntamento e note della visita: la tastiera non copre i pulsanti in basso.
+5. Face ID: attivalo, blocca, sblocca. Con il blocco attivo lascia l'app in secondo piano per più di un minuto: si blocca e il testo della visita non si perde. Nel selettore delle app il contenuto è velato.
+6. In poltrona: "Scrivi" e "Detta" aprono la tastiera al primo tocco; prova il microfono della tastiera, "Tieni premuto per dettare" anche con i guanti, una chiamata durante la dettatura, lo schermo spento a metà frase.
+7. In poltrona: rivedi e approva la nota. Un appunto "Solo personale" non deve comparire nella nota né nei documenti.
+8. Richiami: messaggio WhatsApp e chiamata verso numeri tuoi, anche un fisso con il prefisso separato.
+9. Notifiche del mattino, della sera e della domenica con l'app installata: senza nomi di pazienti.
+10. Foto: una HEIC dalla libreria e una scattata sul momento, dritte e leggibili. Poi dieci insieme.
+11. Lavoro: allega un PDF e una foto in Documenti e riaprili.
+12. VoiceOver: apri e chiudi un foglio, leggi un avviso e il sondaggio.
+13. Backup con molte foto, salvato in File; poi scegli un `.agenda` da iCloud Drive.
+
+### iPhone e MacBook insieme
+
+14. Stesso appuntamento aperto su entrambi, cambia lo stesso campo: compare l'avviso con l'altro valore. Ripeti con una scheda paziente, su campi diversi: restano entrambe le modifiche.
+15. Due modifiche alla stessa visita in modalità aereo, poi torna la rete: "Da rivedere" mostra le due versioni.
+16. Manda un link della scheda, metti l'iPhone in modalità aereo, revoca il consenso alla condivisione, torna in rete: il link non si apre più. Ripeti eliminando il paziente con un link attivo.
+17. Elimina un paziente con sedute fatte: i compensi in Lavoro non cambiano su nessuno dei due.
+18. Ripristina un backup con la sincronizzazione attiva, poi prova "Annulla un ripristino" nelle Impostazioni.
+19. Modalità aereo durante l'invio di una foto; poi riapri dopo più di un'ora con rete debole.
+
+### MacBook da solo
+
+20. Safari: scrivi un mese a mano in Lavoro ("11/2026").
+21. Collegamento alla propria AI in Claude Desktop ([../mcp/LEGGIMI.md](../mcp/LEGGIMI.md)): nessun nome di paziente deve arrivare all'AI.
+
+### Solo dopo altre approvazioni
+
+22. Dopo la PR 68: detta sull'iPhone senza approvare e approva sul Mac; appunti su entrambi in modalità aereo, poi rete; aggiorna l'app con una seduta non finita.
+23. Dopo D7: trasferimento con QR, passi in `in-poltrona/FASE4-QA.md` (PR 52).
+24. Dopo D6: Security Advisor di Supabase senza errori, poi accesso, sincronizzazione e un link dal telefono. Nel pannello: iscrizioni chiuse e TOTP attivo.
+25. Dopo D12: la notifica del mattino arriva una sola volta con l'app chiusa.
+
+Quando capita un telefono Android: dettatura, WhatsApp e installazione non sono mai stati provati lì.
+Origine e dettagli delle prove: i paragrafi "da provare" dei documenti di ogni area.
 
 ## 4. Prima di aprire le registrazioni
 
 Requisiti, non sviluppi in corso.
 
 - Indirizzi delle notifiche push accettati solo da Apple, Google, Mozilla e Microsoft (migrazione SQL e controllo nella funzione).
-- D3 e D6 fatte; una copia di sicurezza del database, che il piano gratuito non offre (e si sospende dopo una settimana senza uso).
+- D6 e D9 fatte; una copia di sicurezza del database, che il piano gratuito non offre (e si sospende dopo una settimana senza uso).
 - Chiave dei dati nuova quando una frase segreta è compromessa: da progettare.
 - `org_access` in sola lettura da far rispettare; schermate per organizzazione e abbonamento.
 - Penetration test ([sicurezza/PEN-TEST.md](sicurezza/PEN-TEST.md)) e cifratura mista ([sicurezza/MODELLO-CIFRATURA.md](sicurezza/MODELLO-CIFRATURA.md)).
