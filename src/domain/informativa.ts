@@ -2,7 +2,7 @@ import type { DataStore } from '../data/store'
 import { CONSENT_PURPOSES, type Consent, type ConsentPurpose, type Photo, type PhotoKind, type RecipientRole, type ShareRecord } from '../data/types'
 
 /** Cambia quando cambia il testo: ogni consenso salva la versione e il testo firmato. */
-export const INFORMATIVA_VERSION = '2026-12'
+export const INFORMATIVA_VERSION = '2026-12.2'
 
 /**
  * Informativa breve (artt. 13 e 9 GDPR) per i dati raccolti dall'igienista.
@@ -17,6 +17,7 @@ export function informativaText(controller: string): string {
     'Come: i dati sono conservati cifrati sul telefono del titolare, protetti da frase segreta. Non vengono venduti né usati per pubblicità.',
     'A chi: solo al suo dentista o ortodontista, e solo se lei lo consente qui sotto. Ogni invio viene registrato.',
     'Per quanto: fino a 10 anni dall’ultima visita, poi la scheda viene rivista e cancellata.',
+    'Copie di sicurezza: quando il titolare ripristina o sostituisce i dati dell’app, sul dispositivo resta una copia cifrata di quelli di prima, per rimediare a un errore. Dura 30 giorni e viene cancellata alla prima apertura dell’app dopo la scadenza. Se lei chiede di cancellare i suoi dati, vengono tolti anche da queste copie.',
     'I suoi diritti: può chiedere di vedere, correggere, ricevere in copia o cancellare i suoi dati, revocare i consensi facoltativi in qualsiasi momento e presentare reclamo al Garante per la protezione dei dati personali (garanteprivacy.it).',
   ].join('\n')
 }

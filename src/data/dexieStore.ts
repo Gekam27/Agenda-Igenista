@@ -1250,7 +1250,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       },
       save: (d) => saveIn<Patient>('patients', d),
       async remove(id, known) {
-        vault.key()
+        const guard = writeGuard()
         const range = (t: Table<Row, string> | Table<PhotoRow, string>) =>
           t.where('[patientId+date]').between([id, MIN], [id, MAX], true, true)
         const tables = PATIENT_CHILD_TABLES
@@ -1264,7 +1264,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
             if (lostRow) lostVersions.push({ ...(lostRow as Row), id: c.recordId as string })
           }
           const seen = (rows: Row[]) => rows.map((c) => `${c.id} ${c.updatedAt}`).sort().join()
-          return db.transaction('rw', [db.patients, ...tables.map((t) => db[t]), db.outbox, db.conflicts, db.worked, db.graves, db.recovery, db.recoveryRows, db.chairSessions, db.chairDrafts], async () => {
+          return db.transaction('rw', [db.patients, ...tables.map((t) => db[t]), db.outbox, db.conflicts, db.worked, db.graves, db.recovery, db.recoveryRows, db.chairSessions, db.chairDrafts, db.vault], async () => {
+            await guard()
             if (known && !(await patientGone(id))) throw new Error('La scheda di questo paziente è appena cambiata, forse da un altro dispositivo: ricontrolla e scegli di nuovo.')
             if (seen(await lostAppointments(id).toArray()) !== seen(lostRows)) return 'retry' as const
             // Sedute In poltrona e bozze del paziente (Fase 2): solo locali, si cancellano con lui.
@@ -1414,7 +1415,9 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       },
       async remove(id) {
         // Come removeIn, più la seduta In poltrona e le bozze della visita (Fase 2), nella stessa transazione.
-        await db.transaction('rw', db.visits, db.outbox, db.chairSessions, db.chairDrafts, async () => {
+        const guard = writeGuard()
+        await db.transaction('rw', db.visits, db.outbox, db.chairSessions, db.chairDrafts, db.vault, async () => {
+          await guard()
           const prev = await db.visits.get(id)
           await db.visits.delete(id)
           await track('visits', id, nextStamp(prev?.updatedAt), prev ? await lineIn('visits', id, prev) : undefined)
@@ -1597,7 +1600,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         return db.conflicts.where('status').equals('open').count()
       },
       async resolve(id, choice, seen) {
-        vault.key()
+        const guard = writeGuard()
         const row = await db.conflicts.get(id)
         // Già chiuso insieme a un altro (la scheda del suo paziente) o da un altro dispositivo.
         if (!row) return
@@ -1634,7 +1637,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         if (!(await db.conflicts.get(id))) return
         // Versione scartata di un dato di un paziente che non c'è più: niente riga "risolta" con il suo id.
         if (choice === 'keep-current' && c.patientId && (await patientGone(c.patientId))) {
-          await db.transaction('rw', db.conflicts, db.outbox, async () => {
+          await db.transaction('rw', db.conflicts, db.outbox, db.vault, async () => {
+            await guard()
             const cur = await db.conflicts.get(id)
             if (!cur) return
             await db.conflicts.delete(id)

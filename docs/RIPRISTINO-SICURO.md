@@ -63,7 +63,8 @@ Test: "ripristino già arrivato agli altri… e poi annullato".
 - Al massimo 2 istantanee (la più recente e quella prima). Durante un annullamento possono essere 3
   (quella annullata, quella appena fatta e la più recente delle altre): annullamenti ripetuti non
   accumulano copie (test R2 in `final-review.test.ts`).
-- Ognuna si cancella da sola dopo 30 giorni, alla prima lettura dell'elenco o al ripristino successivo.
+- Ognuna si cancella da sola dopo 30 giorni: all'apertura dell'app o quando torna in primo piano
+  (`src/platform/snapshotExpiry.ts`), alla lettura dell'elenco o al ripristino successivo.
   L'ordine segue la creazione, non l'orologio: un'ora futura (orologio sbagliato) conta come adesso.
 - "Cancella tutto" fatto dall'utente cancella anche le istantanee. Le operazioni automatiche non le
   cancellano mai.
@@ -118,7 +119,8 @@ Requisiti:
    "Ripristina senza copia di sicurezza" (`withoutSnapshot`) va offerto solo con una seconda conferma
    esplicita.
 5. Nell'informativa privacy: le copie locali di sicurezza restano sul telefono fino a 30 giorni (i
-   pazienti cancellati ne vengono tolti subito).
+   pazienti cancellati ne vengono tolti subito). **Fatto**: riga "Copie di sicurezza" in
+   `src/domain/informativa.ts`, versione `2026-12.2`.
 
 ## Revisione pre-merge
 
