@@ -177,6 +177,8 @@ export interface ChairSessionRow {
   noteVer?: string
   /** Appunti o bozza cambiati dopo quella copia. */
   noteDirty?: true
+  /** Altre versioni della copia con gli stessi appunti di adesso (dopo un ripristino). Valgono senza `noteDirty`. */
+  noteSame?: string[]
   /** Versioni di bozza scartate: solo gli id, così una copia vecchia non le riporta. */
   dropped?: string[]
   payload: string
@@ -184,6 +186,15 @@ export interface ChairSessionRow {
 
 /** La seduta e la copia (di versione `ver`) dicono la stessa cosa. */
 export const copyInStep = (s: Pick<ChairSessionRow, 'noteVer' | 'noteDirty'>, ver: string | undefined) => !!ver && s.noteVer === ver && !s.noteDirty
+
+/**
+ * Chi ha cancellato conosceva tutti gli appunti che ci sono qui? `has` = conosceva questa versione della copia.
+ * `ver` = versione della copia di qui, se c'è.
+ */
+export function notesKnown(s: ChairSessionRow | undefined, ver: string | undefined, has: (ver: string) => boolean): boolean {
+  if (s && (s.noteDirty || !s.noteVer || ![s.noteVer, ...(s.noteSame ?? [])].some(has))) return false
+  return !ver || has(ver) || s?.noteVer === ver
+}
 
 /** Copia di sicurezza di una seduta (tabella `chairNotes`, sincronizzata e nei backup): vedi copy.ts. */
 export interface ChairNoteRow {
@@ -439,6 +450,7 @@ export function createChairLocal({ db, vault, dbName, track, line, floor, dropCo
         if (shape(drafts1) !== shape(all) || (await floor(id, c1)) !== at0) return false
         if (!(await db.patients.get(patientId))) return false
         let ver = copy?.ver
+        const same = s?.noteVer && !s.noteDirty && !newSession && !newDraft && !newStatus ? [s.noteVer, ...(s.noteSame ?? [])] : []
         if (newCopy) {
           const l = await line(id, at, copy)
           await db.chairNotes.put({
@@ -463,6 +475,7 @@ export function createChairLocal({ db, vault, dbName, track, line, floor, dropCo
           // La revisione cresce solo se gli appunti cambiano: chi li sta scrivendo non deve accorgersi della copia.
           rev: (s?.rev ?? 0) + (newSession ? 1 : 0),
           ...(ver ? { noteVer: ver } : {}),
+          ...(same.length ? { noteSame: same.slice(0, 16) } : {}),
           ...(s?.dropped ? { dropped: s.dropped } : {}),
           payload: sessionPayload,
         })
@@ -494,6 +507,25 @@ export function createChairLocal({ db, vault, dbName, track, line, floor, dropCo
       return touched
     }
     throw new Error('Gli appunti stanno cambiando proprio adesso: riprova.')
+  }
+
+  /**
+   * Copie rimaste senza visita o senza paziente, cancellati qui da una scheda aperta con la versione precedente
+   * dell'app, che non conosce la tabella. Non quelle arrivate prima della loro visita, né quelle di un paziente la
+   * cui cancellazione è ancora da confermare.
+   */
+  async function dropOrphans() {
+    await db.transaction('rw', [db.chairNotes, db.chairSessions, db.chairDrafts, db.patients, db.visits, db.conflicts, db.outbox, db.graves], async () => {
+      const gone = async (tbl: string, id: string) => !(await db.table(tbl).get(id)) && !!((await db.graves.get([tbl, id])) || (await db.outbox.get([tbl, id])))
+      for (const c of await db.chairNotes.toArray()) {
+        if (!(await gone('patients', c.patientId))) {
+          if (!(await gone('visits', c.id))) continue
+          if (await db.conflicts.where('[tbl+recordId]').equals(['patients', c.patientId]).filter((x) => x.status === 'open').count()) continue
+        }
+        await deleteVisitChairIn(db, c.id)
+        await dropCopy(c.id)
+      }
+    })
   }
 
   const local = {
@@ -668,6 +700,7 @@ export function createChairLocal({ db, vault, dbName, track, line, floor, dropCo
       let ids: string[]
       if (visitId) ids = [visitId]
       else {
+        await dropOrphans()
         const [sessions, copies] = await db.transaction('r', db.chairSessions, db.chairNotes, async () => [await db.chairSessions.toArray(), await db.chairNotes.toArray()] as const)
         const vers = new Map(copies.map((c) => [c.id, c.ver]))
         const done = new Set(sessions.filter((s) => s.owner !== owner || copyInStep(s, vers.get(s.id))).map((s) => s.id))

@@ -1049,7 +1049,7 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
               <p>Il paziente, la visita o la bozza sono stati eliminati, da qui o da un altro dispositivo.</p>
             ) : (
               <>
-                <p>Microfono inattivo · {segments.length} {segments.length === 1 ? 'appunto salvato' : 'appunti salvati'} su questo dispositivo</p>
+                <p>Microfono inattivo · {segments.length} {segments.length === 1 ? 'appunto salvato' : 'appunti salvati'}</p>
                 {notice && <p role="alert">{notice}</p>}
                 <button type="button" className="sc-main" onClick={() => quiet(act((r) => m.resume(r)))}>Riprendi seduta</button>
               </>

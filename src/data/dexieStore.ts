@@ -189,6 +189,8 @@ export interface OutboxEntry {
 const CHILD_ANC = 16
 /** OutboxEntry.sent di una riga che può essere già nel cloud, senza sapere in quale versione. */
 export const SENT_UNKNOWN = '*'
+/** Nell'elenco dei dati conosciuti: chi ha cancellato il paziente vede anche gli appunti In poltrona (app dalla v10). */
+export const KNOWS_NOTES = 'chairNotes:*:'
 export const PATIENT_CHILD_TABLES = ['appointments', 'visits', 'photos', 'consents', 'shares', 'aiNotes', 'chairNotes'] as const
 
 /** Stato della sincronizzazione su questo telefono (id fisso 'sync'). */
@@ -275,7 +277,15 @@ export class AgendaDB extends Dexie {
     this.version(9).stores({ worked: 'id, date' })
     // v10: copia cifrata degli appunti In poltrona non approvati, una per seduta (vedi domain/chair/copy.ts):
     // sincronizzata e nei backup. Le sedute già presenti ricevono la loro al primo riallineamento.
-    this.version(10).stores({ chairNotes: 'id, [patientId+date]' })
+    this.version(10)
+      .stores({ chairNotes: 'id, [patientId+date]' })
+      .upgrade(async (tx) => {
+        // La versione precedente non conosceva la tabella: può averla saltata e, dopo "il backup vince", averne messo
+        // in coda le cancellazioni. Si tolgono e si rilegge il cloud dall'inizio.
+        await tx.table('outbox').where('[tbl+id]').between(['chairNotes', Dexie.minKey], ['chairNotes', Dexie.maxKey]).delete()
+        const sync = (await tx.table('syncMeta').get('sync')) as (SyncMetaRow & { skipped?: { tables: string[] } }) | undefined
+        if (sync) await tx.table('syncMeta').put({ ...sync, skipped: { tables: [...new Set([...(sync.skipped?.tables ?? []), 'chairNotes'])], fromRev: 1 } })
+      })
   }
 }
 
@@ -1120,7 +1130,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
    */
   async function sealBackup() {
     // Gli appunti In poltrona di adesso entrano nel backup con la loro copia.
-    await chairLocal.reconcile()
+    // Se non ci riescono (spazio pieno) il backup si fa lo stesso, con la loro ultima copia.
+    await chairLocal.reconcile().catch(() => 0)
     const key = vault.key()
     const guard = writeGuard()
     const exportedAt = nowIso()
@@ -1278,7 +1289,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
             // di ripristino non lo riporta indietro (GDPR, cancellazione confermata).
             await purgePatientFromSnapshots(id)
             const gone: [string, string][] = [['patients', id]]
-            const children: string[] = []
+            const children: string[] = [KNOWS_NOTES]
             for (const t of tables) {
               // Ogni cancellazione va in coda, così sparisce anche dagli altri telefoni.
               const rows = (await range(db[t]).toArray()) as Row[]

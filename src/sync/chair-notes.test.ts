@@ -357,3 +357,158 @@ describe('la copia non mette mai a rischio la scrittura', () => {
     expect(await texts(b, v.id)).toEqual(['uno'])
   })
 })
+
+describe('ripristino, app non aggiornate e spazio pieno', () => {
+  const copyFile = async (d: Dev) => JSON.parse(JSON.stringify(await d.store.backup.exportAll()))
+  const restore = async (d: Dev, file: never) => {
+    await d.store.backup.importAll(file, { passphrase: PASS })
+    if (!d.store.vault.unlocked) await d.store.vault.unlock(PASS)
+    await new Promise((x) => setTimeout(x, 5))
+  }
+
+  for (const what of ['paziente', 'visita', 'seduta'] as const)
+    it(`${what} eliminato altrove, poi "vince il backup": gli appunti tornano su tutti i dispositivi`, async () => {
+      const { cloud, a, b, p, v, r } = await setup()
+      await b.cp.manager.start(r.visitId, r.patientId)
+      await add(b, r, 'uno')
+      await syncAll(cloud, [b, a])
+      const file = await copyFile(b)
+      if (what === 'paziente') await a.store.patients.remove(p.id)
+      else if (what === 'visita') await a.store.visits.remove(v.id)
+      else await a.cp.manager.deleteSession(r)
+      await syncAll(cloud, [a, b])
+      await restore(b, file as never)
+      await b.engine.resolveRestore(cloud.remote(), 'backup')
+      await syncAll(cloud, [b, a], 3)
+      for (const d of [a, b]) expect(await texts(d, v.id)).toEqual(['uno'])
+    })
+
+  for (const what of ['paziente', 'seduta'] as const)
+    for (const older of [false, true])
+      it(`${what} eliminato altrove conoscendo tutto, poi "vince il cloud"${older ? ' con un backup più vecchio dell’ultimo appunto' : ''}: non torna`, async () => {
+        const { cloud, a, b, p, v, r } = await setup()
+        await a.cp.manager.start(r.visitId, r.patientId)
+        await add(a, r, 'uno')
+        await syncAll(cloud, [a, b])
+        const file = await copyFile(a)
+        if (older) {
+          await add(a, r, 'due')
+          await syncAll(cloud, [a, b])
+        }
+        await restore(a, file as never)
+        if (what === 'paziente') await b.store.patients.remove(p.id)
+        else await b.cp.manager.deleteSession(r)
+        await sync(b, cloud)
+        await a.engine.resolveRestore(cloud.remote(), 'cloud')
+        await syncAll(cloud, [a, b], 3)
+        for (const d of [a, b]) {
+          expect(await (await openChairPersistence(d.store)).manager.get(v.id)).toBeUndefined()
+          expect(!!(await d.store.patients.get(p.id))).toBe(what === 'seduta')
+          expect(await openConflicts(d)).toEqual([])
+        }
+      })
+
+  it('spazio pieno: il backup si esporta lo stesso', async () => {
+    const { a, r } = await setup()
+    await a.cp.manager.start(r.visitId, r.patientId)
+    vi.spyOn(a.store.db.chairNotes, 'put').mockRejectedValue(Object.assign(new Error('x'), { name: 'QuotaExceededError' }))
+    await add(a, r, 'uno')
+    await expect(a.store.backup.exportAll()).resolves.toBeTruthy()
+  })
+
+  it('paziente eliminato da un’app che non conosce la copia: non torna, e la copia se ne va', async () => {
+    const { cloud, a, b, p, r } = await setup()
+    await a.cp.manager.start(r.visitId, r.patientId)
+    await add(a, r, 'uno')
+    await syncAll(cloud, [a, b])
+    await b.store.patients.remove(p.id)
+    // La cancellazione come la scrive la versione di prima: nell'elenco niente appunti, in coda niente copia.
+    await b.store.db.outbox.toCollection().modify((e) => {
+      if (e.tbl === 'visits') delete e.children
+      else if (e.children) e.children = e.children.filter((c) => !c.startsWith('chairNotes:'))
+    })
+    await b.store.db.outbox.filter((e) => e.tbl === 'chairNotes').delete()
+    await syncAll(cloud, [b, a], 3)
+    expect(await a.store.patients.get(p.id)).toBeUndefined()
+    expect(await a.store.db.chairNotes.count()).toBe(0)
+    expect(await a.store.chairLocal.count()).toEqual({ sessions: 0, drafts: 0 })
+    expect([...cloud.records.values()].filter((x) => x.tbl === 'chairNotes' && !x.deleted)).toEqual([])
+  })
+
+  it('paziente eliminato in una scheda rimasta alla versione di prima: la copia si toglie alla prossima apertura', async () => {
+    const { store } = await freshStore()
+    const p = await store.patients.save({ firstName: 'Lia', lastName: 'Prova', studioIds: [] })
+    const v = await store.visits.save({ date: '2026-12-20', studioId: 's', treatmentTypeId: 't', patientId: p.id, notes: '' } as never)
+    const cp = await openChairPersistence(store)
+    await cp.manager.start(v.id, p.id)
+    await cp.manager.segments.add(ref(v), { text: 'uno', source: 'tastiera' })
+    const copy = (await store.db.chairNotes.get(v.id))!
+    await store.patients.remove(p.id)
+    await store.db.chairNotes.put(copy)
+    await openChairPersistence(store)
+    expect(await store.db.chairNotes.count()).toBe(0)
+  })
+
+  it('aggiornamento dalla v9: via dalla coda le cancellazioni di una tabella che non conosceva, e il cloud si rilegge', async () => {
+    const { cloud, a, b, v, r } = await setup()
+    await b.cp.manager.start(r.visitId, r.patientId)
+    await add(b, r, 'uno')
+    await sync(b, cloud)
+    // A è ancora alla v9: ha già passato quel record, saltandolo.
+    const schema = Object.fromEntries(a.store.db.tables.filter((t) => t.name !== 'chairNotes').map((t) => [t.name, [t.schema.primKey.src, ...t.schema.indexes.map((i) => i.src)].join(', ')]))
+    const dbName = `notes-v9q-${Date.now()}`
+    const db = new Dexie(dbName)
+    db.version(9).stores(schema)
+    await db.open()
+    for (const t of Object.keys(schema)) await db.table(t).bulkPut(await a.store.db.table(t).toArray())
+    await db.table('syncMeta').update('sync', { cursor: Math.max(...[...cloud.records.values()].map((x) => x.rev)) })
+    await db.table('outbox').put({ tbl: 'chairNotes', id: v.id, at: new Date(Date.now() + 1000).toISOString() })
+    db.close()
+    const store = createDexieStore({ dbName, fastKdfForTests: true })
+    await store.vault.unlock(PASS)
+    const up: Dev = { store, engine: createSyncEngine(store, { allowTestKdf: true }), cp: await openChairPersistence(store) }
+    await syncAll(cloud, [up, b])
+    for (const d of [up, b]) expect(await texts(d, v.id)).toEqual(['uno'])
+  })
+})
+
+describe('"Solo personale" quando due bozze si uniscono', () => {
+  it('voce corretta a mano su un appunto che altrove è diventato personale: non resta fra le cliniche', async () => {
+    const { cloud, a, b, r } = await setup()
+    await a.cp.manager.start(r.visitId, r.patientId)
+    await add(a, r, 'Tartaro sui denti inferiori')
+    const s = await add(a, r, 'Paziente nervosa per il marito SEGRETO')
+    const ca = openChairComposer(a.cp, a.store)
+    const cb = openChairComposer(b.cp, b.store)
+    const d = await ca.compose(r)
+    await syncAll(cloud, [a, b])
+    await ca.draft.editItem(r, d.id, d.items.find((i) => i.text.includes('SEGRETO'))!.id, 'Nervosa per il marito SEGRETO')
+    await b.cp.manager.segments.setVisibility(r, s.id, 'personale')
+    await cb.compose(r)
+    await syncAll(cloud, [a, b], 3)
+    for (const c of [ca, cb]) {
+      for (const x of [(await c.current(r))!, await c.compose(r)]) {
+        expect(x.items.filter((i) => i.section !== 'personali').map((i) => i.text).join()).not.toContain('SEGRETO')
+        expect(x.items.some((i) => i.section === 'personali' && i.text.includes('SEGRETO'))).toBe(true)
+      }
+    }
+  })
+
+  it('appunto diventato personale nell’unione, senza una nuova versione: la bozza si ricompone', async () => {
+    const { cloud, a, b, r } = await setup()
+    await a.cp.manager.start(r.visitId, r.patientId)
+    const s = await add(a, r, 'Paziente nervosa per il marito')
+    await syncAll(cloud, [a, b])
+    await b.cp.manager.segments.setVisibility(r, s.id, 'personale')
+    await new Promise((x) => setTimeout(x, 5))
+    await a.cp.manager.segments.update(r, s.id, 'Paziente molto nervosa per il marito')
+    const ca = openChairComposer(a.cp, a.store)
+    const d = await ca.compose(r)
+    await ca.draft.editItem(r, d.id, d.items[0].id, 'Nervosa per il marito')
+    await syncAll(cloud, [b, a, b])
+    for (const c of [ca, openChairComposer(b.cp, b.store)]) {
+      const x = await c.compose(r)
+      expect(x.items.filter((i) => i.section !== 'personali')).toEqual([])
+    }
+  })
+})

@@ -16,12 +16,12 @@
  */
 import Dexie from 'dexie'
 import type { AgendaStore, Lineage, OutboxEntry, StoredConflict, SyncMetaRow } from '../data/dexieStore'
-import { BLOB_TABLES, PATIENT_CHILD_TABLES, SENT_UNKNOWN, SYNC_TABLES, lineage, spaceError, trustedLineage } from '../data/dexieStore'
+import { BLOB_TABLES, KNOWS_NOTES, PATIENT_CHILD_TABLES, SENT_UNKNOWN, SYNC_TABLES, lineage, spaceError, trustedLineage } from '../data/dexieStore'
 import { aad, decryptBytes, decryptJson, encryptJson, fromB64Url, importRawKey } from '../data/crypto/crypto'
 import { newId, nextStamp } from '../data/util'
 import { conflictRecord, type ConflictDraft } from '../data/conflictRecord'
 import { validateKdf, type VaultRecord } from '../data/crypto/vault'
-import { copyInStep, deleteVisitChairIn, type ChairNoteRow } from '../data/chairLocal'
+import { deleteVisitChairIn, notesKnown, type ChairNoteRow } from '../data/chairLocal'
 import { joinCopies, parseNoteCopy, sameCopy, type NoteCopy } from '../domain/chair/copy'
 
 /**
@@ -510,7 +510,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
           const rows = (await db.chairNotes.toArray()) as LocalRow[]
           for (const row of rows.filter((x) => !alive.has(`${tb}:${x.id}`))) {
             const back = gone.has(`${tb}:${row.id}`)
-            if (back) await db.chairNotes.update(row.id as string, { updatedAt: now, verAt: now })
+            if (back) await db.chairNotes.update(row.id as string, { updatedAt: now, verAt: now, ...lineage(trustedLineage(row)) }) // versione nuova: quella di prima altrove è cancellata
             await db.outbox.put({ tbl: tb, id: row.id as string, at: back ? now : row.updatedAt!, sent: SENT_UNKNOWN })
           }
           continue
@@ -1353,13 +1353,19 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       if (r.deleted) {
         if (!local) {
           if (pending && t(pending.at) <= t(r.updatedAt)) await db.outbox.delete(['chairNotes', r.id])
+          // Seduta rimasta senza copia (dopo "vince il cloud"): se chi ha cancellato la conosceva se ne va anche lei.
+          const session = await db.chairSessions.get(r.id)
+          if (session && rLin?.ver && notesKnown(session, undefined, (v) => !!rLin.anc?.includes(v))) {
+            await deleteVisitChairIn(db, r.id)
+            touched = true
+          }
           if (rLin?.ver) await db.graves.put({ tbl: 'chairNotes', id: r.id, at: r.updatedAt, ver: rLin.ver, anc: rLin.anc ?? [] })
           return false
         }
         const lLin = trustedLineage(local)
         const session = await db.chairSessions.get(r.id)
         // Chi ha cancellato conosceva questi appunti? (La seduta può averne di non ancora copiati.)
-        const known = !!lLin.ver && !!rLin?.anc?.includes(lLin.ver) && (!session || copyInStep(session, lLin.ver))
+        const known = !!lLin.ver && notesKnown(session, lLin.ver, (v) => !!rLin?.anc?.includes(v))
         if (rLin?.ver && !known) {
           await resend(local, lineage(lLin, [rLin.ver, ...(rLin.anc ?? [])]))
           return false
@@ -1557,15 +1563,16 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       known.set(`${tbl}:${id}`, (vers ?? '').split('|'))
     }
     const unseen: string[] = []
-    if (r.tbl === 'visits') {
-      const notes = (await db.chairNotes.get(r.id)) as LocalRow | undefined
-      if (notes && !known.get(`chairNotes:${r.id}`)?.includes(trustedLineage(notes).ver ?? '')) unseen.push(`chairNotes:${r.id}`)
+    // Appunti In poltrona, anche scritti proprio adesso e non ancora nella loro copia. L'app di prima non li conosceva
+    // e non li elenca: la sua cancellazione vale anche per loro.
+    if (r.tbl === 'visits' || rLin.children.includes(KNOWS_NOTES)) {
+      const sessions = new Map((await db.chairSessions.where(r.tbl === 'visits' ? 'id' : 'patientId').equals(r.id).toArray()).map((s) => [s.id, s]))
+      const copies = r.tbl === 'visits' ? [await db.chairNotes.get(r.id)] : await db.chairNotes.where('[patientId+date]').between([r.id, Dexie.minKey], [r.id, Dexie.maxKey], true, true).toArray()
+      const vers = new Map(copies.filter((c) => !!c).map((c) => [c.id, trustedLineage(c).ver]))
+      for (const id of new Set([...sessions.keys(), ...vers.keys()]))
+        if (!notesKnown(sessions.get(id), vers.get(id), (v) => !!known.get(`chairNotes:${id}`)?.includes(v))) unseen.push(`chairNotes:${id}`)
     }
-    // Appunti scritti proprio adesso, non ancora nella loro copia.
-    for (const s of await db.chairSessions.where(r.tbl === 'visits' ? 'id' : 'patientId').equals(r.id).toArray()) {
-      if (!copyInStep(s, (await db.chairNotes.get(s.id))?.ver)) unseen.push(`chairNotes:${s.id}`)
-    }
-    for (const tbl of r.tbl === 'patients' ? PATIENT_CHILD_TABLES : []) {
+    for (const tbl of r.tbl === 'patients' ? PATIENT_CHILD_TABLES.filter((x) => x !== 'chairNotes') : []) {
       const rows = (await db.table(tbl).where('[patientId+date]').between([r.id, Dexie.minKey], [r.id, Dexie.maxKey], true, true).toArray()) as LocalRow[]
       for (const row of rows) {
         const k = `${tbl}:${row.id}`

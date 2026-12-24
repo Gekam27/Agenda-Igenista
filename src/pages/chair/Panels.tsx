@@ -93,7 +93,7 @@ export function ResumeOthers({ list, go, fresh }: { list: UnfinishedSession[]; g
   const { data: visits } = useQuery(async () => new Map((await Promise.all(list.map((u) => store.visits.get(u.visitId)))).flatMap((v) => (v ? [[v.id, v]] : []))), [list])
   return (
     <>
-      <p>Questo paziente ha appunti non ancora conclusi su questo dispositivo.</p>
+      <p>Questo paziente ha appunti non ancora conclusi.</p>
       {list.map((u) => {
         const v = visits?.get(u.visitId)
         return (

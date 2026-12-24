@@ -41,9 +41,13 @@ che entra nel backup, nelle copie di recupero e nella sincronizzazione. Resta se
 ## Limiti
 
 - **App non aggiornate.** Un dispositivo con la versione vecchia salta la tabella e la recupera quando si aggiorna.
-  Se intanto cancella una visita, la sua lapide non dice quali appunti conosceva: vale la cancellazione, come prima.
+  Se intanto cancella una visita o un paziente, non dice quali appunti conosceva: vale la cancellazione, come prima.
   Un backup nuovo che contiene appunti non si apre con l'app vecchia, che chiede di aggiornarsi.
-- **Dexie v10 non torna indietro**: una volta aperta la versione nuova, quella vecchia non apre più il database.
+- **Dexie v10 non torna indietro.** Una versione vecchia riaperta sullo stesso database funziona ma ignora la copia: non
+  la aggiorna e non la cancella. Alla prossima apertura della versione nuova si riallineano, e le copie di pazienti e
+  visite cancellati nel frattempo se ne vanno.
+- **Spazio pieno**: il backup si esporta lo stesso, ma gli ultimi appunti possono mancare se la loro copia non si è
+  potuta scrivere.
 - Prima della prima sincronizzazione o del primo backup gli appunti sono, come tutto il resto, solo sul dispositivo.
 - "Conosceva" vuol dire arrivato sul dispositivo, non letto: chi cancella una visita già sincronizzata cancella anche
   gli appunti che non ha aperto.
