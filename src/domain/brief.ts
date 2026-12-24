@@ -1,5 +1,5 @@
 import type { HHmm, ISODate } from '../data/types'
-import { addDays, ageAt, formatDate, formatLong, fromISODate, monthName, numberWord, toMinutes, weekdayOf } from './dates'
+import { addDays, ageAt, formatDate, formatLong, fromISODate, fromMinutes, monthName, numberWord, toMinutes, weekdayOf } from './dates'
 import type { Giornale, GiornaleItem } from './giornale'
 import { notesAsText } from './tidyNotes'
 
@@ -65,7 +65,7 @@ function minutes(m: number): string {
 
 /** "il 3 dicembre", "a giugno", "a giugno del 2025". */
 function whenSpoken(d: ISODate, ref: ISODate): string {
-  const days = (fromISODate(ref).getTime() - fromISODate(d).getTime()) / 864e5
+  const days = Math.round((fromISODate(ref).getTime() - fromISODate(d).getTime()) / 864e5) // arrotondato: ora legale
   if (days <= 31) {
     const dm = formatDate(d).replace(/ \d{4}$/, '')
     return /^(8|11) /.test(dm) ? `l'${dm}` : `il ${dm}`
@@ -207,10 +207,12 @@ function composeBrief(g: Giornale, opts: BriefOptions): string {
   items.forEach((it, i) => {
     if (i > 0) {
       const prev = items[i - 1]
-      const gap = toMinutes(it.appointment.time) - toMinutes(prev.endTime)
+      // Con le sovrapposizioni la seduta prima può non essere l'ultima a finire.
+      const busyUntil = Math.max(...items.slice(0, i).map((x) => toMinutes(x.appointment.time) + x.appointment.durationMin))
+      const gap = toMinutes(it.appointment.time) - busyUntil
       if (it.appointment.studioId !== prev.appointment.studioId)
         parts.push(`Poi ti sposti allo ${it.studio?.name ?? 'studio'}${gap > 0 ? `: hai ${minutes(gap)} per arrivare` : ''}.`)
-      else if (gap >= 30) parts.push(fill(pick(PAUSE, seed(`pause${i}`)), { from: spokenTime(prev.endTime), to: spokenTime(it.appointment.time) }))
+      else if (gap >= 30) parts.push(fill(pick(PAUSE, seed(`pause${i}`)), { from: spokenTime(fromMinutes(busyUntil)), to: spokenTime(it.appointment.time) }))
     }
     const lead = i === 0 ? pick(START, seed('start')) : i === items.length - 1 && items.length > 2 ? pick(LAST, seed('last')) : pick(THEN, seed(`then${i}`))
     parts.push(fill(lead, { v: visitLine(it) }) + '.')

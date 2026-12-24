@@ -18,6 +18,7 @@ import { PatientForm, PatientList } from './pages/Patients'
 import { Privacy } from './pages/Privacy'
 import { Recap } from './pages/Recap'
 import { Recalls } from './pages/Recalls'
+import { ConflictsPage } from './pages/Conflicts'
 import { Settings } from './pages/Settings'
 import { SharedCardPage } from './pages/SharedCard'
 import { startConsentGuard } from './share/consentGuard'
@@ -28,12 +29,20 @@ import { VisitForm } from './pages/VisitForm'
 import { DeadlinesPage, DocsPage, EcmPage, Work } from './pages/Work'
 import { ToastProvider } from './ui/Feedback'
 import { useUnlocked } from './ui/hooks'
+import { APP_TITLE, pageTitle } from './ui/pageTitle'
 import { TabBar } from './ui/TabBar'
+
+/** Titolo scritto nella pagina: nella build di prova comincia con "PROVA". */
+const baseTitle = document.title || APP_TITLE
 
 function ScrollTop() {
   const { pathname } = useLocation()
   useEffect(() => {
     window.scrollTo(0, 0)
+    document.title = pageTitle(pathname, baseTitle)
+    return () => {
+      document.title = baseTitle
+    }
   }, [pathname])
   return null
 }
@@ -109,6 +118,7 @@ function Gate() {
         <Route path="/recap" element={<Recap />} />
         <Route path="/richiami" element={<Recalls />} />
         <Route path="/impostazioni" element={<Settings />} />
+        <Route path="/da-rivedere" element={<ConflictsPage />} />
         <Route path="/esporta-ai" element={<AiExport />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

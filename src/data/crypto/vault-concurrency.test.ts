@@ -28,6 +28,35 @@ describe('cassaforte: cambi contemporanei', () => {
     expect(store.vault.unlocked).toBe(true)
   })
 
+  it('frase e chiave di recupero cambiate nello stesso istante da due schede: nessuna delle due va persa', async () => {
+    const { store, passphrase } = await freshStore()
+    const other = reopen(store.db.name)
+    await other.vault.unlock(passphrase)
+    let recoveryKey = ''
+    // Chi scrive aspetta che anche l'altra scheda sia arrivata a scrivere: se la rilettura sta fuori dalla transazione, una si perde.
+    let waiting = 0
+    let open!: () => void
+    const together = new Promise<void>((r) => (open = r))
+    for (const v of [store.vault, other.vault]) {
+      const storage = (v as unknown as { storage: VaultStorage }).storage
+      const save = storage.save
+      storage.save = async (rec) => {
+        if (++waiting === 2) open()
+        await Promise.race([together, new Promise((r) => setTimeout(r, 200))])
+        return save(rec)
+      }
+    }
+    await Promise.all([
+      store.vault.changePassphrase(passphrase, 'frase nuova uno'),
+      other.vault.newRecoveryKey(passphrase).then((k) => (recoveryKey = k)),
+    ])
+    const third = reopen(store.db.name)
+    await third.vault.unlock('frase nuova uno')
+    third.vault.lock()
+    await third.vault.recover(recoveryKey, 'frase nuova due')
+    expect(third.vault.unlocked).toBe(true)
+  })
+
   it('una passkey tolta mentre si cambia la frase non torna', async () => {
     const { store, passphrase } = await freshStore()
     await store.vault.addPasskey(passphrase, passkey())

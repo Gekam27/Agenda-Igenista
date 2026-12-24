@@ -18,6 +18,7 @@ import type {
   Deadline,
   WorkDoc,
   WorkDocInput,
+  WorkedSession,
   ConflictView,
 } from './types'
 import type { ChairLocalStore } from './chairLocal'
@@ -50,6 +51,11 @@ export interface SnapshotInfo {
   expiresAt: string
 }
 
+/** Un appuntamento senza le note. */
+export type AppointmentSlot = Omit<Appointment, 'notes'>
+/** Una visita senza contenuto clinico. */
+export type VisitDates = Pick<Visit, 'id' | 'createdAt' | 'updatedAt' | 'patientId' | 'appointmentId' | 'date' | 'studioId' | 'treatmentTypeId'>
+
 export interface DataStore {
   studios: {
     list(opts?: { includeArchived?: boolean }): Promise<Studio[]>
@@ -69,7 +75,8 @@ export interface DataStore {
     save(draft: Draft<Patient>): Promise<Patient>
     /**
      * Cancella per sempre il paziente e tutto ciò che lo riguarda
-     * (appuntamenti, visite, foto, consensi, registro delle condivisioni).
+     * (appuntamenti, visite, foto, consensi, registro delle condivisioni). Delle sedute fatte o
+     * non presentate resta solo la riga contabile anonima (WorkedSession): i compensi non cambiano.
      * Con `known` (versioni della scheda viste e scartate, vedi conflicts.resolve) toglie ciò che resta di un
      * paziente la cui scheda è già stata cancellata: se intanto la scheda è tornata non fa niente e dà errore.
      */
@@ -80,6 +87,13 @@ export interface DataStore {
     /** Appuntamenti tra due date incluse, ordinati per data e ora. */
     range(from: ISODate, to: ISODate, opts?: { studioId?: string }): Promise<Appointment[]>
     byPatient(patientId: string): Promise<Appointment[]>
+    /** Come range, senza le note: solo i dati in chiaro, quindi veloce anche su tutto lo storico. */
+    slots(from: ISODate, to: ISODate): Promise<AppointmentSlot[]>
+    /**
+     * Sedute per i compensi, date incluse: gli appuntamenti più le righe contabili dei pazienti eliminati,
+     * ognuna una volta sola.
+     */
+    worked(from: ISODate, to: ISODate): Promise<WorkedSession[]>
     save(draft: Draft<Appointment>): Promise<Appointment>
     setStatus(id: string, status: AppointmentStatus): Promise<void>
     remove(id: string): Promise<void>
@@ -92,6 +106,9 @@ export interface DataStore {
     lastBefore(patientId: string, date: ISODate): Promise<Visit | undefined>
     /** La visita dell'appuntamento, solo se è del paziente attuale dell'appuntamento. */
     byAppointment(appointmentId: string): Promise<Visit | undefined>
+    /** Date e collegamenti delle visite fino a `to`, senza contenuto clinico: veloce anche su tutto lo storico. */
+    dates(to: ISODate): Promise<VisitDates[]>
+    getMany(ids: string[]): Promise<Visit[]>
     range(from: ISODate, to: ISODate): Promise<Visit[]>
     save(draft: Draft<Visit>): Promise<Visit>
     remove(id: string): Promise<void>
@@ -168,22 +185,29 @@ export interface DataStore {
      * - 'keep-current': si tiene la versione attuale, il conflitto si chiude;
      * - 'apply-lost': per `edit` la versione persa diventa la nuova versione attuale;
      *   per `deleted-here`/`deleted-elsewhere` si conferma la cancellazione.
+     * `seen`: l'updatedAt della versione attuale mostrata a chi sceglie (null = non c'era). Se intanto è
+     * cambiata non si fa niente e si dà un errore: la scelta riguardava un'altra versione.
      */
-    resolve(id: string, choice: 'keep-current' | 'apply-lost'): Promise<void>
+    resolve(id: string, choice: 'keep-current' | 'apply-lost', seen?: string | null): Promise<void>
   }
   settings: {
     get(): Promise<Settings>
     save(settings: Settings): Promise<void>
   }
   backup: {
-    /** Backup completo, cifrato. */
+    /** Backup completo, cifrato, come oggetto. Per salvarlo su file usa exportFile (molta meno memoria). */
     exportAll(): Promise<BackupFile>
+    /** Il file .agenda pronto da consegnare: stesso formato di exportAll, scritto a pezzi. */
+    exportFile(): Promise<{ blob: Blob; exportedAt: string }>
+    /** Il file è stato consegnato (condiviso o scaricato): solo da qui conta come ultimo backup. */
+    markExported(exportedAt: string): Promise<void>
     /**
      * Sostituisce TUTTI i dati (e la cassaforte) con quelli del backup.
      * Serve la frase segreta o la chiave di recupero valida quando è stato fatto.
      */
     importAll(
-      file: BackupFile,
+      /** Il file scelto dall'utente (consigliato: si legge a pezzi) o un backup già aperto. */
+      file: BackupFile | Blob,
       secret: { passphrase: string } | { recoveryKey: string; newPassphrase: string },
       opts?: { withoutSnapshot?: boolean },
     ): Promise<void>

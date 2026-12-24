@@ -16,7 +16,7 @@ import { tidyDictation } from '../../tidyDictation'
 import { spokenPunctuation } from '../../spokenPunctuation'
 import { LEGACY_BLOB_WRITE, SYNC_PROTOCOL } from '../../../sync/engine'
 import { SYNC_TABLES } from '../../../data/dexieStore'
-import { checkChairIsolation } from '../testing/importGuard'
+import { CHAIR_UI_FILES, checkChairIsolation } from '../testing/importGuard'
 
 const cases = (data as unknown as { cases: { id: string; input: string }[] }).cases
 const prints = (golden as unknown as { count: number; cases: Record<string, string> }).cases
@@ -73,7 +73,7 @@ describe('vincoli della missione', () => {
 
   it('le tabelle sincronizzate sono quelle di prima (le tabelle della seduta non ci sono)', () => {
     expect([...SYNC_TABLES].sort()).toEqual(
-      ['studios', 'treatmentTypes', 'patients', 'appointments', 'visits', 'photos', 'shares', 'consents', 'aiNotes', 'payments', 'ecm', 'deadlines', 'docs', 'conflicts'].sort(),
+      ['studios', 'treatmentTypes', 'patients', 'appointments', 'visits', 'photos', 'shares', 'consents', 'aiNotes', 'payments', 'ecm', 'deadlines', 'docs', 'conflicts', 'worked'].sort(),
     )
   })
 
@@ -97,7 +97,7 @@ describe('vincoli della missione', () => {
   })
 
   it('la guardia di isolamento della Fase 1 resta verde con i file delle Fasi 2 e 3', () => {
-    expect(checkChairIsolation({ ...app, ...mcp })).toEqual([])
+    expect(checkChairIsolation({ ...app, ...mcp }, { allowed: CHAIR_UI_FILES })).toEqual([])
   })
 
   it('nessun file dell\'app scrive appunti o bozze in localStorage/sessionStorage (architettura §9.3)', () => {

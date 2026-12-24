@@ -9,7 +9,7 @@ import { savePatientEdit } from '../data/rebase'
 import { fullName, nameAndBirth } from '../domain/patients'
 import { linksToClose, sentShares } from '../share/consentLinks'
 import { deletePatient } from '../share/deletePatient'
-import { recallDue, recallMonthsFor } from '../domain/recalls'
+import { lastSession, recallDue, recallMonthsFor, telLink } from '../domain/recalls'
 import { Avatar } from '../ui/Avatar'
 import { PageHeader, Sheet, useToast } from '../ui/Feedback'
 import { STATUS_LABEL } from '../ui/format'
@@ -19,6 +19,7 @@ import { indexTrend } from '../domain/progress'
 import './patients/patients.css'
 import { StudioBadge } from '../ui/studio'
 import { useObjectUrl, useQuery } from '../ui/hooks'
+import { useModalFocus } from '../ui/useModalFocus'
 import { Icon } from '../ui/Icon'
 import { prepareImage } from '../ui/images'
 
@@ -104,7 +105,8 @@ function RecordView({ id }: { id: string }) {
     ...visits.map((v) => v.date),
     ...appts.filter((a) => a.status === 'fatto').map((a) => a.date),
   ].sort()[0]
-  const recall = visits[0] ? recallDue(patient, visits[0], settings) : undefined
+  const last = lastSession(visits, appts, date)
+  const recall = last ? recallDue(patient, last, settings) : undefined
   const shownVisits = showAll ? visits : visits.slice(0, 4)
 
   const next = upcoming[0]
@@ -363,7 +365,7 @@ function RecordView({ id }: { id: string }) {
           <Info
             label="Telefono"
             value={patient.phone}
-            href={patient.phone ? 'tel:' + patient.phone.replace(/\s/g, '') : undefined}
+            href={telLink(patient.phone)}
           />
           <Info
             label="Prossimo richiamo"
@@ -522,7 +524,7 @@ function PrivacySection({ patientId, name }: { patientId: string; name: string }
         onClick={async () => {
           if (
             !confirm(
-              `Cancellare per sempre la scheda di ${name}? Visite, foto, consensi e registro spariscono e non si possono recuperare.`,
+              `Cancellare per sempre la scheda di ${name}? Visite, foto, consensi e registro spariscono e non si possono recuperare. Per i tuoi compensi restano solo data, studio, tipo e durata delle sedute segnate come fatte o non presentate, senza nome.`,
             )
           )
             return
@@ -777,8 +779,9 @@ function PhotoViewer({ photo, onClose }: { photo: Photo; onClose: () => void }) 
   const [caption, setCaption] = useState(photo.caption ?? '')
   const [kind, setKind] = useState(photo.kind)
   const toast = useToast()
+  const ref = useModalFocus<HTMLDivElement>(onClose)
   return (
-    <div className="viewer" role="dialog" aria-modal="true" aria-label="Foto">
+    <div className="viewer" ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Foto">
       <div className="viewer-bar">
         <button className="btn on-hero" onClick={onClose}>
           <Icon name="close" size={18} /> Chiudi

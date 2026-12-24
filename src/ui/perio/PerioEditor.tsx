@@ -86,8 +86,8 @@ export function PerioEditor({
     <div className={`stack perio-editor${big ? ' perio-big' : ''}`}>
       {canCompare && (
         <div className="segmented" role="group" aria-label="Cosa mostrare">
-          <button type="button" className={`btn ${mode === 'depth' ? 'btn-dark' : ''}`} onClick={() => setMode('depth')}>Profondità</button>
-          <button type="button" className={`btn ${mode === 'compare' ? 'btn-dark' : ''}`} onClick={() => setMode('compare')}>
+          <button type="button" aria-pressed={mode === 'depth'} className={`btn ${mode === 'depth' ? 'btn-dark' : ''}`} onClick={() => setMode('depth')}>Profondità</button>
+          <button type="button" aria-pressed={mode === 'compare'} className={`btn ${mode === 'compare' ? 'btn-dark' : ''}`} onClick={() => setMode('compare')}>
             Confronta con {previousLabel ?? 'la volta scorsa'}
           </button>
         </div>
@@ -105,6 +105,7 @@ export function PerioEditor({
             <button
               key={s}
               type="button"
+              aria-pressed={s === cur.site}
               className={`perio-site-chip${s === cur.site ? ' active' : ''}${s === 3 ? ' gap' : ''}`}
               onClick={() => setCur({ ...cur, site: s })}
               aria-label={`Sito ${siteName(s)}: ${tooth.pd[s] ?? 'vuoto'}`}
@@ -133,7 +134,7 @@ export function PerioEditor({
           <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
             <span className="small muted">Mobilità</span>
             {[1, 2, 3].map((m) => (
-              <button key={m} type="button" className={`btn ${tooth.mobility === m ? 'btn-dark' : ''}`} onClick={() => setMobility(m)}>
+              <button key={m} type="button" aria-pressed={tooth.mobility === m} className={`btn ${tooth.mobility === m ? 'btn-dark' : ''}`} onClick={() => setMobility(m)}>
                 {['I', 'II', 'III'][m - 1]}
               </button>
             ))}
