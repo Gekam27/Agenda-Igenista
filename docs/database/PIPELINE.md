@@ -30,8 +30,16 @@ vedono nomi di tabelle e regole, mai righe, email o password.
 
 Settings › Secrets and variables › Actions › **Variables** › `MIGRAZIONI_AUTOMATICHE`.
 
-- `attive`: a ogni push su main si applicano le migrazioni mancanti, poi si pubblica l'app.
+- `attive`: a ogni push su main si applicano **tutte** le migrazioni mancanti, non solo l'ultima, poi si pubblica l'app.
+  Prima di accenderla si guarda l'elenco con `applica-prova` (per esempio la 0016, e la 0005 se in produzione manca).
 - qualsiasi altro valore, o assente: il database non viene toccato e l'app si pubblica come sempre.
+
+Con `attive`, se il lavoro sul database non riesce (credenziali mancanti, riconciliazione non fatta, progetto in pausa)
+**non si pubblica nessuna versione nuova dell'app**; quella online resta. Per pubblicare subito: cambiare la variabile, poi
+Actions › *Pubblica su GitHub Pages* › Run workflow.
+
+Con `attive` non si esegue niente a mano nel SQL Editor: la pubblicazione dopo si ferma ("già presenti") finché non si
+lancia `riconcilia-registra`.
 
 A mano si può lanciare in ogni momento, solo da `main`: Actions › **Database** › Run workflow.
 

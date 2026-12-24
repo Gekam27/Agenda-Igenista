@@ -31,7 +31,7 @@ finché Mario non esegue i passi in fondo, e sempre prima sull'ambiente di prova
 | Addebito non riuscito, Stripe riprova (past_due) | completo |
 | Tentativi finiti (unpaid) | sola lettura, `read_only_since` per i promemoria |
 | Disdetta | completo fino a fine periodo pagato, poi sola lettura |
-| Account nati prima della piattaforma (la compagna di Mario) | piano **omaggio**, sempre completo |
+| Account nati prima della piattaforma (già in uso prima degli abbonamenti) | piano **omaggio**, sempre completo |
 
 Regola dei termini: per un mancato pagamento i dati **non si cancellano mai**: si può
 sempre leggere ed esportare tutto. La sola lettura sarà applicata dalle regole del

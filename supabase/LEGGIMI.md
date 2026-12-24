@@ -20,7 +20,8 @@ SQL Editor servono solo per un progetto nuovo.)
    compensi, ECM, scadenze e documenti, e vale anche per le tabelle future).
    Poi `0010`…`0014` e `0016_permessi_espliciti.sql`, che va dopo la 0005 e la 0010: scrive per esteso
    i permessi, perché Supabase ha cambiato quelli predefiniti (dettagli in `docs/sicurezza/VERIFICA-ACCESSI.md`).
-   (`0005` e `0006` servono solo per la notifica del mattino ad app chiusa: vedi sotto.)
+   (`0005` e `0006` riguardano la notifica del mattino ad app chiusa, vedi sotto; ma la `0005` va eseguita
+   comunque, prima della `0016`, che senza la sua tabella fallisce e viene annullata.)
 3. **Authentication › Users › Add user › Create new user**: email e password
    (almeno 12 caratteri, diversa dalla frase segreta), spunta **Auto Confirm User**.
    Così non serve nessuna email di conferma.
