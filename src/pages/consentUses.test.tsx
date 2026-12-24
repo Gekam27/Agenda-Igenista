@@ -172,8 +172,8 @@ describe('richiami', () => {
 
   it('l’esportazione per l’AI dice a chi non proporre messaggi', async () => {
     await sign({ promemoria: false })
-    expect((await exportWeek(S(), today(), { anonymous: true })).text).toMatch(/Non vuole promemoria/)
+    expect((await exportWeek(S(), today(), {})).text).toMatch(/Non vuole promemoria/)
     await sign()
-    expect((await exportWeek(S(), today(), { anonymous: true })).text).not.toMatch(/Non vuole promemoria/)
+    expect((await exportWeek(S(), today(), {})).text).not.toMatch(/Non vuole promemoria/)
   })
 })

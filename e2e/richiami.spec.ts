@@ -78,7 +78,7 @@ test('promemoria e foto negati: bloccati telefonata, WhatsApp e foto; documenti 
   await page.getByLabel('Foto intraorali e radiografie nella scheda').uncheck()
   await page.getByLabel('Promemoria dei richiami via telefono o WhatsApp').uncheck()
   const pad = page.getByLabel('Spazio per la firma')
-  await pad.scrollIntoViewIfNeeded()
+  await pad.evaluate((el) => el.scrollIntoView({ block: 'center' })) // non sotto la barra in basso
   const box = (await pad.boundingBox())!
   await page.mouse.move(box.x + 20, box.y + 100)
   await page.mouse.down()
