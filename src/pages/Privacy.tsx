@@ -37,7 +37,7 @@ export function Privacy() {
   const shownShares = showAll ? shares : shares.slice(0, 10)
 
   const remove = async (id: string, name: string) => {
-    if (!confirm(`Cancellare per sempre la scheda di ${name}? Visite, foto, consensi e registro di questo paziente spariscono e non si possono recuperare.`)) return
+    if (!confirm(`Cancellare per sempre la scheda di ${name}? Visite, foto, consensi e registro di questo paziente spariscono e non si possono recuperare. Per i tuoi compensi restano solo data, studio, tipo e durata delle sedute segnate come fatte o non presentate, senza nome.`)) return
     try {
       if (!(await deletePatient(store, id, (m) => confirm(m)))) return
       toast('Scheda cancellata')

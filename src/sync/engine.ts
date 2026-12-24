@@ -91,6 +91,8 @@ export interface SyncMeta {
    * finché non si sceglie resolveRestore('backup' | 'cloud').
    */
   restorePending?: boolean
+  /** Il backup ripristinato è di un'app senza righe contabili (worked): su quelle il cloud non perde niente. */
+  keepWorked?: boolean
   /**
    * Tabelle che il cloud non accetta ancora (manca una migrazione SQL):
    * le loro modifiche restano in coda sul telefono, il resto si sincronizza.
@@ -419,7 +421,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         await store.snapshotIn('cloud', linkAfter)
         await Promise.all([...SYNC_TABLES.map((tb) => db.table(tb).clear()), db.outbox.clear(), db.graves.clear()])
         // vaultUpdatedAt vuoto: la cassaforte del cloud (frase segreta attuale) torna qui.
-        await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false, deferred: [], contested: [], skipped: undefined, orphanBlobs: [], blobPrune: [], blobCheck: [], healFailed: [], linkId: linkAfter } as SyncMetaRow)
+        await db.syncMeta.put({ ...meta, cursor: 0, vaultUpdatedAt: '', restorePending: false, keepWorked: undefined, deferred: [], contested: [], skipped: undefined, orphanBlobs: [], blobPrune: [], blobCheck: [], healFailed: [], linkId: linkAfter } as SyncMetaRow)
       }).catch((e) => {
         // Spazio pieno durante l'istantanea: niente è cambiato, l'app mostra "libera spazio".
         throw spaceError(e)
@@ -439,13 +441,17 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     /** Cancellati nel cloud (ultima versione = lapide). */
     const gone = new Set<string>()
     const seen: RemoteRecord[] = []
+    /** Righe contabili come sono nel cloud, lapidi comprese (solo con keepWorked). */
+    const ledger = new Map<string, RemoteRecord>()
     let cursor = 0
     for (;;) {
       const recs = await remote.pull(cursor, PULL_BATCH)
       for (const r of recs) {
         seen.push({ ...r, payload: '' })
         const key = `${r.tbl}:${r.id}`
-        if (r.deleted) {
+        if (meta.keepWorked && r.tbl === 'worked') {
+          ledger.set(r.id, r)
+        } else if (r.deleted) {
           alive.delete(key)
           gone.add(key)
         } else {
@@ -480,6 +486,11 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
           await db.outbox.bulkPut(send.map((r) => ({ tbl: tb, id: r.id as string, at: revive.includes(r.id as string) ? now : r.updatedAt! })))
           continue
         }
+        if (tb === 'worked' && meta.keepWorked) {
+          // Il backup non sa niente di queste righe: ognuna con la sua ora, e quelle del cloud si riapplicano sotto.
+          await db.outbox.bulkPut((await db.worked.toArray()).map((r) => ({ tbl: tb, id: r.id, at: r.updatedAt, sent: SENT_UNKNOWN })))
+          continue
+        }
         // verAt insieme a updatedAt: la discendenza delle righe del backup resta valida.
         await db.table(tb).toCollection().modify({ updatedAt: now, verAt: now })
         const keys = (await db.table(tb).toCollection().primaryKeys()) as string[]
@@ -487,12 +498,12 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
         for (const k of keys) alive.delete(`${tb}:${k}`)
       }
       // Conflitti del cloud: si riapplicano (sono già oltre il cursore) e si uniscono a quelli del backup.
-      const keep = [...alive.values()].filter((r) => r.tbl === 'conflicts')
+      const keep = [...[...alive.values()].filter((r) => r.tbl === 'conflicts'), ...ledger.values()]
       // Lapidi per ciò che il backup non contiene (mai per i conflitti: sono le versioni perse).
       await db.outbox.bulkPut([...alive.values()].filter((r) => r.tbl !== 'conflicts').map((r) => ({ tbl: r.tbl, id: r.id, at: now })))
       await db.outbox.put({ tbl: 'vault', id: 'vault', at: now })
-      const deferred = keep.map(({ tbl, id, updatedAt, deleted, payload, rev }) => ({ tbl, id, updatedAt, deleted, payload, rev, reason: 'conflitto da unire dopo il ripristino' }))
-      await db.syncMeta.put({ ...meta, cursor, restorePending: false, deferred, contested: [], skipped: undefined } as SyncMetaRow)
+      const deferred = keep.map(({ tbl, id, updatedAt, deleted, payload, rev }) => ({ tbl, id, updatedAt, deleted, payload, rev, reason: 'da unire dopo il ripristino' }))
+      await db.syncMeta.put({ ...meta, cursor, restorePending: false, keepWorked: undefined, deferred, contested: [], skipped: undefined } as SyncMetaRow)
     })
     store.notifyChanged()
     await running?.catch(() => undefined)
@@ -622,9 +633,11 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     // Pazienti nuovi o modificati per primi: se la rete cade a metà, gli altri non ricevono
     // sedute di un paziente che non hanno mai visto. Le cancellazioni di pazienti per ultime:
     // chi le riceve ha già ricevuto quelle dei loro dati e conflitti (vedi resurrectIfNewData).
-    const order: [string, OutboxEntry[]][] = [...groups].filter(([tbl]) => tbl !== 'patients')
+    const order: [string, OutboxEntry[]][] = [...groups].filter(([tbl]) => tbl !== 'patients' && tbl !== 'worked')
     const patients = groups.get('patients') ?? []
-    order.unshift(['patients', patients.filter((e) => !e.ver)])
+    // Le righe contabili prima delle lapidi delle sedute: se la rete cade a metà, gli altri dispositivi non
+    // vedono i compensi scendere (finché ci sono entrambe la seduta si conta una volta sola).
+    order.unshift(['patients', patients.filter((e) => !e.ver)], ['worked', groups.get('worked') ?? []])
     order.push(['patients', patients.filter((e) => e.ver)])
     const waiting: string[] = []
     const rejected: NonNullable<SyncMeta['rejected']> = []
@@ -1038,6 +1051,9 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
    * - `winner` senza discendenza (scritta da una versione vecchia dell'app): sì,
    *   per prudenza. Al massimo un conflitto in più finché ci sono app vecchie.
    */
+  /** Le righe contabili dei pazienti eliminati non hanno conflitti: nessuno le scrive a mano, vince la più recente. */
+  const noConflicts = (tbl: string) => tbl === 'worked'
+
   function parallel(loser: Lineage | undefined, winner: Lineage | undefined, loserPending = false): boolean {
     if (!loser?.ver) return loserPending
     if (!winner?.ver) return true
@@ -1287,7 +1303,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     if (!wins) {
       // Vince la versione locale. Quella remota va conservata se era parallela.
       // (Una versione remota senza discendenza che perde non si può riconoscere: vedi docs.)
-      if (!rLin?.ver || !parallel(rLin, lLin) || (r.deleted && !local0)) return false
+      if (noConflicts(r.tbl) || !rLin?.ver || !parallel(rLin, lLin) || (r.deleted && !local0)) return false
       // Foto/documento: il file della versione remota è nel suo percorso immutabile (P3).
       let file: { image: Uint8Array; thumb: Uint8Array } | undefined
       if (row && BLOB_TABLES.includes(r.tbl)) {
@@ -1332,7 +1348,7 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
 
     // Vince la versione remota. Quella locale va conservata se era parallela.
     let conflict: LocalRow | undefined
-    if (parallel(lLin, rLin, !!pending0) && (local0 || !r.deleted)) {
+    if (!noConflicts(r.tbl) && parallel(lLin, rLin, !!pending0) && (local0 || !r.deleted)) {
       conflict = await buildConflict(r.tbl, r.id, {
         kind: local0 ? 'edit' : 'deleted-here',
         lostAt: local0?.updatedAt ?? pending0?.at ?? grave0!.at,

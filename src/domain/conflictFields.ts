@@ -47,6 +47,7 @@ const LABEL: Record<string, string> = {
   linkMaxOpens: 'Aperture massime del link', linkPin: 'PIN del link', source: 'Scritta da', dismissed: 'Scartata', docId: 'Attestato',
   revokes: 'Revoca di', consentElsewhere: 'Consenso raccolto in altro modo', delivery: 'Invio',
   // Dentro gli oggetti
+  previous: 'Condizioni di prima', until: 'Fino a', shiftMin: 'Minuti del turno',
   model: 'Modello', byTreatment: 'Per tipo di seduta', payNoShow: 'Paga anche i non presentati', paymentDays: 'Giorni per il pagamento', trackFrom: 'Conteggio da',
   cura: 'Cura', foto: 'Foto', condivisione: 'Condivisione', promemoria: 'Promemoria', at: 'Segnato il',
 }
