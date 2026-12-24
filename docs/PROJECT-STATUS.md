@@ -44,8 +44,8 @@ Tutte attendono l'approvazione di Mario. Ordine consigliato: 69, 65, 67, 68, 66,
 | 69 | Difetti di `main` trovati dalla revisione indipendente: ripristino, compensi, link, In poltrona, collegamento AI | prima delle altre |
 | 65 | Ripristino "vince il cloud" senza appuntamenti rimasti senza paziente | dopo la 69 |
 | 67 | Manutenzioni: informativa e copie di recupero scadute, dipendenze, cancellazioni protette | dopo la 65: toccano entrambe `dexieStore.ts` |
-| 68 | Appunti di In poltrona non approvati protetti in backup e sincronizzazione | da correggere e riallineare dopo la 69. Dexie v10: backup prima e tutti i dispositivi aggiornati. Un'app più vecchia riapre comunque il database e ignora la tabella nuova (provato con v8 e v9) |
-| 66 | Questi documenti | da aggiornare con l'esito della revisione finale |
+| 68 | Appunti di In poltrona non approvati protetti in backup e sincronizzazione | corretta dopo la revisione, da riallineare dopo la 69. Dexie v10: backup prima e tutti i dispositivi aggiornati. Un'app più vecchia riapre comunque il database e ignora la tabella nuova (provato con v8 e v9) |
+| 66 | Questi documenti | da aggiornare dopo ogni merge |
 | 63 | Migrazioni Supabase automatiche | servono le credenziali di Mario. Unirla non tocca il database finché la variabile `MIGRAZIONI_AUTOMATICHE` non vale `attive` |
 | 52 | Trasferimento con QR | prove su dispositivi veri. **Con `MIGRAZIONI_AUTOMATICHE` attiva, unirla applica la 0015 in produzione** |
 
@@ -63,7 +63,18 @@ Quali migrazioni siano davvero in produzione **non è verificato**: lo dirà l'o
 
 ## Lavoro in corso
 
-- Revisione indipendente dell'app completa. Prima parte conclusa: i difetti di `main` sono corretti nella PR 69, quelli delle PR 52 e 68 sono in correzione nei rispettivi rami. Manca l'esito finale.
+Nessuno sviluppo aperto: si attendono le approvazioni di Mario e le prove sui dispositivi ([BACKLOG.md](BACKLOG.md)).
+
+## Revisione indipendente (24/12/2026)
+
+**Esito: `main` non ha difetti che impediscano l'uso.** I difetti trovati su `main` sono corretti nella PR 69, quelli delle PR 68 e 52 nei loro rami.
+I limiti rimasti sono in [TECHNICAL-DEBT.md](TECHNICAL-DEBT.md).
+
+- `main` da solo: 4.398 test passati.
+- `main` con 69, 65, 67, 68, 66, 63 e 52 insieme: 4.713 test passati, S14 fallito come previsto, 5 saltati; 68 prove nel browser su Chrome; migrazioni SQL provate con i due modelli di permessi; build e lint a posto.
+- Nessuna parte simulata nei percorsi usati dall'app pubblicata.
+- Conflitti attesi durante i merge: 65 con 68, 69 con 68, 67 e 68 con 52. Dopo ogni merge si riallinea la PR successiva.
+- Non verificato: il sito pubblicato non è stato aperto davvero (solo il lavoro di pubblicazione è stato controllato). Il resto richiede dispositivi veri, BACKLOG sezione 3.
 
 ## Come si lavora
 

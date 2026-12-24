@@ -9,8 +9,8 @@ Quando una voce è finita si toglie da qui e si aggiorna [PROJECT-STATUS.md](PRO
 | --- | --- | --- | --- |
 | D1 | Unire la PR 69, poi la 65 | Sì. La 69 corregge i difetti trovati dalla revisione, compresi compensi azzerati e link non più revocabili dopo un ripristino; la 65 chiude l'ultimo caso di appuntamenti senza paziente dopo un ripristino | correttezza del ripristino |
 | D2 | Unire la PR 67 | Sì, dopo la 65: le copie di recupero scadute oggi possono restare oltre 30 giorni | privacy, dipendenze |
-| D3 | Unire la PR 68 | Sì, dopo le correzioni in corso, dopo la 69 e dopo un backup. Anche gli appunti "Solo personale" viaggiano, cifrati, ma solo verso i propri dispositivi e il proprio backup | bozze non più perse con il telefono |
-| D4 | Unire la PR 66 (documenti) | Sì, dopo l'aggiornamento con la revisione finale | |
+| D3 | Unire la PR 68 | Sì, dopo la 69 e dopo un backup. I difetti trovati dalla revisione sono già corretti nel ramo. Anche gli appunti "Solo personale" viaggiano, cifrati, ma solo verso i propri dispositivi e il proprio backup | bozze non più perse con il telefono |
+| D4 | Unire la PR 66 (documenti) | Sì: contiene già l'esito della revisione | |
 | D5 | Unire la PR 63 e configurare le credenziali | Sì, lasciando `MIGRAZIONI_AUTOMATICHE` non impostata. Primo passo: controllare in Supabase che "Deploy to production" dell'integrazione GitHub sia spento | D6, D7 e ogni modifica futura al database |
 | D6 | Applicare la 0016 (solo permessi) | Sì, con la pipeline, dopo la riconciliazione. `applica` esegue tutte le mancanti: se manca la 0005 parte anche quella, e senza la 0005 la 0016 fallisce | permessi espliciti |
 | D7 | Dove provare la 0015 e quando unire la PR 52 | Prova su un secondo progetto Supabase gratuito; unire solo dopo la prova iPhone più MacBook. Con la pipeline attiva, unire la 52 applica la 0015 in produzione | trasferimento al PC |
@@ -26,7 +26,6 @@ Quando una voce è finita si toglie da qui e si aggiorna [PROJECT-STATUS.md](PRO
 
 | Attività | Dipende da | Note |
 | --- | --- | --- |
-| Correggere ciò che resta dalla revisione finale | esito finale | |
 | Documenti di Lavoro: avvisare se lo stesso documento è cambiato altrove | PR 69 | manca solo in `DocSheet` di `src/pages/Work.tsx` |
 | Riepilogo AI riscritto dal PC dopo un ricollegamento: falso conflitto | PR 69 | collegamento MCP |
 | Seduta In poltrona rimasta sul dispositivo dopo "vince il cloud" | PR 68 | cifrata e nascosta, di un paziente che non c'è più |
@@ -40,7 +39,7 @@ Unico elenco. Usare **solo pazienti inventati**. Ogni prova può essere fatta da
 ### Prima di tutto: il backup
 
 1. Su ogni dispositivo con dati: Impostazioni, "Fai il backup adesso", salva il file `.agenda` fuori dal telefono. Farlo **prima di accettare l'aggiornamento** (è l'unica copia sicura se qualcosa va storto) e di nuovo prima della PR 68.
-2. Aggiorna l'app su iPhone e MacBook. I dati devono esserci tutti e la sincronizzazione deve finire senza errori.
+2. Apri https://gekam27.github.io/Agenda-Igenista/ e aggiorna l'app su iPhone e MacBook (il sito pubblicato non è mai stato aperto durante la revisione). I dati devono esserci tutti e la sincronizzazione deve finire senza errori.
 
 ### iPhone da solo
 
@@ -54,7 +53,7 @@ Unico elenco. Usare **solo pazienti inventati**. Ogni prova può essere fatta da
 10. Foto: una HEIC dalla libreria e una scattata sul momento, dritte e leggibili. Poi dieci insieme.
 11. Lavoro: allega un PDF e una foto in Documenti e riaprili.
 12. VoiceOver: apri e chiudi un foglio, leggi un avviso e il sondaggio.
-13. Backup con molte foto, salvato in File; poi scegli un `.agenda` da iCloud Drive.
+13. Backup con molte foto e un link della scheda, dal foglio di condivisione di iOS, salvando il backup in File; poi scegli un `.agenda` da iCloud Drive.
 
 ### iPhone e MacBook insieme
 
