@@ -518,12 +518,10 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
     else if (next === 'keyboard') openCompose({ hint: KEYBOARD_HINT })
     else setMenu(next)
   }
-  /** Sospende l'ascolto. Se il microfono sta ancora partendo si ferma, o si accenderebbe senza nessuno che parla. */
-  const suspend = () => void (dict.state === 'preparazione' ? dict.stop() : dict.pause())
   const interruptPress = () => {
     const p = press.current
     press.current = undefined
-    if (p?.started) suspend()
+    if (p?.started) void dict.suspend()
   }
 
   /** Ferma la voce e aspetta che anche l'ultima frase sia un appunto. */
@@ -586,7 +584,7 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
     go()
   }
   const tryExit = () => {
-    if (active) suspend()
+    if (active) void dict.suspend()
     setView('diary')
     let left = rejected.length
     for (const visibility of ['clinico', 'personale'] as const) {
@@ -1272,7 +1270,7 @@ function Seat({ tools, patient, settings, studios, treatments, visit, session: s
                         }
                         const b = e.currentTarget.getBoundingClientRect()
                         const outside = e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom
-                        if (outside) suspend()
+                        if (outside) void dict.suspend()
                         else void dict.stop()
                       }}
                       onClick={(e) => {

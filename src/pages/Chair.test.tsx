@@ -555,7 +555,11 @@ describe('In poltrona: casi della revisione indipendente', () => {
     await saved(['Dimenticato prima'])
   })
 
-  it('dito alzato mentre il microfono sta partendo: l’ascolto non si accende da solo', async () => {
+  // "stesso istante": il rilascio arriva prima che la schermata si sia ridisegnata col nuovo stato.
+  it.each([
+    ['dopo il ridisegno', false],
+    ['nello stesso istante', true],
+  ])('dito alzato mentre il microfono sta partendo (%s): l’ascolto non si accende da solo', async (_caso, together) => {
     let allow = (_: string) => {}
     const f = fakeCtor({ available: ['available'] })
     Object.assign(f.ctor, { available: () => new Promise((r) => (allow = r)) })
@@ -565,13 +569,19 @@ describe('In poltrona: casi della revisione indipendente', () => {
     localStorage.setItem('poltrona-tieni-premuto', '1')
     open()
     const mic = await screen.findByRole('button', { name: 'Tieni premuto' })
-    fireEvent.pointerDown(mic, { pointerId: 1, isPrimary: true, button: 0 })
-    fireEvent.pointerCancel(mic, { pointerId: 1 })
+    const down = () => fireEvent.pointerDown(mic, { pointerId: 1, isPrimary: true, button: 0 })
+    const up = () => fireEvent.pointerCancel(mic, { pointerId: 1 })
+    if (together) act(() => void (down(), up()))
+    else {
+      down()
+      up()
+    }
     await act(async () => {
       allow('available')
       await new Promise((r) => setTimeout(r, 50))
     })
     expect(screen.queryByText(/In ascolto/)).toBeNull()
+    expect(f.instances).toHaveLength(0) // il microfono non è stato aperto nemmeno per un attimo
   })
 })
 
