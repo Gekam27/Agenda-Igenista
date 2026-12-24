@@ -95,7 +95,9 @@ il numero: `StudioBadge`). Tema scuro automatico da `prefers-color-scheme` o
   foglio di condivisione del telefono o scarica il file.
 - Tabelle cifrate `shares` (registro delle condivisioni) e `consents` (consensi
   firmati, firma JPEG nel payload) dalla versione 3 dello schema; finiscono nel backup.
-- `store.patients.remove` cancella paziente, appuntamenti, visite, foto, consensi e registro.
+- `store.patients.remove` cancella paziente, appuntamenti, visite, foto, consensi e registro. Delle sedute
+  pagabili resta una riga anonima in `worked` (`docs/LAVORO-COMPENSI.md`). Dall'interfaccia si passa
+  sempre da `deletePatient`, che prima revoca i link.
 - `domain/retention.ts`: schede senza attività da oltre 10 anni; `domain/informativa.ts`: testo
   dell'informativa (modello, da far rivedere) con versione.
 - Link cifrato con scadenza: vedi sotto, "Link cifrato della scheda".
@@ -110,7 +112,8 @@ seconda volta per intero con la DEK (AAD `sync:tabella:id:v1`), così il server
 non vede neanche date, orari o collegamenti. Foto: file già cifrati nel bucket
 privato `photos/<utente>/<id>/image|thumb`. Download per `rev` crescente;
 conflitti: vince l'`updatedAt` più recente, a parità l'ultimo arrivato al server
-(stessa regola nel trigger SQL, anche per la cassaforte dalla 0013). Ogni nuova
+(stessa regola nel trigger SQL, anche per la cassaforte dalla 0013). Per i dati clinici
+la versione che perde resta in `conflicts` e si sceglie in "Da rivedere" (`docs/CONFLITTI-CLINICI.md`). Ogni nuova
 versione locale ha un'ora sempre successiva a quella che modifica (`nextStamp`).
 Invarianti, difetti corretti e rischi aperti: `docs/AFFIDABILITA-DATI.md`.
 Schema e istruzioni: `supabase/`.

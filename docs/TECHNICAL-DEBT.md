@@ -12,6 +12,9 @@ Gravità: **alta** = possibile perdita di dati o rischio di sicurezza; **media**
 | Media | S14: un telefono modifica un paziente e lo cancella prima di sincronizzare; se un altro lo fa tornare con dati nuovi, quella modifica non c'è più. Il conflitto lo dichiara | scelta voluta, vedi DECISIONS | [PAZIENTE-CANCELLATO](PAZIENTE-CANCELLATO.md) |
 | Media | Un salvataggio che parte dopo il blocco automatico fallisce | sbloccare e salvare di nuovo | [INTEGRAZIONE-SYNC](INTEGRAZIONE-SYNC.md) |
 | Media | Stesso pagamento registrato su due telefoni senza rete: resta doppio | controllare l'elenco dei pagamenti | [LAVORO-COMPENSI](LAVORO-COMPENSI.md) |
+| Media | Documenti di Lavoro: se lo stesso documento cambia su un altro dispositivo mentre lo si modifica, nessun avviso | non modificarlo su due dispositivi insieme | revisione finale |
+| Bassa | Dopo "vince il cloud" può restare, cifrata e nascosta, la seduta In poltrona di un paziente che non c'è più | | revisione finale |
+| Bassa | Dopo un ricollegamento, riscrivere dal PC il riepilogo AI crea un falso conflitto | scegliere una delle due versioni | revisione finale |
 | Bassa | Due moduli sullo stesso record nella stessa scheda: vince l'ultimo | | |
 | Bassa | Record oltre 1 milione di caratteri rifiutato dal cloud, segnalato, gli altri passano | | [INTEGRAZIONE-SYNC](INTEGRAZIONE-SYNC.md) |
 | Bassa | File di caricamenti interrotti mai tolti del tutto dal cloud | | [FILE-IMMUTABILI](FILE-IMMUTABILI.md) |
@@ -29,6 +32,8 @@ Gravità: **alta** = possibile perdita di dati o rischio di sicurezza; **media**
 | Alta | L'indirizzo `github.io` è condiviso con gli altri siti dello stesso account GitHub | [INDIRIZZO-DEDICATO](INDIRIZZO-DEDICATO.md) |
 | Media | Indirizzo push libero: da limitare prima di aprire le registrazioni | [VERIFICA-ACCESSI](sicurezza/VERIFICA-ACCESSI.md) |
 | Media | Piano gratuito Supabase: nessun backup automatico, sospensione dopo una settimana senza uso | [PIATTAFORMA](PIATTAFORMA.md) |
+| Media | Il link di un paziente che non è nel backup ripristinato non si può più revocare fino alla scadenza | revisione finale; vedi PR 69 |
+| Media | L'aggiunta di foto e i messaggi di richiamo non controllano il consenso negato | BACKLOG D8 |
 | Media | `main` non protetto su GitHub | BACKLOG D10 |
 | Media | Le copie di recupero scadute si tolgono solo aprendo le Impostazioni o al ripristino dopo: possono superare i 30 giorni. Risolto dalla PR 67, da approvare | [RIPRISTINO-SICURO](RIPRISTINO-SICURO.md) |
 | Bassa | Il testo cifrato di un link scaduto resta sul server fino al link successivo; non si apre | [VERIFICA-ACCESSI](sicurezza/VERIFICA-ACCESSI.md) |
@@ -62,5 +67,5 @@ Dettagli: [VERIFICA-MOBILE-ACCESSIBILITA.md](VERIFICA-MOBILE-ACCESSIBILITA.md).
 
 ## Mai verificato dal vero
 
-Cosa ha solo prove automatiche: dettatura su iPhone e Android, Face ID su dispositivo, collegamento MCP su Claude Desktop,
-migrazioni effettivamente presenti in produzione, Android fisico. L'elenco delle prove è nel BACKLOG, sezione 3.
+Blocco, Face ID e sincronizzazione non hanno prove automatiche su WebKit, il motore di Safari. Hanno solo prove automatiche: dettatura su iPhone e Android, Face ID su dispositivo, collegamento MCP su Claude Desktop,
+Android fisico. Non si sa quali migrazioni siano presenti in produzione. L'elenco delle prove è nel BACKLOG, sezione 3.

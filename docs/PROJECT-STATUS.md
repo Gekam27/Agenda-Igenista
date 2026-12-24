@@ -36,16 +36,18 @@ dispositivo, sincronizzazione cifrata facoltativa. Online: https://gekam27.githu
 
 ## PR aperte
 
-Tutte attendono l'approvazione di Mario. Ordine consigliato: 65, 67, 68, poi 66, 63 e per ultima la 52.
+Tutte attendono l'approvazione di Mario. Ordine consigliato: 69, 65, 67, 68, 66, 63
+(con `MIGRAZIONI_AUTOMATICHE` non impostata) e per ultima la 52.
 
 | PR | Contenuto | Dipendenze e avvertenze |
 | --- | --- | --- |
-| 65 | Ripristino "vince il cloud" senza appuntamenti rimasti senza paziente | nessuna |
-| 67 | Manutenzioni: informativa e copie di recupero scadute, dipendenze, cancellazioni protette | da riallineare a main; tocca `dexieStore.ts` come la 65 |
-| 68 | Appunti di In poltrona non approvati protetti in backup e sincronizzazione | Dexie v10, **senza ritorno**: backup prima. Aggiornare tutti i dispositivi |
+| 69 | Difetti di `main` trovati dalla revisione indipendente: ripristino, compensi, link, In poltrona, collegamento AI | prima delle altre |
+| 65 | Ripristino "vince il cloud" senza appuntamenti rimasti senza paziente | dopo la 69 |
+| 67 | Manutenzioni: informativa e copie di recupero scadute, dipendenze, cancellazioni protette | dopo la 65: toccano entrambe `dexieStore.ts` |
+| 68 | Appunti di In poltrona non approvati protetti in backup e sincronizzazione | da correggere e riallineare dopo la 69. Dexie v10: backup prima e tutti i dispositivi aggiornati. Un'app più vecchia riapre comunque il database e ignora la tabella nuova (provato con v8 e v9) |
 | 66 | Questi documenti | da aggiornare con l'esito della revisione finale |
-| 63 | Migrazioni Supabase automatiche | servono le credenziali di Mario. Unirla non tocca il database |
-| 52 | Trasferimento con QR | prove su dispositivi veri; la 0015 non va in produzione prima |
+| 63 | Migrazioni Supabase automatiche | servono le credenziali di Mario. Unirla non tocca il database finché la variabile `MIGRAZIONI_AUTOMATICHE` non vale `attive` |
+| 52 | Trasferimento con QR | prove su dispositivi veri. **Con `MIGRAZIONI_AUTOMATICHE` attiva, unirla applica la 0015 in produzione** |
 
 Tutte le altre sono unite, tranne la 64 (prova d'insieme), chiusa senza unirla. Nessuna issue aperta.
 
@@ -61,8 +63,7 @@ Quali migrazioni siano davvero in produzione **non è verificato**: lo dirà l'o
 
 ## Lavoro in corso
 
-- Revisione indipendente dell'app completa, con attenzione alle interazioni fra le modifiche appena unite. L'esito andrà riportato qui.
-- Allineamento della PR 52 a main.
+- Revisione indipendente dell'app completa. Prima parte conclusa: i difetti di `main` sono corretti nella PR 69, quelli delle PR 52 e 68 sono in correzione nei rispettivi rami. Manca l'esito finale.
 
 ## Come si lavora
 
@@ -70,6 +71,7 @@ Quali migrazioni siano davvero in produzione **non è verificato**: lo dirà l'o
 - Claude segue dati, sicurezza e correttezza. Codex segue design e aspetto: CSS, token e layout non si toccano senza accordo.
 - Controlli: `npm ci`, `npm run lint`, `npx tsc -b`, `npm test`, `npm run build`, `npm run e2e`, `npm run db:test`. La CI li ripete.
 - Test esclusi di proposito: S14 (`src/sync/review-sync-c.test.ts`, `it.fails`, vedi DECISIONS), la prova di memoria che richiede `--expose-gc`, due prove e2e fuori da Chromium.
+- Mai eseguiti in CI: integrazione ed e2e della PR 52 contro lo stack Supabase locale (`npm run e2e:poltrona-stack`), da lanciare a mano.
 - Documento nuovo solo se l'argomento non ne ha già uno. Lo stato va qui, i dettagli nel documento dell'area.
 
 ## Rami con lavoro non ancora su main
@@ -89,7 +91,7 @@ i tre commit solo locali sono superati o hanno lo stesso contenuto di commit gi�
 
 Lette tutte. Le decisioni sono in DECISIONS, il lavoro rimasto in BACKLOG.
 
-**Aperte, lavoro in corso o attesa di Mario**: Revisionare l'app integrata in modo indipendente; Proteggere le bozze di
+**Aperte, lavoro in corso o attesa di Mario**: Revisionare l'app integrata in modo indipendente (PR 69); Proteggere le bozze di
 In poltrona (PR 68); Chiudere le manutenzioni tecniche rimaste (PR 67); Progettare la nuova modalità In poltrona (PR 52);
 Automatizzare le migrazioni Supabase (PR 63); Verificare sincronizzazione, conflitti e offline (PR 65); Verificare pazienti,
 cartelle e allegati (decisione D8 sui consensi); Consolidare inventario, stato e backlog (PR 66).

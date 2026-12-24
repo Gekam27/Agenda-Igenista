@@ -81,8 +81,8 @@ dati incoerenti recuperabili; **B** = raro o senza perdita.
 10. **A – Ripristino di un backup più nuovo perdeva tabelle in silenzio** (ipotesi 9, 11).
     Ora viene rifiutato prima di toccare i dati; anche righe senza `id`/`payload`.
 11. **B – Cassaforte senza "vince il più recente" sul server** (ipotesi 10): l'upsert
-    sovrascriveva sempre. Migrazione `0013` (solo aggiunte, rieseguibile). **Da eseguire a mano
-    su Supabase** (non applicata da qui).
+    sovrascriveva sempre. Migrazione `0013` (solo aggiunte, rieseguibile). Se sia presente in
+    produzione si verifica con la pipeline (PR 63), non a mano.
 
 ## Comportamenti verificati e corretti già prima (non difetti)
 
