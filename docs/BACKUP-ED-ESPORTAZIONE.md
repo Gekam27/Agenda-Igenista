@@ -29,6 +29,12 @@ Fuori dal backup per scelta: copie di recupero, passkey, coda e stato della sinc
   `createdAt` della cassaforte. Una scheda rimasta indietro riceve `VaultReplacedError` e si blocca.
 - **Del telefono, non dei dati:** iscrizione alla notifica ad app chiusa, blocco all'apertura, attesa dopo gli
   errori. Ripristini, annullamenti e collegamenti non li cambiano.
+- **Un ripristino o un annullamento non dimentica** due cose della stessa agenda: i link della scheda ancora apribili
+  (`keepOpenLinksIn`), altrimenti non si potrebbero più revocare, e le eliminazioni di pazienti non ancora inviate,
+  altrimenti il paziente resterebbe nel cloud e sugli altri dispositivi. Resta scoperto il link di un paziente che
+  nel backup non c'è: scade da solo, al massimo dopo 30 giorni.
+- **"Vince il backup" non tocca le tabelle che l'app non conosce** (scritte da una versione più nuova): si riscaricano
+  dopo l'aggiornamento. Chi aggiunge una tabella chiama `forgetUnknownDeletions` nel suo upgrade Dexie.
 - **File rovinati:** si decifra e si controlla tutto prima di toccare i dati.
 - **Esportazione AI:** si tolgono dalle note i nomi di tutti i pazienti. Le parole singole solo se scritte con la
   maiuscola: un nome tutto minuscolo ("ha chiamato lucia") può restare, come avvisa la schermata.
@@ -41,5 +47,5 @@ Fuori dal backup per scelta: copie di recupero, passkey, coda e stato della sinc
 3. Quante foto regge un iPhone vecchio. Le misure disponibili sono di un computer.
 4. Spazio quasi pieno su Safari, che arrotonda la stima.
 
-Test: `src/data/backup-restore.test.ts`, `src/sync/restore-*.test.ts`, `src/sync/review-restore-*.test.ts`,
+Test: `src/data/backup-restore.test.ts`, `src/sync/integrated-review.test.ts`, `src/sync/restore-*.test.ts`, `src/sync/review-restore-*.test.ts`,
 `e2e/sicurezza.spec.ts`.

@@ -60,6 +60,8 @@ export function useObjectUrl(load: (() => Promise<Blob | undefined>) | null, dep
   return url
 }
 
+export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
 export function useAsyncAction<A extends unknown[]>(fn: (...args: A) => Promise<unknown>) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
@@ -71,7 +73,7 @@ export function useAsyncAction<A extends unknown[]>(fn: (...args: A) => Promise<
         await fn(...args)
         return true
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
+        setError(errorMessage(e))
         return false
       } finally {
         setBusy(false)

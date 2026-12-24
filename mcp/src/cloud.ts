@@ -43,6 +43,8 @@ export interface CloudState {
 const SESSION_AAD = aad('mcp', 'sessione')
 const CHECK_AAD = aad('vault', 'check')
 const PULL_BATCH = 500
+/** Lo stesso di SYNC_PROTOCOL (src/sync/engine.ts), copiato per non portarsi dietro Dexie. */
+export const PROTOCOL = 3
 
 export async function readState(path: string): Promise<CloudState | null> {
   try {
@@ -129,6 +131,16 @@ export function supabaseAuth(url: string, anonKey: string): CloudAuth {
   }
   type SB = Awaited<ReturnType<typeof client>>
 
+  /**
+   * Il server può chiedere un protocollo minimo (migrazione 0014): senza `proto` la nota varrebbe come scritta da
+   * un'app vecchia. Finché la migrazione non c'è la colonna non esiste e non va inviata.
+   */
+  async function proto(sb: SB): Promise<{ proto?: number }> {
+    const { data, error } = await sb.from('sync_config').select('min_protocol').maybeSingle()
+    if (error && !['PGRST205', '42P01'].includes(error.code) && !/schema cache|does not exist/i.test(error.message)) fail(error)
+    return data ? { proto: PROTOCOL } : {}
+  }
+
   function remoteFor(sb: SB, uid: string): CloudRemote {
     return {
       async getVault() {
@@ -156,8 +168,9 @@ export function supabaseAuth(url: string, anonKey: string): CloudAuth {
       async push(records) {
         // Il PC scrive SOLO note dell'AI: qualsiasi altra tabella è un errore di programma.
         if (records.some((r) => r.tbl !== 'aiNotes')) throw new Error('Il PC può scrivere solo le note dell’AI.')
+        const line = await proto(sb)
         const { error } = await sb.from('records').upsert(
-          records.map((r) => ({ owner_id: uid, tbl: r.tbl, id: r.id, updated_at: r.updatedAt, deleted: r.deleted, payload: r.payload })),
+          records.map((r) => ({ ...line, owner_id: uid, tbl: r.tbl, id: r.id, updated_at: r.updatedAt, deleted: r.deleted, payload: r.payload })),
           { onConflict: 'owner_id,tbl,id' },
         )
         fail(error)

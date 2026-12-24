@@ -8,6 +8,11 @@ export function toISODate(d: Date): ISODate {
 }
 
 /** Interpreta 'YYYY-MM-DD' come mezzanotte locale. */
+/** Il giorno sul telefono di un istante salvato in UTC: tagliare la stringa sbaglia giorno dopo mezzanotte. */
+export function localDay(at: string): ISODate {
+  return toISODate(new Date(at))
+}
+
 export function fromISODate(s: ISODate): Date {
   const [y, m, d] = s.split('-').map(Number)
   return new Date(y, (m ?? 1) - 1, d ?? 1)
