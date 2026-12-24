@@ -37,7 +37,7 @@ async function reload(old: AgendaStore, dbName: string) {
 }
 
 describe('Fase 3 con la persistenza della Fase 2', () => {
-  it('bozza cifrata e solo locale; approvazione nella visita (sincronizzata) senza personali; ricarica identica', async () => {
+  it('bozza cifrata; approvazione nella visita (sincronizzata) senza personali; ricarica identica', async () => {
     const { store, dbName, cp, ref, composer } = await env()
     const d = await composer.compose(ref)
     // bozza cifrata a riposo
@@ -49,14 +49,16 @@ describe('Fase 3 con la persistenza della Fase 2', () => {
     expect(v.plaqueIndex).toBe(18)
     expect(v.notesHistory?.[0]).toMatchObject({ text: 'Testo di prima.', reason: 'prima-dell-approvazione' })
     expect(JSON.stringify(v)).not.toContain(PERSONAL)
-    // la visita va in coda per la sincronizzazione (cifrata), le bozze mai
+    // la visita va in coda per la sincronizzazione (cifrata), le tabelle di lavoro delle bozze mai: solo la loro copia cifrata
     const outbox = await store.db.outbox.toArray()
     expect(outbox.some((e) => e.tbl === 'visits' && e.id === ref.visitId)).toBe(true)
-    expect(outbox.some((e) => e.tbl.startsWith('chair'))).toBe(false)
-    // backup: la visita sì, bozze e sedute no
+    expect(outbox.filter((e) => e.tbl.startsWith('chair')).map((e) => [e.tbl, e.id])).toEqual([['chairNotes', ref.visitId]])
+    // backup: la visita e la copia cifrata sì, bozze e sedute di lavoro no
     const file = await store.backup.exportAll()
     const tables = await decryptJson<Record<string, unknown[]>>(store.vault.key(), file.data, aad('backup', file.exportedAt))
     expect(Object.keys(tables)).not.toContain('chairDrafts')
+    expect(Object.keys(tables)).not.toContain('chairSessions')
+    expect(JSON.stringify(tables)).not.toMatch(/Sensibilit|MARCATORE|scovolino/)
     expect(tables.visits).toHaveLength(1) // la visita (righe cifrate) con la nota approvata, già verificata sopra
     // ricarica: stessa bozza approvata, stessi output, stato approvata
     const store2 = await reload(store, dbName)

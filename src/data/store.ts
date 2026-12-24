@@ -229,7 +229,7 @@ export interface DataStore {
     isEmpty(): Promise<boolean>
   }
   /**
-   * In poltrona v2, Fase 2: archivio SOLO LOCALE e cifrato delle sedute e delle bozze (contenuto opaco).
+   * In poltrona v2, Fase 2: archivio locale e cifrato delle sedute e delle bozze, con la loro copia per backup e sync.
    * La UI non lo usa direttamente: passa da `createChairPersistence(store)` (src/domain/chair/persistence.ts).
    */
   chairLocal: ChairLocalStore

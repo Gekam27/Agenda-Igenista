@@ -70,7 +70,7 @@ describe('aggiornamento del database', () => {
     const p = await store.patients.save({ firstName: 'Giulia', lastName: 'Bianchi', studioIds: [] })
     await store.visits.save({ patientId: p.id, date: '2026-06-12', notes: 'tasche 4 mm' })
     const V7 = Object.fromEntries(
-      store.db.tables.filter((t) => t.name !== 'chairSessions' && t.name !== 'chairDrafts').map((t) => [
+      store.db.tables.filter((t) => !t.name.startsWith('chair')).map((t) => [
         t.name,
         [t.schema.primKey.src, ...t.schema.indexes.map((i) => i.src)].join(', '),
       ]),
@@ -85,7 +85,7 @@ describe('aggiornamento del database', () => {
     old.close()
     const next = createDexieStore({ dbName: name, fastKdfForTests: true })
     await next.vault.unlock(passphrase)
-    expect(next.db.verno).toBe(9)
+    expect(next.db.verno).toBe(10)
     expect((await next.visits.byPatient(p.id))[0].notes).toBe('tasche 4 mm')
     expect(await next.chairLocal.count()).toEqual({ sessions: 0, drafts: 0 })
     await next.chairLocal.putSession({ visitId: 'v', patientId: p.id, status: 'attiva', createdAt: 1, updatedAt: 1, data: { x: 1 } })

@@ -6,8 +6,8 @@ La schermata è `src/pages/Chair.tsx` con i pezzi in `src/pages/chair/`. Il dise
 ## Che cosa cambia per chi la usa
 
 - **Gli appunti non sono più la cartella.** Prima la nota si scriveva da sola in `Visit.notes`. Ora gli appunti vivono
-  cifrati solo su questo dispositivo e in cartella entra la nota quando si tocca "Approvo la nota". Finché non è
-  approvata, la nota non è nel cloud né nei backup. L'uscita e la ripresa lo dicono.
+  cifrati a parte e in cartella entra la nota quando si tocca "Approvo la nota". Backup e sincronizzazione ne
+  portano una copia cifrata, separata dalla cartella (`BOZZE-PROTETTE.md`). L'uscita e la ripresa lo dicono.
 - Il sondaggio parodontale completo continua a salvarsi da solo nella visita, come prima.
 - Placca, sanguinamento, richiamo e "prossima volta" si scrivono in cartella solo se confermati in revisione.
 - "Fine seduta, rivedo la nota dopo" segna l'appuntamento come fatto e tiene la seduta in pausa.

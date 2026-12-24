@@ -1,7 +1,8 @@
 // @vitest-environment node
 /**
- * In poltrona v2, Fase 2: la sincronizzazione non vede MAI le sedute e le bozze (tabelle solo locali), anche con
- * conflitti, ripristini, risurrezioni e cancellazioni arrivate da un altro telefono. Dati inventati, cloud in memoria.
+ * In poltrona v2, Fase 2: la sincronizzazione non vede MAI le tabelle di lavoro di sedute e bozze (solo locali), anche
+ * con conflitti, ripristini, risurrezioni e cancellazioni arrivate da un altro telefono. Viaggia solo la loro copia
+ * cifrata (chairNotes, vedi chair-notes.test.ts). Dati inventati, cloud in memoria.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LOCAL_ONLY_TABLES, SYNC_TABLES, createDexieStore, type AgendaStore } from '../data/dexieStore'
@@ -26,8 +27,9 @@ async function syncAll(cloud: FakeCloud, devs: Dev[], rounds = 2) {
 }
 afterEach(() => vi.restoreAllMocks())
 const VISIT = { date: '2026-12-19', studioId: 's', treatmentTypeId: 't' }
-const chairInCloud = (cloud: FakeCloud) => [...cloud.records.values()].filter((r) => r.tbl.startsWith('chair'))
-const chairInOutbox = async (s: AgendaStore) => (await s.db.outbox.toArray()).filter((e) => e.tbl.startsWith('chair'))
+const isWork = (t: string) => (LOCAL_ONLY_TABLES as readonly string[]).includes(t)
+const chairInCloud = (cloud: FakeCloud) => [...cloud.records.values()].filter((r) => isWork(r.tbl))
+const chairInOutbox = async (s: AgendaStore) => (await s.db.outbox.toArray()).filter((e) => isWork(e.tbl))
 
 async function setup() {
   const { store, passphrase } = await freshStore()
@@ -37,6 +39,7 @@ async function setup() {
   const q = await store.patients.save({ firstName: 'Ugo', lastName: 'Prova', studioIds: [] })
   const cp = await openChairPersistence(store)
   for (const pt of [p, q]) {
+    await store.visits.save({ ...VISIT, id: `v-${pt.firstName}`, patientId: pt.id, notes: '' } as never)
     const ref = { visitId: `v-${pt.firstName}`, patientId: pt.id }
     await cp.manager.start(ref.visitId, ref.patientId)
     await cp.manager.segments.add(ref, { text: `MARCATORE-SEDUTA ${pt.firstName}`, source: 'tastiera' })
@@ -54,13 +57,13 @@ describe('Fase 2: la sincronizzazione non tocca le sedute', () => {
     for (const t of LOCAL_ONLY_TABLES) expect(SYNC_TABLES).not.toContain(t)
   })
 
-  it('collegamento, invio di tutto (enqueueAll) e sincronizzazione: niente sedute nel cloud né in coda; il secondo telefono non le riceve', async () => {
+  it('collegamento, invio di tutto (enqueueAll) e sincronizzazione: le tabelle di lavoro né nel cloud né in coda; il secondo telefono riceve gli appunti dalla copia', async () => {
     const { cloud, a, b } = await setup()
     expect(chairInCloud(cloud)).toEqual([])
     expect(await chairInOutbox(a.store)).toEqual([])
     // Nemmeno dentro i payload (il cloud vede tutto cifrato, ma si controlla anche che non ci sia la riga).
     expect(cloud.records.size).toBeGreaterThan(0)
-    expect(await b.store.chairLocal.count()).toEqual({ sessions: 0, drafts: 0 })
+    expect(await b.store.chairLocal.count()).toEqual({ sessions: 2, drafts: 2 })
     expect(await a.store.chairLocal.count()).toEqual({ sessions: 2, drafts: 2 })
     // Modifiche alle sedute dopo il collegamento: ancora niente in coda.
     const cp = await openChairPersistence(a.store)
@@ -70,7 +73,7 @@ describe('Fase 2: la sincronizzazione non tocca le sedute', () => {
     await syncAll(cloud, [a, b])
     expect(chairInCloud(cloud)).toEqual([])
     expect(await chairInOutbox(a.store)).toEqual([])
-    expect(await b.store.chairLocal.count()).toEqual({ sessions: 0, drafts: 0 })
+    expect(joinedText((await (await openChairPersistence(b.store)).manager.get(s.visitId))!)).toContain('dopo il collegamento')
   })
 
   it('un record "chairSessions" nel cloud (scritto da altri) non entra mai nella tabella locale', async () => {
@@ -116,7 +119,7 @@ describe('Fase 2: la sincronizzazione non tocca le sedute', () => {
     expect(chairInCloud(cloud)).toEqual([])
   })
 
-  it('risurrezione (P2, QA23): A cancella il paziente, B aggiunge una visita: la seduta di B sulla visita conosciuta resta finché B non conferma', async () => {
+  it('risurrezione (P2, QA23): A cancella il paziente, B aggiunge appunti e una visita: gli appunti di B restano, con la loro visita, finché B non conferma', async () => {
     const { cloud, a, b, p } = await setup()
     const v = await a.store.visits.save({ ...VISIT, patientId: p.id, notes: '' } as never)
     await syncAll(cloud, [a, b])
@@ -128,9 +131,10 @@ describe('Fase 2: la sincronizzazione non tocca le sedute', () => {
     await b.store.visits.save({ ...VISIT, patientId: p.id, notes: 'nuova su B', date: '2026-12-23' } as never)
     await syncAll(cloud, [a, b])
     expect(await b.store.patients.get(p.id)).toBeTruthy()
-    expect(await b.store.visits.get(v.id)).toBeUndefined() // visita conosciuta: cancellata anche su B
+    expect(await b.store.visits.get(v.id)).toBeTruthy() // torna con gli appunti che A non conosceva
+    expect(await b.store.visits.get(`v-${p.firstName}`)).toBeUndefined() // visita e appunti conosciuti: cancellati anche su B
     expect(joinedText((await cpB.manager.get(ref.visitId))!)).toBe('Seduta su B')
-    expect(await a.store.db.chairSessions.where('patientId').equals(p.id).count()).toBe(0)
+    expect(joinedText((await (await openChairPersistence(a.store)).manager.get(ref.visitId))!)).toBe('Seduta su B')
     // B conferma la cancellazione del paziente: la seduta se ne va con lui.
     const [c] = (await b.store.conflicts.list()).filter((x) => x.tbl === 'patients')
     await b.store.conflicts.resolve(c.id, 'apply-lost')
@@ -138,19 +142,20 @@ describe('Fase 2: la sincronizzazione non tocca le sedute', () => {
     expect(chairInCloud(cloud)).toEqual([])
   })
 
-  it('risurrezione (P2): il paziente torna perché qui c’erano dati nuovi, la seduta resta', async () => {
+  it('risurrezione (P2): il paziente torna perché qui c’erano dati nuovi, la seduta con appunti nuovi resta', async () => {
     const { cloud, a, b, p, cp } = await setup()
     await b.store.patients.remove(p.id)
     await a.store.visits.save({ ...VISIT, patientId: p.id, notes: 'nuova' } as never)
+    await cp.manager.segments.add({ visitId: `v-${p.firstName}`, patientId: p.id }, { text: 'scritto dopo', source: 'tastiera' })
     await syncAll(cloud, [b, a, b])
     expect(await a.store.patients.get(p.id)).toBeTruthy()
     const cp2 = await openChairPersistence(a.store)
-    expect(joinedText((await cp2.manager.get(`v-${p.firstName}`))!)).toBe(`MARCATORE-SEDUTA ${p.firstName}`)
+    expect(joinedText((await cp2.manager.get(`v-${p.firstName}`))!)).toBe(`MARCATORE-SEDUTA ${p.firstName}\nscritto dopo`)
     expect(await cp.manager.get(`v-${p.firstName}`)).toBeDefined()
     expect(chairInCloud(cloud)).toEqual([])
   })
 
-  it('modifiche parallele (conflitto) sul paziente: le sedute non cambiano e non viaggiano', async () => {
+  it('modifiche parallele (conflitto) sul paziente: le sedute non cambiano', async () => {
     const { cloud, a, b, p } = await setup()
     const before = await a.store.db.chairSessions.toArray()
     await a.store.patients.save({ ...(await a.store.patients.get(p.id))!, phone: '111' })
@@ -166,7 +171,7 @@ describe('Fase 2: la sincronizzazione non tocca le sedute', () => {
     const backup = JSON.parse(JSON.stringify(await a.store.backup.exportAll()))
     await a.store.backup.importAll(backup, { passphrase })
     expect((await a.store.db.chairSessions.toArray()).length).toBe(2)
-    expect((await a.store.db.recoveryRows.toArray()).some((r) => r.tbl.startsWith('chair'))).toBe(false)
+    expect((await a.store.db.recoveryRows.toArray()).some((r) => isWork(r.tbl))).toBe(false)
     await a.engine.resolveRestore(cloud.remote(), 'cloud')
     const cp = await openChairPersistence(a.store)
     expect((await cp.manager.list()).map((s) => s.patientId).sort()).toEqual([p.id, q.id].sort())

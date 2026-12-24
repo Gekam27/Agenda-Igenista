@@ -17,7 +17,7 @@ const TITLE: Record<Tab, string> = {
 }
 const ABOUT: Record<Tab, string> = {
   Studio: 'È la nota approvata, la stessa che trovi in cartella.',
-  Personale: 'Solo per te, su questo dispositivo. Non si copia e non si condivide.',
+  Personale: 'Solo per te. Non si copia e non si condivide.',
   Paziente: 'Solo indicazioni domiciliari e richiamo, con il testo che hai approvato.',
   Richiamo: 'Solo indicazioni esplicite. Nessuna prenotazione automatica.',
 }

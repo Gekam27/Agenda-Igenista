@@ -214,6 +214,13 @@ export function conflictText(c: Pick<ConflictView, 'kind' | 'tbl' | 'unsentEdit'
       apply: 'Conferma la cancellazione',
       confirm: 'Il paziente e tutti i suoi dati, compresi quelli nuovi, saranno cancellati per sempre su tutti i dispositivi. Continuare?',
     }
+  if (c.tbl === 'visits')
+    return {
+      what: 'Questa visita è stata cancellata su un dispositivo, ma su un altro era stata modificata o aveva appunti di In poltrona non ancora arrivati: per questo è ancora qui.',
+      keep: 'Tieni la visita',
+      apply: 'Conferma la cancellazione',
+      confirm: 'La visita e i suoi appunti di In poltrona saranno cancellati su tutti i dispositivi. Continuare?',
+    }
   return {
     what: 'È stato cancellato in un posto e modificato in un altro. Ora vale la versione modificata.',
     keep: 'Tieni la versione attuale',

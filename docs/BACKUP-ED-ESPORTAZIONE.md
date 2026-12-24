@@ -14,11 +14,13 @@ Verifica del 23 dicembre 2026. Il ripristino annullabile è descritto in `RIPRIS
 | Esportazione anonima per l'AI | `#/esporta-ai` | completa |
 | Lettura del backup dal PC | `mcp/` | completa, file fino a 200 MB |
 
-Fuori dal backup per scelta: sedute e bozze di In poltrona, copie di recupero, passkey, coda e stato della sincronizzazione.
+Gli appunti di In poltrona non approvati ci sono, con la bozza corrente (`in-poltrona/BOZZE-PROTETTE.md`).
+Fuori dal backup per scelta: copie di recupero, passkey, coda e stato della sincronizzazione.
 
 ## Regole
 
-- **Formato invariato** (`version: 1`): i backup vecchi si aprono con l'app nuova e viceversa. `exportFile` e
+- **Formato invariato** (`version: 1`): i backup vecchi si aprono con l'app nuova e viceversa,
+  tranne quelli con tabelle che l'app vecchia non conosce (`worked`, `chairNotes`): chiede di aggiornarsi. `exportFile` e
   `readBackup` lavorano a pezzi, perché con centinaia di MB di foto la versione precedente esauriva la memoria.
   Usare sempre `exportFile()` e passare a `importAll` il file scelto, non `JSON.parse(await file.text())`.
 - **Ultimo backup** (`markExported`) solo dopo la consegna del file. Annullare la condivisione non spegne il promemoria.

@@ -110,10 +110,12 @@ describe('Fase 2 · cancellazione del paziente', () => {
     await eb.adoptRemoteVault(cloud.remote())
     await bStore.vault.unlock(PASSPHRASE)
     await eb.sync(cloud.remote())
-    // A apre la seduta; B cancella il paziente.
+    // A apre la seduta e B la riceve; poi B cancella il paziente.
     await a.m.start(ref)
     await a.m.add(ref, { text: 'Seduta su A' })
     await draftFor(a, ref)
+    await ea.sync(cloud.remote())
+    await eb.sync(cloud.remote())
     await bStore.patients.remove(ref.patientId)
     await eb.sync(cloud.remote())
     await ea.sync(cloud.remote())
@@ -153,7 +155,7 @@ describe('Fase 2 · cancellazione della visita e "cancella tutto"', () => {
     for (const t of CHAIR_TABLES) expect(await env.store.db.table(t).count(), t).toBe(0)
   })
 
-  it('wipe automatico con istantanea (adopt): sedute cancellate, MAI nell\'istantanea; annulla non le riporta', async () => {
+  it('wipe automatico con istantanea (adopt): tabelle di lavoro MAI nell\'istantanea; annulla le riporta dalla loro copia', async () => {
     const env = await openEnv(qa)
     const { ref } = await seedRef(env.store)
     await env.m.start(ref)
@@ -168,7 +170,9 @@ describe('Fase 2 · cancellazione della visita e "cancella tutto"', () => {
     await env.store.backup.undoRestore(snap.id)
     await env.store.vault.unlock(PASSPHRASE)
     expect(await env.store.patients.get(ref.patientId)).toBeTruthy() // i dati sincronizzabili tornano
-    for (const t of CHAIR_TABLES) expect(await env.store.db.table(t).count(), `${t} dopo annulla`).toBe(0) // le bozze locali no (documentato)
+    const env2 = await env.reload()
+    expect(live(await env2.m.get(ref.visitId)).map((s) => s.text)).toEqual(['kvwipeadopt'])
+    expect(await env2.store.db.table('chairDrafts').count()).toBe(1)
   })
 })
 

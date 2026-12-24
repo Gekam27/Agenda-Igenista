@@ -44,6 +44,7 @@ import {
   deleteVisitChairIn,
   reconcileChairIn,
   type ChairDraftRow,
+  type ChairNoteRow,
   type ChairSessionRow,
 } from './chairLocal'
 
@@ -172,6 +173,7 @@ export interface OutboxEntry {
   /**
    * Solo per la lapide di un paziente: i dati suoi che questo telefono conosceva e ha
    * cancellato con lui, come "tabella:id:versione" (viaggia cifrato con la lapide, vedi P2).
+   * Anche per la lapide di una visita: la copia dei suoi appunti non approvati (chairNotes), se c'era.
    */
   children?: string[]
   /**
@@ -187,7 +189,9 @@ export interface OutboxEntry {
 const CHILD_ANC = 16
 /** OutboxEntry.sent di una riga che può essere già nel cloud, senza sapere in quale versione. */
 export const SENT_UNKNOWN = '*'
-export const PATIENT_CHILD_TABLES = ['appointments', 'visits', 'photos', 'consents', 'shares', 'aiNotes'] as const
+/** Nell'elenco dei dati conosciuti: chi ha cancellato il paziente vede anche gli appunti In poltrona (app dalla v10). */
+export const KNOWS_NOTES = 'chairNotes:*:'
+export const PATIENT_CHILD_TABLES = ['appointments', 'visits', 'photos', 'consents', 'shares', 'aiNotes', 'chairNotes'] as const
 
 /** Stato della sincronizzazione su questo telefono (id fisso 'sync'). */
 export interface SyncMetaRow {
@@ -220,6 +224,7 @@ export class AgendaDB extends Dexie {
   recoveryRows!: Table<{ n?: number; snap: string; tbl: string; row: unknown }, number>
   chairSessions!: Table<ChairSessionRow, string>
   chairDrafts!: Table<ChairDraftRow, string>
+  chairNotes!: Table<ChairNoteRow, string>
 
   constructor(name: string) {
     super(name)
@@ -272,6 +277,11 @@ export class AgendaDB extends Dexie {
     this.version(9)
       .stores({ worked: 'id, date' })
       .upgrade((tx) => forgetUnknownDeletions(tx, 'worked'))
+    // v10: copia cifrata degli appunti In poltrona non approvati, una per seduta (vedi domain/chair/copy.ts):
+    // sincronizzata e nei backup. Le sedute già presenti ricevono la loro al primo riallineamento.
+    this.version(10)
+      .stores({ chairNotes: 'id, [patientId+date]' })
+      .upgrade((tx) => forgetUnknownDeletions(tx, 'chairNotes'))
   }
 }
 
@@ -307,10 +317,10 @@ export const SNAPSHOT_DAYS = 30
 /**
  * Tabelle cifrate SOLO LOCALI (In poltrona, Fase 2): mai nella coda della sincronizzazione (non sono in
  * SYNC_TABLES), mai nei backup (non sono in ENCRYPTED_TABLES; un backup che le contiene le ignora), mai nelle
- * istantanee (SNAPSHOT_EXCLUDED). Un annullamento di ripristino NON le riporta indietro.
+ * istantanee (SNAPSHOT_EXCLUDED). Al loro posto viaggia la copia `chairNotes`, che è una tabella come le altre.
  */
 export const LOCAL_ONLY_TABLES = ['chairSessions', 'chairDrafts'] as const
-/** Tabelle che non entrano in un'istantanea (le istantanee stesse e le sedute In poltrona, solo locali). */
+/** Tabelle che non entrano in un'istantanea (le istantanee stesse e le tabelle di lavoro di In poltrona). */
 const SNAPSHOT_EXCLUDED: readonly string[] = ['recovery', 'recoveryRows', ...LOCAL_ONLY_TABLES]
 
 /** Errori di spazio pieno durante una transazione (nessun dato è cambiato): InsufficientSpaceError. */
@@ -355,6 +365,7 @@ const PLAIN: Record<string, readonly string[]> = {
   deadlines: ['due'],
   docs: ['date'],
   conflicts: ['tbl', 'recordId', 'status', 'file', 'patientId'],
+  chairNotes: ['patientId', 'date'],
   worked: ['date', 'studioId', 'treatmentTypeId', 'durationMin', 'status'],
 }
 
@@ -526,6 +537,25 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   /** Come lineIn, per la riga nuova (con updatedAt `at`): vedi Row.verAt. */
   async function rowLine(tbl: string, id: string, at: string, prev?: Lineage, extra: string[] = []) {
     return { ...(await lineIn(tbl, id, prev, extra)), verAt: at }
+  }
+  /** Una versione e le sue precedenti più recenti, come le elenca una lapide (vedi OutboxEntry.children). */
+  const childEntry = (t: string, id: string, l: Lineage) => `${t}:${id}:${[l.ver ?? '', ...(l.anc ?? []).slice(0, CHILD_ANC)].join('|')}`
+  /**
+   * Gli appunti non approvati che si conoscono di una visita che si sta cancellando (anche se già scartati). Chi
+   * riceve la lapide e ne ha altri, scritti senza vederla, non li perde. Prima di cancellare la copia.
+   */
+  async function knownNotes(visitId: string): Promise<string[]> {
+    const row = await db.chairNotes.get(visitId)
+    const gone = row ? undefined : ((await db.outbox.get(['chairNotes', visitId])) ?? (await db.graves.get(['chairNotes', visitId])))
+    const l = row ? trustedLineage(row) : gone
+    return l ? [childEntry('chairNotes', visitId, l)] : []
+  }
+  /** Dentro la transazione che cancella la seduta (con chairNotes, outbox e graves). */
+  async function dropCopy(visitId: string) {
+    const prev = await db.chairNotes.get(visitId)
+    if (!prev) return
+    await db.chairNotes.delete(visitId)
+    await track('chairNotes', visitId, nextStamp(prev.updatedAt), await lineIn('chairNotes', visitId, trustedLineage(prev)))
   }
   async function removeIn(table: 'appointments' | 'visits' | 'photos' | 'payments' | 'ecm' | 'deadlines' | 'docs', id: string) {
     const guard = writeGuard()
@@ -876,6 +906,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
 
   async function removeAny(tbl: string, id: string) {
     if (tbl === 'patients') return store.patients.remove(id)
+    // Con la visita se ne vanno anche i suoi appunti In poltrona.
+    if (tbl === 'visits') return store.visits.remove(id)
     const guard = writeGuard()
     const leavingPatients = tbl === 'appointments' ? await leavingConflicts((await db.appointments.get(id))?.patientId) : []
     await db.transaction('rw', [...new Set<Table>([db.table(tbl), db.outbox, db.worked, db.graves, db.conflicts, db.vault])], async () => {
@@ -1124,6 +1156,9 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
    * in più copie (con un anno di foto il telefono chiuderebbe l'app a metà).
    */
   async function sealBackup() {
+    // Gli appunti In poltrona di adesso entrano nel backup con la loro copia.
+    // Se non ci riescono (spazio pieno) il backup si fa lo stesso, con la loro ultima copia.
+    await chairLocal.reconcile().catch(() => 0)
     const key = vault.key()
     const guard = writeGuard()
     const exportedAt = nowIso()
@@ -1199,7 +1234,15 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
   // Installazioni già in uso: la chiave copiata nelle istantanee si toglie alla prima apertura del database.
   db.on('ready', () => scrubSnapshotKeysIn().catch(() => {}))
 
-  const chairLocal = createChairLocal({ db, vault, dbName })
+  const chairLocal = createChairLocal({
+    db,
+    vault,
+    dbName,
+    track: (id, at) => track('chairNotes', id, at),
+    line: (id, at, prev) => rowLine('chairNotes', id, at, prev),
+    floor: (id, cur) => lastKnownAt('chairNotes', id, cur),
+    dropCopy,
+  })
 
   const store: AgendaStore = {
     db,
@@ -1251,7 +1294,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       save: (d) => saveIn<Patient>('patients', d),
       async remove(id, known) {
         const guard = writeGuard()
-        const range = (t: Table<Row, string> | Table<PhotoRow, string>) =>
+        const range = (t: Table<Row, string> | Table<PhotoRow, string> | Table<ChairNoteRow, string>) =>
           t.where('[patientId+date]').between([id, MIN], [id, MAX], true, true)
         const tables = PATIENT_CHILD_TABLES
         let chairGone: string[] = []
@@ -1274,19 +1317,19 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
             // di ripristino non lo riporta indietro (GDPR, cancellazione confermata).
             await purgePatientFromSnapshots(id)
             const gone: [string, string][] = [['patients', id]]
-            const children: string[] = []
+            const children: string[] = [KNOWS_NOTES]
             for (const t of tables) {
               // Ogni cancellazione va in coda, così sparisce anche dagli altri telefoni.
               const rows = (await range(db[t]).toArray()) as Row[]
               // Prima di cancellarle: ciò che serve ai compensi resta, senza il paziente.
               if (t === 'appointments') await keepWorkedIn([...rows, ...lostVersions])
               for (const row of rows) {
-                await track(t, row.id, nextStamp(row.updatedAt), await lineIn(t, row.id, row))
+                const lin = await lineIn(t, row.id, row)
+                await track(t, row.id, nextStamp(row.updatedAt), t === 'visits' ? { ...lin, children: await knownNotes(row.id) } : lin)
                 gone.push([t, row.id])
                 // Versione attuale e le precedenti più recenti: un telefono rimasto indietro
                 // su questo dato lo conosce comunque (non è un dato nuovo).
-                const tl = trustedLineage(row)
-                children.push(`${t}:${row.id}:${[tl.ver ?? '', ...(row.anc ?? []).slice(0, CHILD_ANC)].join('|')}`)
+                children.push(childEntry(t, row.id, { ver: trustedLineage(row).ver, anc: row.anc }))
               }
               await range(db[t]).delete()
             }
@@ -1416,11 +1459,12 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       async remove(id) {
         // Come removeIn, più la seduta In poltrona e le bozze della visita (Fase 2), nella stessa transazione.
         const guard = writeGuard()
-        await db.transaction('rw', db.visits, db.outbox, db.chairSessions, db.chairDrafts, db.vault, async () => {
+        await db.transaction('rw', [db.visits, db.outbox, db.chairSessions, db.chairDrafts, db.chairNotes, db.graves, db.vault], async () => {
           await guard()
           const prev = await db.visits.get(id)
           await db.visits.delete(id)
-          await track('visits', id, nextStamp(prev?.updatedAt), prev ? await lineIn('visits', id, prev) : undefined)
+          await track('visits', id, nextStamp(prev?.updatedAt), prev ? { ...(await lineIn('visits', id, prev)), children: await knownNotes(id) } : undefined)
+          await dropCopy(id)
           await deleteVisitChairIn(db, id)
         })
         chairLocal.emitDeleted({ visitIds: [id] })
@@ -1705,8 +1749,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         else await temp.recover(secret.recoveryKey, secret.newPassphrase)
         const tables = await openBackup(temp.key(), backup)
         temp.lock()
-        // Le sedute In poltrona non entrano mai in un backup: se un file le contiene (manomesso o di un'app
-        // diversa) si ignorano, senza scriverle.
+        // Le tabelle di lavoro di In poltrona non entrano mai in un backup (c'è la loro copia, chairNotes): se un file
+        // le contiene (manomesso o di un'app diversa) si ignorano, senza scriverle.
         for (const t of LOCAL_ONLY_TABLES) delete tables[t]
         // Un backup fatto da una versione più nuova può avere tabelle che questa non
         // conosce: ripristinarlo le perderebbe in silenzio. Meglio fermarsi.
@@ -1762,11 +1806,15 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
         vault.lock()
         if ('passphrase' in secret) await vault.unlock(secret.passphrase)
         else await vault.unlock(secret.newPassphrase)
+        // Gli appunti del backup tornano sedute; quelli rimasti qui e più nuovi entrano nella copia.
+        await chairLocal.reconcile().catch(() => 0)
         changed()
       },
 
       async wipe(o) {
         const auto = !!o?.snapshot || !!o?.keepSnapshots
+        // L'istantanea contiene la copia degli appunti In poltrona: prima la si mette pari (ad app bloccata resta com'è).
+        if (o?.snapshot) await chairLocal.reconcile().catch(() => 0)
         const protect = !!o?.snapshot && (await hasData())
         if (protect) await checkSnapshotSpace()
         await db
@@ -1780,8 +1828,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
               await Promise.all(snapshotTables().map((t) => t.clear()))
               await keepDeviceSettingsIn(settingsBefore)
               if (device?.requireUnlock) await db.table('vault').put({ id: 'device', requireUnlock: true })
-              // I dati locali vengono sostituiti (altra agenda): anche le sedute In poltrona, che non entrano
-              // nell'istantanea (un annullamento non le riporta).
+              // I dati locali vengono sostituiti (altra agenda): anche le sedute In poltrona. Un annullamento
+              // le riporta dalla loro copia, che è nell'istantanea.
               await Promise.all(LOCAL_ONLY_TABLES.map((t) => db.table(t).clear()))
             } else {
               // "Cancella tutto" chiesto dall'utente: anche le istantanee.

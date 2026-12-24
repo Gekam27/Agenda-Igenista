@@ -71,9 +71,9 @@ describe('vincoli della missione', () => {
     expect(sql.some((f) => f.includes('0014_protocollo_sincronizzazione'))).toBe(true)
   })
 
-  it('le tabelle sincronizzate sono quelle di prima (le tabelle della seduta non ci sono)', () => {
+  it('le tabelle sincronizzate: le tabelle di lavoro della seduta non ci sono, solo la loro copia cifrata', () => {
     expect([...SYNC_TABLES].sort()).toEqual(
-      ['studios', 'treatmentTypes', 'patients', 'appointments', 'visits', 'photos', 'shares', 'consents', 'aiNotes', 'payments', 'ecm', 'deadlines', 'docs', 'conflicts', 'worked'].sort(),
+      ['studios', 'treatmentTypes', 'patients', 'appointments', 'visits', 'photos', 'shares', 'consents', 'aiNotes', 'payments', 'ecm', 'deadlines', 'docs', 'conflicts', 'worked', 'chairNotes'].sort(),
     )
   })
 
@@ -93,7 +93,7 @@ describe('vincoli della missione', () => {
     const exportFiles = Object.entries({ ...app, ...mcp }).filter(
       ([f]) => /^\/(src\/domain\/(aiExport|brief|giornale|recap)|src\/share\/|mcp\/src\/)/.test(f) && !/\.test\./.test(f),
     )
-    for (const [f, src] of exportFiles) expect(/domain\/chair|chairSessions|chairDrafts|organize\//.test(src), f).toBe(false)
+    for (const [f, src] of exportFiles) expect(/domain\/chair|chairSessions|chairDrafts|chairNotes|organize\//.test(src), f).toBe(false)
   })
 
   it('la guardia di isolamento della Fase 1 resta verde con i file delle Fasi 2 e 3', () => {

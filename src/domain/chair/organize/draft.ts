@@ -81,7 +81,8 @@ export function composeDraft(
     }
     const changed = it.sources.some((s) => {
       const cur = live.get(s.segmentId)
-      return !cur || cur.version !== s.segmentVersion
+      // La visibilità può cambiare senza una nuova versione (due copie unite: nel dubbio personale).
+      return !cur || cur.version !== s.segmentVersion || (cur.visibility === 'personale' && it.section !== 'personali')
     })
     if (!changed) {
       kept.push(it)
@@ -282,6 +283,57 @@ function navigate(head: ChairDraft, content: ChairDraft, change: DraftChange, ct
 /** La versione approvata: stesso contenuto della corrente, nuova versione con stato 'approvata'. */
 export function markApproved(head: ChairDraft, ctx: Ctx): ChairDraft {
   const next: ChairDraft = { ...head, id: ctx.id, version: head.version + 1, parentId: head.id, change: 'approvata', status: 'approvata', createdAt: ctx.now }
+  delete next.redoId
+  return next
+}
+
+const OTHER_DEVICE = 'Scritta anche su un altro dispositivo: scegli quale tenere.'
+
+/**
+ * Due bozze della stessa seduta riviste su due dispositivi senza vedersi: `win` resta la bozza corrente e riceve ciò
+ * che l'igienista ha scritto a mano solo in `lose`. undefined = in `lose` non c'è niente di suo, basta `win`.
+ * Le voci scritte in entrambe in modo diverso restano tutte e due e vanno controllate prima di approvare. I campi
+ * confermati valgono solo se confermati in entrambe. Nessun ordine o ora di adesso: ogni dispositivo ottiene lo stesso.
+ */
+export function mergeParallelDrafts(win: ChairDraft, lose: ChairDraft): ChairDraft | undefined {
+  const sameInput = win.inputFingerprint === lose.inputFingerprint
+  // Appunti che almeno una delle due bozze sa "Solo personale": una voce scritta a mano su di loro lo diventa.
+  const secret = new Set([...win.items, ...lose.items].filter((x) => x.origin === 'regola' && x.section === 'personali').flatMap((x) => x.sources.map((s) => s.segmentId)))
+  const guard = (x: DraftItem): DraftItem => {
+    if (x.origin !== 'utente' || x.section === 'personali' || !x.sources.some((s) => secret.has(s.segmentId))) return x
+    const { proposedField: _p, ...rest } = x
+    return { ...rest, section: 'personali', visibility: 'personale' }
+  }
+  const items = win.items.map(guard)
+  let changed = items.some((x, i) => x !== win.items[i])
+  for (const raw of lose.items) {
+    if (raw.origin !== 'utente') continue
+    const it = guard(raw)
+    const i = items.findIndex((x) => x.id === it.id)
+    const cur = items[i]
+    if (cur && cur.text === it.text && cur.section === it.section && !!cur.excluded === !!it.excluded) continue
+    if (cur?.origin === 'regola' && sameInput) {
+      items[i] = it
+      changed = true
+      continue
+    }
+    if (it.excluded || items.some((x) => !x.excluded && x.section === it.section && x.text === it.text)) continue
+    const id = cur ? `${it.id}~${sha256Hex(it.text).slice(0, 12)}` : it.id
+    if (items.some((x) => x.id === id)) continue
+    const { proposedField: _p, display: _d, ...rest } = it
+    items.push({ ...rest, id, originalText: it.originalText ?? '', reviewed: false, flags: [{ kind: 'ambiguo', reason: OTHER_DEVICE }] })
+    changed = true
+  }
+  if (!changed) return undefined
+  const related = markRelations(items)
+  const next: ChairDraft = {
+    ...win,
+    change: 'ricomposta',
+    items: related,
+    warnings: draftWarnings(related),
+    confirmedFields: win.confirmedFields.filter((f) => lose.confirmedFields.includes(f)),
+    status: statusFor(related, true),
+  }
   delete next.redoId
   return next
 }
