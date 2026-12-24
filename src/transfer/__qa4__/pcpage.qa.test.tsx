@@ -44,6 +44,8 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+const realSetTimeout = globalThis.setTimeout.bind(globalThis)
+
 async function step(w: World, ms = 2_000) {
   w.clock.advance(ms)
   await act(async () => {
@@ -52,8 +54,10 @@ async function step(w: World, ms = 2_000) {
 }
 async function waitUntil(w: World, pred: () => boolean, max = 30) {
   for (let i = 0; i < max && !pred(); i++) {
+    // la cifratura (WebCrypto) finisce fuori dalle microtask: un giro vero del ciclo degli eventi (timer vero salvato
+    // prima di quelli finti) evita che, con la CI carica, il tempo finto corra avanti prima che la nota sia decifrata.
     await act(async () => {
-      await Promise.resolve()
+      await new Promise<void>((r) => realSetTimeout(r, 0))
     })
     await step(w, 1_000)
   }
