@@ -546,6 +546,8 @@ export interface WorkDoc extends BaseRecord {
 
 export interface WorkDocInput {
   id?: string
+  /** La versione da cui è partito il modulo: se intanto ne è arrivata un'altra, quella si conserva come conflitto. */
+  updatedAt?: ISODateTime
   title: string
   category: DocCategory
   date: ISODate

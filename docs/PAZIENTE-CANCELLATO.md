@@ -100,15 +100,12 @@ paziente" (`keep-current`, spiegare che tornano solo i dati nuovi).
 
 ## Rischi residui
 
-- **Ultima modifica di chi cancella (test S14, `it.fails`).** Se un telefono modifica un paziente e lo
-  cancella prima di sincronizzare, e un altro telefono lo fa risorgere per dati nuovi, il paziente
-  torna con i dati che quel telefono conosceva: la modifica mai inviata non c'è. La lapide non porta i
-  dati del paziente di proposito (resterebbero nel cloud dopo la cancellazione, GDPR). Resta il
-  conflitto "cancellato altrove", che chiede di confermare o tenere.
-  **Riesame del 23 dicembre 2026:** la condizione esiste ancora. La lapide resta nel cloud senza
-  scadenza, quindi metterci i dati del paziente vorrebbe dire conservarli dopo la cancellazione. Per
-  questo il test resta `it.fails`. Ora però la perdita è dichiarata: la lapide porta il solo codice
-  della versione (`unsent`) e il conflitto ha `unsentEdit: true` (test S14b, S14c). L'interfaccia deve mostrarlo.
+- **Ultima modifica di chi cancella (test S14b-S14e).** Un telefono modifica un paziente e lo cancella; un altro,
+  che quella modifica non l'ha mai ricevuta, lo fa risorgere per dati nuovi. Il paziente torna senza quella modifica.
+  **Decisione di Mario, 24 dicembre 2026:** la cancellazione è subito definitiva, non si conserva una copia né nel
+  cloud né sul dispositivo che ha cancellato. La perdita è sempre dichiarata in "Da rivedere" (`unsentEdit: true`),
+  sia se la modifica non era mai partita (`unsent` nella lapide) sia se era partita ma non era arrivata a chi fa
+  risorgere il paziente (la versione subito prima della lapide, che lì non si conosce). Prima il secondo caso era muto.
 - Le cancellazioni fatte da app senza P2 non portano l'elenco dei figli: nessuna resurrezione.
 
 ## Scheda tolta da un ripristino, dati rimasti (23 dicembre 2026)

@@ -29,8 +29,11 @@ Fuori dal backup per scelta: sedute e bozze di In poltrona, copie di recupero, p
   errori. Ripristini, annullamenti e collegamenti non li cambiano.
 - **Un ripristino o un annullamento non dimentica** due cose della stessa agenda: i link della scheda ancora apribili
   (`keepOpenLinksIn`), altrimenti non si potrebbero più revocare, e le eliminazioni di pazienti non ancora inviate,
-  altrimenti il paziente resterebbe nel cloud e sugli altri dispositivi. Resta scoperto il link di un paziente che
-  nel backup non c'è: scade da solo, al massimo dopo 30 giorni.
+  altrimenti il paziente resterebbe nel cloud e sugli altri dispositivi. Il link di un paziente che nel
+  backup non c'è non torna nel registro, ma si revoca da «Privacy e GDPR» (`src/pages/OpenLinks.tsx`): l'elenco dei
+  link aperti arriva dal server, meno quelli che una scheda di questo dispositivo può già revocare. Il server non
+  conosce nomi, quindi si riconoscono da giorno e ora. Non si revocano da soli: un link sconosciuto può venire da un
+  altro dispositivo non ancora sincronizzato. Serve l'accesso allo stesso account cloud.
 - **"Vince il backup" non tocca le tabelle che l'app non conosce** (scritte da una versione più nuova): si riscaricano
   dopo l'aggiornamento. Chi aggiunge una tabella chiama `forgetUnknownDeletions` nel suo upgrade Dexie.
 - **File rovinati:** si decifra e si controlla tutto prima di toccare i dati.

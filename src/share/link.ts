@@ -149,6 +149,33 @@ export async function linkStats(ids: string[]): Promise<Record<string, LinkStat>
   )
 }
 
+export interface ActiveLink {
+  id: string
+  createdAt: string
+  expiresAt: string
+  opened: number
+  maxOpens: number
+}
+
+/**
+ * I link di questo account che si possono ancora aprire, secondo il server: anche quelli spariti dal registro
+ * (ripristino di un backup, paziente cancellato senza rete). null = senza accesso al cloud non si può sapere.
+ */
+export async function activeLinks(): Promise<ActiveLink[] | null> {
+  if (!(await currentSession())) return null
+  const sb = await client()
+  const { data, error } = await sb
+    .from('shared_cards')
+    .select('id, created_at, expires_at, opened_count, max_opens')
+    .eq('revoked', false)
+    .gt('expires_at', new Date().toISOString())
+    .order('created_at', { ascending: false })
+  if (error) throw new Error('Non riesco a controllare i link ancora aperti: serve la rete.')
+  return (data ?? [])
+    .filter((r) => r.opened_count < r.max_opens)
+    .map((r) => ({ id: r.id, createdAt: r.created_at, expiresAt: r.expires_at, opened: r.opened_count, maxOpens: r.max_opens }))
+}
+
 export type OpenResult =
   | { status: 'ok'; card: SharedCard; left: number }
   /** Serve il PIN (wrong = il PIN mandato era sbagliato; left = tentativi rimasti). */

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgendaStore } from '../data/dexieStore'
+import { createDexieStore, type AgendaStore } from '../data/dexieStore'
 import type { Draft } from '../data/store'
 import type { Studio } from '../data/types'
 import { freshStore } from '../test/helpers'
@@ -344,5 +344,81 @@ describe('ECM, scadenze e documenti', () => {
     press('Salva')
     await waitFor(async () => expect((await store.deadlines.list())[0]).toMatchObject({ repeat: 'annuale' }))
     expect((await store.deadlines.list())[0].done).toBeFalsy()
+  })
+
+  describe('documento cambiato altrove con il modulo aperto', () => {
+    /** Lo stesso archivio visto da fuori (un'altra scheda, o la sincronizzazione). */
+    async function twin() {
+      const other = createDexieStore({ dbName: store.db.name, fastKdfForTests: true })
+      await other.vault.unlock('frase segreta di prova')
+      return other
+    }
+    const POLIZZA = { title: 'Polizza', category: 'assicurazione' as const, date: '2026-10-01' }
+    async function openDoc() {
+      const doc = await store.docs.save({ ...POLIZZA, file: pdf(), fileName: 'a.pdf' })
+      open('/lavoro/documenti')
+      fireEvent.click(await screen.findByRole('button', { name: /Polizza/ }))
+      await screen.findByLabelText('Nome')
+      return { doc, other: await twin() }
+    }
+    const saved = () => screen.findByText('Documento salvato')
+
+    it('lo stesso campo: vale quello salvato qui, l’altro resta da rivedere e si può riprendere', async () => {
+      const { doc, other } = await openDoc()
+      await other.docs.save({ ...POLIZZA, id: doc.id, title: 'Polizza altrove' })
+      type(screen.getByLabelText('Nome'), 'Polizza qui')
+      press('Salva')
+      await saved()
+      expect((await store.docs.get(doc.id))?.title).toBe('Polizza qui')
+      const [c] = await store.conflicts.list()
+      expect(c).toMatchObject({ tbl: 'docs', recordId: doc.id, kind: 'edit', hasFile: false, lost: { title: 'Polizza altrove' } })
+      await store.conflicts.resolve(c.id, 'apply-lost')
+      expect((await store.docs.get(doc.id))?.title).toBe('Polizza altrove')
+    })
+
+    it('campi diversi: si uniscono, senza niente da rivedere', async () => {
+      const { doc, other } = await openDoc()
+      await other.docs.save({ ...POLIZZA, id: doc.id, expires: '2027-10-01' })
+      type(screen.getByLabelText('Nome'), 'Polizza qui')
+      press('Salva')
+      await saved()
+      expect(await store.docs.get(doc.id)).toMatchObject({ title: 'Polizza qui', expires: '2027-10-01' })
+      expect(await store.conflicts.count()).toBe(0)
+    })
+
+    it('il file sostituito qui e altrove: quello di altrove resta da rivedere', async () => {
+      const { doc, other } = await openDoc()
+      await other.docs.save({ ...POLIZZA, id: doc.id, file: new File(['altrove'], 'b.pdf', { type: 'application/pdf' }), fileName: 'b.pdf' })
+      pickFile(screen.getByLabelText('Sostituisci il file'), pdf('c.pdf'))
+      press('Salva')
+      await saved()
+      expect((await store.docs.get(doc.id))?.fileName).toBe('c.pdf')
+      expect(await store.conflicts.list()).toMatchObject([{ tbl: 'docs', hasFile: true, lost: { fileName: 'b.pdf' } }])
+    })
+
+    it('file sostituito solo qui, titolo cambiato altrove: niente da rivedere', async () => {
+      const { doc, other } = await openDoc()
+      await other.docs.save({ ...POLIZZA, id: doc.id, title: 'Polizza altrove' })
+      pickFile(screen.getByLabelText('Sostituisci il file'), pdf('c.pdf'))
+      press('Salva')
+      await saved()
+      expect(await store.docs.get(doc.id)).toMatchObject({ title: 'Polizza altrove', fileName: 'c.pdf' })
+      expect(await store.conflicts.count()).toBe(0)
+    })
+  })
+
+  it('attestato sostituito altrove mentre il corso è aperto: resta da rivedere', async () => {
+    const doc = await store.docs.save({ title: 'Attestato', category: 'ecm', date: '2026-10-01', file: pdf(), fileName: 'a.pdf' })
+    await store.ecm.save({ title: 'Corso', date: '2026-10-01', credits: 10, kind: 'FAD', docId: doc.id })
+    open('/lavoro/ecm')
+    fireEvent.click(await screen.findByRole('button', { name: /Corso.*attestato/ }))
+    const other = createDexieStore({ dbName: store.db.name, fastKdfForTests: true })
+    await other.vault.unlock('frase segreta di prova')
+    await other.docs.save({ id: doc.id, title: 'Attestato', category: 'ecm', date: '2026-10-01', file: new File(['altrove'], 'b.pdf', { type: 'application/pdf' }), fileName: 'b.pdf' })
+    pickFile(await screen.findByLabelText(/Sostituisci/), pdf('c.pdf'))
+    press('Salva')
+    await screen.findByText('Corso salvato')
+    expect((await store.docs.get(doc.id))?.fileName).toBe('c.pdf')
+    expect(await store.conflicts.list()).toMatchObject([{ tbl: 'docs', hasFile: true, lost: { fileName: 'b.pdf' } }])
   })
 })

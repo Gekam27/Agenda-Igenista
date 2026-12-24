@@ -11,6 +11,7 @@ import type {
   Studio,
   StudioPay,
   WorkDoc,
+  WorkDocInput,
   WorkedSession,
 } from '../data/types'
 import { addDays, fromISODate, monthName, toMinutes, toISODate } from './dates'
@@ -527,6 +528,16 @@ function clash<T extends object>(start: Partial<T>, mine: T, now: T): boolean {
   return (Object.keys(mine) as (keyof T)[]).some(
     (k) => k !== 'updatedAt' && !sameJson(start[k], mine[k]) && !sameJson(start[k], now[k]) && !sameJson(mine[k], now[k]),
   )
+}
+
+/**
+ * mergeEdits per un documento. Anche il file è un campo: se è stato sostituito sia qui sia altrove vale quello di
+ * qui, e l'archivio conserva l'altro. Un file cambiato solo altrove resta (qui non se ne manda uno).
+ */
+export function mergeDoc(start: Partial<WorkDoc>, mine: WorkDocInput, now: WorkDoc | undefined, file?: Pick<WorkDocInput, 'file' | 'fileName' | 'thumb'>): WorkDocInput {
+  const { id, updatedAt, title, category, date, expires, notes } = mergeEdits<WorkDocInput>(start, mine, now)
+  const fileClash = !!file && !!now && (['fileName', 'size', 'mime'] as const).some((k) => start[k] !== now[k])
+  return { id, updatedAt: fileClash ? start.updatedAt : updatedAt, title, category, date, expires, notes, ...file }
 }
 
 /**

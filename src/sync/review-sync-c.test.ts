@@ -62,24 +62,9 @@ describe('review1 C', () => {
     expect(liveConf(cloud)).toHaveLength(0)
   })
 
-  // Limite noto, non corretto di proposito (vedi docs/PAZIENTE-CANCELLATO.md, "Rischi residui"):
-  // la lapide non porta i dati del paziente (GDPR), quindi l'ultima modifica mai inviata di chi
-  // cancella non può tornare con la resurrezione. Resta il conflitto "cancellato altrove".
-  it.fails('S14 A edits the patient then deletes it before syncing; B resurrects it (new visit): A\'s last edit is not silently lost', async () => {
-    const { cloud, a, others: [b], p } = await setup(2)
-    await tick()
-    await b.store.visits.save({ ...VISIT, patientId: p.id, notes: 'nuova B' } as never)
-    await tick()
-    await a.store.patients.save({ ...(await a.store.patients.get(p.id))!, phone: '333 nuovo' })
-    await tick()
-    await a.store.patients.remove(p.id)
-    await syncAll(cloud, [a, b])
-    const sa = await state(a.store), sb = await state(b.store)
-    expect(sb).toEqual(sa)
-    expect(sa.pats).toEqual(['Lia:333 nuovo'])
-  })
-
-  // S14, la parte che si può garantire: la perdita non è silenziosa e nel cloud non finisce nessun dato.
+  // S14: chi cancella un paziente aveva una modifica della scheda che chi lo fa tornare non ha mai visto. Quella
+  // modifica non torna: Mario ha scelto (24/12/2026) che la cancellazione sia subito definitiva, senza copie né nel
+  // cloud né sul dispositivo (docs/PAZIENTE-CANCELLATO.md). La perdita però si dice sempre.
   it('S14b il conflitto dice che chi ha cancellato aveva una modifica mai inviata', async () => {
     const { cloud, a, others: [b], p } = await setup(2)
     await b.store.visits.save({ ...VISIT, patientId: p.id, notes: 'nuova B' } as never)
@@ -102,5 +87,27 @@ describe('review1 C', () => {
     await syncAll(cloud, [a, b])
     expect((await b.store.conflicts.list()).map((c) => c.unsentEdit)).toEqual([undefined])
     expect((await b.store.patients.get(p.id))!.phone).toBe('333')
+  })
+
+  it('S14d lo dice anche se la modifica era stata inviata ma l altro dispositivo non l ha mai ricevuta', async () => {
+    const { cloud, a, others: [b], p } = await setup(2)
+    await a.store.patients.save({ ...(await a.store.patients.get(p.id))!, phone: '333' })
+    await sync(a, cloud)
+    await b.store.visits.save({ ...VISIT, patientId: p.id, notes: 'nuova B' } as never)
+    await a.store.patients.remove(p.id)
+    await syncAll(cloud, [a, b])
+    for (const d of [a, b]) expect((await d.store.conflicts.list()).map((c) => [c.kind, c.unsentEdit])).toEqual([['deleted-elsewhere', true]])
+  })
+
+  it('S14e chi fa tornare il paziente conosce già quella modifica e ne ha fatta una sua: niente segno', async () => {
+    const { cloud, a, others: [b], p } = await setup(2)
+    await a.store.patients.save({ ...(await a.store.patients.get(p.id))!, phone: '333' })
+    await syncAll(cloud, [a, b])
+    await b.store.patients.save({ ...(await b.store.patients.get(p.id))!, phone: '444' })
+    await b.store.visits.save({ ...VISIT, patientId: p.id, notes: 'nuova B' } as never)
+    await a.store.patients.remove(p.id)
+    await syncAll(cloud, [a, b])
+    expect((await b.store.conflicts.list()).filter((c) => c.unsentEdit)).toEqual([])
+    expect((await b.store.patients.get(p.id))!.phone).toBe('444')
   })
 })

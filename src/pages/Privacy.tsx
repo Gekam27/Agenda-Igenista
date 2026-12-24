@@ -10,6 +10,7 @@ import { sentShares } from '../share/consentLinks'
 import { PageHeader, useToast } from '../ui/Feedback'
 import { useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
+import { UnknownLinks } from './OpenLinks'
 
 /** Strumenti GDPR: registro condivisioni, consensi mancanti, schede da rivedere. */
 export function Privacy() {
@@ -71,6 +72,8 @@ export function Privacy() {
           <button className="btn btn-ghost small" onClick={() => setShowAll((x) => !x)}>{showAll ? 'Mostra meno' : `Mostra tutte le ${shares.length}`}</button>
         )}
       </section>
+
+      <UnknownLinks />
 
       <section className="box">
         <div className="row-between">

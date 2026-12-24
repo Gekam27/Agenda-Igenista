@@ -39,9 +39,10 @@ sostituito l'avesse visto e che nessuna seduta sia senza paziente. In CI girano 
 
 ## Limiti che restano
 
-- **S14**: vedi [PAZIENTE-CANCELLATO.md](PAZIENTE-CANCELLATO.md). La condizione esiste ancora; ora la perdita è dichiarata.
-- **Pagine che non passano `updatedAt`** (pagamenti, corsi ECM, scadenze, documenti in `Work.tsx`): per loro V1 vale
-  solo quando il modulo passa `updatedAt` del record caricato.
+- **S14**: vedi [PAZIENTE-CANCELLATO.md](PAZIENTE-CANCELLATO.md). Limite scelto (cancellazione subito definitiva): la perdita è sempre dichiarata.
+- **Moduli di Lavoro** (`Work.tsx`): passano `updatedAt` di partenza solo quando lo stesso campo è cambiato sia qui sia
+  altrove (`mergeEdits`); per i documenti anche quando è stato sostituito lo stesso file (`mergeDoc`), e la versione persa
+  si conserva con il suo file. Un file sostituito con un altro dello stesso nome, tipo e dimensione non si riconosce.
 - **Due moduli aperti nella stessa scheda** sullo stesso record: vince l'ultimo salvataggio, senza conflitto. Le versioni
   arrivate da altri dispositivi nel frattempo si conservano comunque (R-C).
 - **Scheda paziente oltre un milione di caratteri**: rifiutata dal cloud, ma le sue sedute partono lo stesso. Caso teorico.

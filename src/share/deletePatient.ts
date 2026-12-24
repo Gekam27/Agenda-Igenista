@@ -4,7 +4,7 @@ import { revokeShareLink } from './link'
 
 /**
  * Cancella un paziente revocando prima i link della sua scheda ancora attivi: con lui sparisce
- * anche il registro delle condivisioni, e dopo non ci sarebbe più modo di revocarli.
+ * anche il registro delle condivisioni, e dopo restano solo tra i link senza scheda (vedi pages/OpenLinks).
  * Se qualche link non si riesce a revocare (senza rete, accesso scaduto) decide l'utente.
  * Ritorna false se ha rinunciato: niente è stato cancellato, e il registro segna i link già revocati.
  */
@@ -32,7 +32,7 @@ export async function deletePatient(
     const until = left.map((s) => s.linkExpiresAt ?? '').sort().pop()
     const when = until ? ` fino al ${new Date(until).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })}` : ''
     const what = left.length === 1 ? 'Un link di questa scheda è ancora attivo' : `${left.length} link di questa scheda sono ancora attivi`
-    if (!ask(`${what}${when} e non riesco a revocarlo adesso (serve la rete e l'accesso al cloud). Se cancelli la scheda non potrai più farlo. Cancellare lo stesso?`)) {
+    if (!ask(`${what}${when} e non riesco a revocarlo adesso (serve la rete e l'accesso al cloud). Dopo la cancellazione lo ritrovi, senza il nome, in «Privacy e GDPR». Cancellare lo stesso?`)) {
       await noteRevoked()
       return false
     }
