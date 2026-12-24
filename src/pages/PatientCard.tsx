@@ -573,8 +573,8 @@ function ProfilePhoto({ patientId }: { patientId: string }) {
   const onFile = async (f?: File) => {
     if (!f || !patient) return
     try {
-      await assertPhotoAllowed(store, patientId, 'profilo')
       const { image, thumb } = await prepareImage(f)
+      await assertPhotoAllowed(store, patientId, 'profilo')
       const ph = await store.photos.add({ patientId, kind: 'profilo', date: today(), image, thumb })
       try {
         await savePatientEdit(store, { ...patient, profilePhotoId: ph.id }, patient)
@@ -645,8 +645,7 @@ function PhotoSection({
   const input = useRef<HTMLInputElement>(null)
   const [filter, setFilter] = useState('')
   const refused = usePhotosRefused(patientId)
-  const [picked, setKind] = useState<PhotoKind>('intraorale')
-  const kind = refused ? 'documento' : picked
+  const [kind, setKind] = useState<PhotoKind>('intraorale')
   const [pending, setPending] = useState<File[]>()
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState<Photo>()
@@ -655,19 +654,14 @@ function PhotoSection({
   const save = async () => {
     if (!pending?.length) return
     setBusy(true)
-    try {
-      await assertPhotoAllowed(store, patientId, kind)
-    } catch (e) {
-      toast(e instanceof Error ? e.message : 'Errore con la foto')
-      setBusy(false)
-      return
-    }
     // Una foto che non si legge non blocca le altre; da riprovare restano solo quelle non salvate (niente doppioni).
     const failed: File[] = []
     let reason = ''
     for (const f of pending) {
       try {
         const { image, thumb } = await prepareImage(f)
+        // A ogni foto: il no può arrivare a metà. Il tipo già scelto non diventa mai «documento» da solo.
+        await assertPhotoAllowed(store, patientId, kind)
         await store.photos.add({ patientId, kind, date: today(), image, thumb })
       } catch (e) {
         failed.push(f)
@@ -701,6 +695,7 @@ function PhotoSection({
         onChange={(e) => {
           const files = Array.from(e.target.files ?? [])
           e.target.value = ''
+          if (refused) setKind('documento')
           if (files.length) setPending(files)
         }}
       />
@@ -852,10 +847,10 @@ function PhotoViewer({ photo, onClose }: { photo: Photo; onClose: () => void }) 
               onClick={async () => {
                 try {
                   // Cambiare tipo aggirerebbe il no alle foto, in un verso e nell'altro. La didascalia si corregge sempre.
-                  const newKind = refused ? photo.kind : kind
-                  if (newKind !== photo.kind) await assertPhotoAllowed(store, photo.patientId, photo.kind, newKind)
-                  await store.photos.update({ ...photo, caption: caption.trim() || undefined, kind: newKind })
-                  toast('Foto aggiornata')
+                  let no: unknown
+                  if (kind !== photo.kind) await assertPhotoAllowed(store, photo.patientId, photo.kind, kind).catch((e) => (no = e))
+                  await store.photos.update({ ...photo, caption: caption.trim() || undefined, kind: no ? photo.kind : kind })
+                  toast(no ? 'Didascalia salvata. Il tipo non si può cambiare: il paziente non permette le foto.' : 'Foto aggiornata')
                 } catch (e) {
                   toast(e instanceof Error ? e.message : 'Foto non aggiornata')
                 }

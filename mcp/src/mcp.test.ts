@@ -87,7 +87,9 @@ describe('promemoria', () => {
     }
     const file = await store.backup.exportAll()
     const data = await decryptBackup(file, await unlockDek(file, { passphrase: PASS }, true))
-    expect(JSON.stringify(data)).not.toContain('data:firma')
+    for (const c of data.consents) expect(c).toMatchObject({ signature: '', text: '', signerName: '' })
+    const no = data.patients.find((p) => p.lastName === 'Provafalse')!
+    expect(new Views(data).patientCard(patientCode(no.id))).toContain('NON VUOLE PROMEMORIA')
     const lines = new Views(data).recalls().split('\n').filter((l) => l.startsWith('- P-'))
     expect(lines).toHaveLength(2)
     expect(lines.filter((l) => l.includes('NON VUOLE PROMEMORIA'))).toHaveLength(1)

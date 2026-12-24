@@ -23,7 +23,7 @@ const { ToastProvider } = await import('../ui/Feedback')
 const { freshStore } = await import('../test/helpers')
 const { addDays, today } = await import('../domain/dates')
 const { revocationDraft } = await import('../domain/informativa')
-const { exportWeek } = await import('../domain/aiExport')
+const { exportPatient, exportWeek } = await import('../domain/aiExport')
 
 const S = () => h.store as AgendaStore
 let pid: string
@@ -111,6 +111,59 @@ describe('aggiungere foto', () => {
     expect(await kinds()).toEqual([])
   })
 
+  it('il no arriva e la pagina lo sa, a radiografia già scelta: non diventa un documento da sola', async () => {
+    await sign()
+    show(`/pazienti/${pid}`)
+    const sheet = await choose()
+    fireEvent.click(within(sheet).getByRole('radio', { name: 'Radiografia' }))
+    await revoke('foto')
+    await waitFor(() => expect(within(sheet).getAllByRole('radio')).toHaveLength(1))
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Salva' }))
+    await screen.findByText(/Il consenso alle foto è revocato/)
+    expect(await kinds()).toEqual([])
+  })
+
+  it('il no arriva a metà di più foto: le altre non si salvano', async () => {
+    await sign()
+    show(`/pazienti/${pid}`)
+    await screen.findByText('Foto e documenti')
+    const files = ['a', 'b', 'c'].map((n) => new File(['x'], n + '.png', { type: 'image/png' }))
+    fireEvent.change(document.querySelector('input[type=file][multiple]')!, { target: { files } })
+    const add = S().photos.add
+    S().photos.add = async (p) => {
+      const out = await add(p)
+      if ((await kinds()).length === 1) await revoke('foto')
+      return out
+    }
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Salva' }))
+    await screen.findByText(/2 no\. Il consenso alle foto è revocato/)
+    expect(await kinds()).toHaveLength(1)
+  })
+
+  it('consenso illeggibile: i documenti clinici si aggiungono lo stesso', async () => {
+    await sign({ foto: false })
+    show(`/pazienti/${pid}`)
+    await screen.findByText(/si possono aggiungere solo documenti/)
+    const sheet = await choose()
+    S().consents.byPatient = async () => Promise.reject(new Error('Formato cifrato sconosciuto'))
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Salva' }))
+    await waitFor(async () => expect(await kinds()).toEqual(['documento']))
+  })
+
+  it('cambio di tipo a pagina non aggiornata: resta il tipo, la didascalia si salva', async () => {
+    await sign()
+    await addPhoto('radiografia')
+    show(`/pazienti/${pid}`)
+    fireEvent.click(await screen.findByRole('button', { name: /^Radiografia del/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Modifica foto' }))
+    fireEvent.change(await screen.findByLabelText('Tipo'), { target: { value: 'documento' } })
+    fireEvent.change(screen.getByLabelText('Didascalia'), { target: { value: 'zona 36' } })
+    const list = await S().consents.byPatient(pid)
+    S().consents.byPatient = async () => [...list, { ...list[0], ...revocationDraft(list, 'foto', today()), id: 'r', createdAt: new Date().toISOString() }]
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
+    await waitFor(async () => expect((await S().photos.byPatient(pid))[0]).toMatchObject({ caption: 'zona 36', kind: 'radiografia' }))
+  })
+
   it('le foto già in scheda si vedono e si correggono, ma non cambiano tipo', async () => {
     await sign()
     await addPhoto('radiografia')
@@ -162,6 +215,25 @@ describe('richiami', () => {
     await revoke('promemoria')
     await waitFor(() => expect(screen.queryByRole('link', { name: 'Apri WhatsApp' })).toBeNull())
     expect(screen.getByText(/Non vuole promemoria dei richiami/)).toBeTruthy()
+    // Un nuovo sì ridà il pulsante, ma non riapre il messaggio da solo.
+    await S().consents.save({ ...(await sign()), follows: (await S().consents.byPatient(pid)).map((c) => c.id) })
+    await screen.findByRole('button', { name: 'WhatsApp' })
+    expect(screen.queryByRole('link', { name: 'Apri WhatsApp' })).toBeNull()
+  })
+
+  it('finché il consenso non si è letto non si propone di contattare; uno illeggibile blocca solo quel paziente', async () => {
+    const altro = await S().patients.save({ firstName: 'Bea', lastName: 'Altra', studioIds: [], phone: '333 765 4321' })
+    await S().visits.save({ patientId: altro.id, date: addDays(today(), -400), notes: 'Igiene.' } as never)
+    let fail = () => {}
+    let ok = () => {}
+    S().consents.byPatient = (id) => new Promise((res, rej) => (id === altro.id ? (fail = () => rej(new Error('rotto'))) : (ok = () => res([]))))
+    show('/richiami')
+    await waitFor(() => expect(screen.getAllByRole('link', { name: 'Fissa' })).toHaveLength(2))
+    expect(screen.queryByRole('link', { name: 'Chiama' })).toBeNull()
+    fail()
+    ok()
+    await waitFor(() => expect(screen.getAllByRole('link', { name: 'Chiama' })).toHaveLength(1))
+    expect(screen.getByText(/consenso non si riesce a leggere/)).toBeTruthy()
   })
 
   it('il telefono in scheda resta: serve per la cura e gli appuntamenti', async () => {
@@ -173,6 +245,7 @@ describe('richiami', () => {
   it('l’esportazione per l’AI dice a chi non proporre messaggi', async () => {
     await sign({ promemoria: false })
     expect((await exportWeek(S(), today(), {})).text).toMatch(/Non vuole promemoria/)
+    expect((await exportPatient(S(), pid, { today: today() }))!.text).toMatch(/Non vuole promemoria/)
     await sign()
     expect((await exportWeek(S(), today(), {})).text).not.toMatch(/Non vuole promemoria/)
   })

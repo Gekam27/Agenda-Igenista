@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { store } from '../data'
+import { assertPhotoAllowed } from '../domain/informativa'
 import { ChangedElsewhereError, onlyEdits, savePatientEdit } from '../data/rebase'
 import type { Patient, Studio } from '../data/types'
 import { findPossibleDuplicates, fullName } from '../domain/patients'
@@ -139,6 +140,7 @@ function PatientEditor({
     setBase(saved)
     setForm(saved)
     if (picture) {
+      await assertPhotoAllowed(store, saved.id, 'profilo')
       const ph = await store.photos.add({ patientId: saved.id, kind: 'profilo', date: today(), ...picture })
       try {
         saved = await savePatientEdit(store, { ...saved, profilePhotoId: ph.id }, saved)

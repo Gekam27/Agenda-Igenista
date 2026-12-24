@@ -71,6 +71,11 @@ export class Views {
     throw new Error(`Data non riconosciuta: "${input}". Usa oggi, domani, ieri, AAAA-MM-GG o GG/MM/AAAA.`)
   }
 
+  private noReminders(patientId: string) {
+    const no = remindersBlocked(this.d.consents.filter((c) => c.patientId === patientId))
+    return no ? ' · NON VUOLE PROMEMORIA: non proporre messaggi o telefonate' : ''
+  }
+
   private studio(id?: string) {
     return (id && this.studios.get(id)) || 'studio non indicato'
   }
@@ -226,7 +231,7 @@ export class Views {
     const last = lastSession(visits, this.d.appointments.filter((a) => a.patientId === p.id), t)
     if (last) {
       const due = recallDue(p, last, this.d.settings)
-      out.push(`- Richiamo: ogni ${recallMonthsFor(p, this.d.settings)} mesi, prossimo ${formatMonth(due)}`)
+      out.push(`- Richiamo: ogni ${recallMonthsFor(p, this.d.settings)} mesi, prossimo ${formatMonth(due)}${this.noReminders(p.id)}`)
     }
     const next = this.nextAppointment(p.id, t)
     out.push(`- Prossimo appuntamento: ${next ? `${formatLong(next.date)} ${next.time}, ${this.studio(next.studioId)}` : 'nessuno'}`)
@@ -296,7 +301,7 @@ export class Views {
         `- ${this.p.label(r.p)} · scadenza ${formatMonth(r.due)}${late} · stato: ${r.state.replace('_', ' ')} · ultima seduta ${formatDate(
           r.last.date,
         )} (${this.treatment(r.last.treatmentTypeId)}, ${this.studio(r.last.studioId)})` +
-          (remindersBlocked(this.d.consents.filter((c) => c.patientId === r.p.id)) ? ' · NON VUOLE PROMEMORIA: non proporre messaggi o telefonate' : '') +
+          this.noReminders(r.p.id) +
           (r.next ? ` · prenotato il ${formatDate(r.next.date)}` : ''),
       )
     }

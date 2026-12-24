@@ -101,6 +101,7 @@ export const remindersBlocked = (list: Consent[]) => isRefused(consentState(list
 
 /** Da chiamare subito prima di salvare: il no può essere arrivato da un altro dispositivo a pagina aperta. */
 export async function assertPhotoAllowed(store: Pick<DataStore, 'consents'>, patientId: string, ...kinds: PhotoKind[]): Promise<void> {
+  if (!kinds.some((kind) => needsPhotoConsent({ kind }))) return // i documenti clinici non dipendono da questo consenso
   const list = await store.consents.byPatient(patientId)
   if (kinds.some((k) => photoBlocked(list, k)))
     throw new Error(`Il consenso alle foto è ${consentState(list, 'foto')}: si possono aggiungere solo documenti.`)
