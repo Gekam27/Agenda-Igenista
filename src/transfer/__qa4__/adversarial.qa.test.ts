@@ -287,9 +287,8 @@ describe('QA4-N rete assente e interruzioni', () => {
 })
 
 describe('QA4-T doppio tocco e gare', () => {
-  // DIFETTO QA4-D1 (basso): il secondo send() fallisce con gia-inviata e riporta lo stato a 'confermato' anche se il
-  // primo è andato a buon fine (phone.ts, send: fail(err, before)). Si corregge da solo al refresh successivo.
-  // it.fails finché non è corretto: quando passa, togliere .fails.
+  // QA4-D1, CORRETTO (2026-12-22): il secondo send() contemporaneo è rifiutato con gia-inviata senza toccare lo stato
+  // (phone.ts, guardia `sending`). Test normale: deve restare verde.
   it('T1 due send() contemporanei (doppio tocco su Invia): un solo trasferimento, stato finale inviata', async () => {
     const w = world()
     const r = await pairUp(w)
@@ -321,9 +320,8 @@ describe('QA4-T doppio tocco e gare', () => {
 })
 
 describe('QA4-K orologi non allineati', () => {
-  // DIFETTO QA4-D2 (basso, robustezza): il PC confronta la scadenza del server (expires_at) con il PROPRIO orologio.
-  // Un PC avanti di oltre 10 minuti passa subito a "scaduta" dopo l'abbinamento (pc.ts, pollInvites/tick).
-  // Proposta: scadenza locale = ora locale + (expires_at − ora del server) o al più SESSION_TTL_MS dall'abbinamento.
+  // QA4-D2, CORRETTO (2026-12-22): scadenza locale prudente (mai già passata per colpa dell'orologio del PC); la
+  // scadenza vera la impone il server. Test normali: devono restare verdi.
   it('K1 PC con l\'orologio avanti di 11 minuti: resta abbinato', async () => {
     const w = world()
     const ctl = newCtl()

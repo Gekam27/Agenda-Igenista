@@ -1,6 +1,7 @@
 -- In poltrona, Fase 4 — trasferimento temporaneo telefono → PC dello studio (modalità A: una nota, un
--- abbinamento, un invio). NON APPLICATA: si prova solo in locale (supabase/tests/18_poltrona.sql) e si applica
--- a mano seguendo docs/in-poltrona/FASE4-CONTRATTO.md, "Privacy e sessioni" → "Applicare la 0015".
+-- abbinamento, un invio). NON APPLICATA: si prova in locale (supabase/tests/18_poltrona.sql). In produzione la
+-- applica la pipeline delle migrazioni al merge della PR 52 (docs/database/PIPELINE.md; vedi
+-- docs/in-poltrona/FASE4-CONTRATTO.md, "Privacy e sessioni" → "Applicare la 0015").
 --
 -- Modello:
 -- - Il PC è anonimo e non crea righe. La sessione la crea il telefono (utente aal2, RLS owner) con l'id letto

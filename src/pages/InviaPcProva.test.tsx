@@ -90,6 +90,23 @@ describe('prova: invia la nota al PC (telefono)', () => {
     expect(pc.state).toBe('revocata')
   })
 
+  it('uscendo dalla pagina dopo l’abbinamento il collegamento si chiude; nessuna nota vera elencata', async () => {
+    const fake = createFakeRemote()
+    const pc = new PcReceiver({ remote: fake.pc, now: Date.now, setTimer: () => 0, clearTimer: () => {} })
+    const view = render(
+      <MemoryRouter>
+        <InviaPcProva remote={fake.remote} />
+      </MemoryRouter>,
+    )
+    expect(screen.queryByRole('radio')).toBeNull()
+    await pairUi(pc)
+    view.unmount()
+    await waitFor(async () => {
+      await pc.tick()
+      expect(pc.state).toBe('revocata')
+    })
+  })
+
   it('invito non valido: errore chiaro', async () => {
     setup()
     fireEvent.click(screen.getByRole('button', { name: /nota sintetica di prova/ }))

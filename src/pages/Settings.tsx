@@ -641,7 +641,7 @@ function TestMode() {
           }}
         />
       </label>
-      <p className="soft small">Solo per prove con dati inventati. Le prove non toccano i dati dei pazienti.</p>
+      <p className="soft small">Per le prove dell’invio al PC. La pagina di prova usa solo una nota inventata. Accesa, mostra anche «Trasferisci al PC» nei documenti della seduta In poltrona, che invia la nota approvata vera del paziente.</p>
       {on && (
         <Link className="row-between" to="/prova/invia-pc" style={{ color: 'var(--color-text)', minHeight: 44 }}>
           <span>Prova invio della nota al PC</span>

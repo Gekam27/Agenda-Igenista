@@ -267,9 +267,11 @@ export class PcReceiver {
       return this.fatal(asTransferError(e))
     }
     if (gen !== this.generation) return
+    await this.end()
+    // "Annulla" o chiusura durante la chiusura della sessione: la pagina resta chiusa, la nota non si mostra.
+    if (gen !== this.generation) return
     this.payload = payload
     this.noteDeadline = this.deps.now() + PC_NOTE_TTL_MS
-    await this.end()
     // la chiave privata non serve più
     this.paired = { ...p, keyPair: undefined, secret: '' }
     this.set('nota-pronta')

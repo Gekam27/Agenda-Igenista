@@ -7,12 +7,10 @@
  * invia → stato "inviata" / "ritirata dal PC" (mai "letta") · revoca in ogni momento.
  * Serve l'accesso al cloud con il secondo fattore (aal2). Il PC non riceve mai account, token o appunti personali.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { store } from '../data'
 import type { ClinicalSection, Patient, Visit } from '../data/types'
 import { formatDate } from '../domain/dates'
-import { fullName } from '../domain/patients'
 import { PhoneTransfer } from '../transfer/phone'
 import { QrScanner } from '../ui/QrScanner'
 import type { TransferRemote } from '../transfer/remote'
@@ -21,7 +19,6 @@ import { SYNTHETIC_PERSONAL_MARKER, SYNTHETIC_VISIT_ID, syntheticApprovedVisit }
 import { TransferError, asTransferError, type PcInvite, type PhoneState, type TransferPayload } from '../transfer/types'
 import { PageHeader } from '../ui/Feedback'
 import { testModeOn } from '../ui/testMode'
-import { useQuery } from '../ui/hooks'
 
 const fmtCode = (c: string) => `${c.slice(0, 3)} ${c.slice(3)}`
 const fmtTime = (ms: number) => new Date(ms).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })
@@ -68,16 +65,8 @@ function InviaPcProvaPagina({ remote: injected }: { remote?: TransferRemote } = 
   const [preview, setPreview] = useState<TransferPayload | null>(null)
   const [excluded, setExcluded] = useState<ClinicalSection[]>([])
   const [busy, setBusy] = useState(false)
+  const [retry, setRetry] = useState<{ phone: PhoneTransfer; text: string } | null>(null)
 
-  const { data: real } = useQuery(async () => {
-    const visits = (await store.visits.range('0000-00-00', '9999-99-99')).filter((v) => v.approvedNote)
-    const out: Candidate[] = []
-    for (const v of visits.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 30)) {
-      const p = await store.patients.get(v.patientId)
-      if (p) out.push({ visit: v, patient: p })
-    }
-    return out
-  }, [])
 
   useEffect(() => {
     if (injected) return
@@ -98,10 +87,22 @@ function InviaPcProvaPagina({ remote: injected }: { remote?: TransferRemote } = 
     return () => window.clearInterval(id)
   }, [phone, state])
 
-  useEffect(() => () => phone?.dispose(), [phone])
+  // Uscendo dalla pagina si chiude il collegamento: una nota non ritirata non resta sul server.
+  const liveRef = useRef<PhoneTransfer | null>(null)
+  useEffect(() => {
+    liveRef.current = phone ?? retry?.phone ?? null
+  })
+  useEffect(
+    () => () => {
+      const p = liveRef.current
+      if (p && !['ritirata', 'revocata', 'scaduta', 'pronto'].includes(p.state)) void p.revoke().catch(() => {})
+      p?.dispose()
+    },
+    [],
+  )
 
-  const candidates: Candidate[] = [...(synthetic ? [synthetic] : []), ...(real ?? [])]
-  const current = candidates.find((c) => c.visit.id === chosen)
+  // Solo la nota sintetica (revisione integrata, 2026-12-24): la prova non elenca né invia note vere.
+  const current = synthetic && synthetic.visit.id === chosen ? synthetic : undefined
 
   const fail = (e: unknown) => setError(asTransferError(e))
 
@@ -112,11 +113,8 @@ function InviaPcProvaPagina({ remote: injected }: { remote?: TransferRemote } = 
       now: Date.now,
       newId: () => crypto.randomUUID(),
       loadVisit: async (id) => {
-        if (id === SYNTHETIC_VISIT_ID && synthetic) return { visit: synthetic.visit, patient: synthetic.patient }
-        const visit = await store.visits.get(id)
-        const patient = visit && (await store.patients.get(visit.patientId))
-        if (!visit || !patient) throw new TransferError('nota-non-approvata', 'Visita non trovata.')
-        return { visit, patient }
+        if (id === SYNTHETIC_VISIT_ID && synthetic) return { visit: synthetic.visit, patient: synthetic.patient, status: { state: 'approvata' } }
+        throw new TransferError('nota-non-approvata', 'La prova invia solo la nota sintetica.')
       },
     })
     p.subscribe((s, e) => {
@@ -129,7 +127,11 @@ function InviaPcProvaPagina({ remote: injected }: { remote?: TransferRemote } = 
   const pairWith = async (text: string) => {
     setScanning(false)
     setError(undefined)
-    const p = newPhone()
+    // risposta persa al tentativo precedente con lo stesso invito: stesso oggetto, stesse chiavi, stessa sessione
+    const again = retry && retry.text === text ? retry.phone : null
+    if (retry && !again) retry.phone.dispose()
+    setRetry(null)
+    const p = again ?? newPhone()
     if (!p) return
     let invite: PcInvite
     try {
@@ -142,7 +144,11 @@ function InviaPcProvaPagina({ remote: injected }: { remote?: TransferRemote } = 
       setPhone(p)
       setPaired(await p.pair(invite))
     } catch (e) {
-      fail(e)
+      setPhone(null)
+      const err = asTransferError(e)
+      if (err.code === 'rete-assente') setRetry({ phone: p, text })
+      else p.dispose()
+      fail(err)
     } finally {
       setBusy(false)
     }
@@ -182,12 +188,13 @@ function InviaPcProvaPagina({ remote: injected }: { remote?: TransferRemote } = 
   }
 
   const restart = () => {
+    if (phone && !['ritirata', 'revocata', 'scaduta', 'pronto'].includes(phone.state)) void phone.revoke().catch(() => {})
     phone?.dispose()
     setPhone(null)
     setPaired(null)
     setPreview(null)
     setExcluded([])
-    setPasted('')
+    setPasted(retry?.text ?? '')
     setState('pronto')
     setError(undefined)
   }
@@ -230,22 +237,6 @@ function InviaPcProvaPagina({ remote: injected }: { remote?: TransferRemote } = 
               comparire.
             </p>
           )}
-          {candidates.length > 0 ? (
-            <ul>
-              {candidates.map((c) => (
-                <li key={c.visit.id}>
-                  <label>
-                    <input type="radio" name="visita" checked={chosen === c.visit.id} onChange={() => setChosen(c.visit.id)} />{' '}
-                    {c.synthetic ? 'SINTETICA · ' : ''}
-                    {fullName(c.patient)} · {formatDate(c.visit.date)} · nota v{c.visit.approvedNote!.version}
-                  </label>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>Nessuna visita con nota approvata su questo telefono.</p>
-          )}
-
           {current && remote && (
             <>
               <h2>2. Collega il PC</h2>

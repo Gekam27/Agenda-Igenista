@@ -60,6 +60,13 @@ describe('errori del server', () => {
     expect(serverError({ message: 'TypeError: Failed to fetch' }).code).toBe('rete-assente')
     expect(serverError({ message: 'altro' }).code).toBe('errore-server')
   })
+
+  it('migrazione 0015 non applicata: "non ancora attivo", non un errore generico', () => {
+    expect(serverError({ code: 'PGRST202', message: 'Could not find the function public.poltrona_pc_poll(p_secret, p_session) in the schema cache' }).code).toBe('servizio-non-attivo')
+    expect(serverError({ code: 'PGRST205', message: "Could not find the table 'public.poltrona_sessions' in the schema cache" }).code).toBe('servizio-non-attivo')
+    expect(serverError({ code: '42P01', message: 'relation "public.poltrona_sessions" does not exist' }).code).toBe('servizio-non-attivo')
+    expect(serverError({ message: '', status: 404 }).code).toBe('servizio-non-attivo')
+  })
 })
 
 describe('remoto del telefono (supabase-js)', () => {

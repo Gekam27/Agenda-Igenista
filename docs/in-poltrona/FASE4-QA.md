@@ -134,9 +134,9 @@ La prova tra due browser avvia da sola lo stack (porte 54371–54373), costruisc
 ### Difetti aperti al momento della revisione (gravità) — D1–D3 poi corretti, vedi sopra
 - **D1 basso** — `phone.ts` `send`: due `send()` contemporanei (doppio tocco) → un solo trasferimento (giusto), ma
   il secondo fallisce con `gia-inviata` e riporta lo stato a `confermato` anche se la nota è partita; si corregge al
-  `refresh` successivo (≤ 3 s nella pagina di prova, che disabilita comunque il pulsante). Test T1 (`it.fails`).
+  `refresh` successivo (≤ 3 s nella pagina di prova, che disabilita comunque il pulsante). Test T1, allora `it.fails`; oggi test normale (corretto).
 - **D2 basso** — `pc.ts`: la scadenza del server si confronta con l'orologio del PC; un PC avanti di oltre 10 minuti
-  passa a "scaduta" subito dopo l'abbinamento. Test K1 (`it.fails`).
+  passa a "scaduta" subito dopo l'abbinamento. Test K1, allora `it.fails`; oggi test normale (corretto).
 - **D3 basso** — risposta persa alla creazione della sessione (N2): il riprovare fallisce (`errore-server` nel fake;
   sul server vero 23505 → messaggio "già inviata", fuorviante); il PC resta "abbinato" a una chiave che nessun
   telefono mostra fino alla scadenza (10 min) e occupa una delle 3 postazioni. Serve un QR nuovo. Nessun effetto
@@ -195,3 +195,22 @@ Documenti › Studio › "Trasferisci al PC" (solo in modalità di test): `src/p
 laboratorio di Codex, logica `PhoneTransfer`, stato dell'approvazione dal composer (chiude D4 per la UI vera).
 Test: `src/pages/chair/Transfer.test.tsx` (invio con sezione esclusa, personale mai inviato, "Non corrisponde",
 nota da riapprovare, revoca dopo l'invio, uscita a metà, invito non valido) e `Documents.transfer.test.tsx`.
+
+### Cosa gira nella CI e cosa no (revisione integrata, 2026-12-24)
+- **In CI** (`ci.yml`): tutti i test vitest (compresa la QA `__qa4__`, la pagina PC e "Trasferisci al PC"), i test
+  del database `supabase/tests/18_poltrona.sql` (job `database`), le prove Playwright del progetto `sync`
+  (`e2e/poltrona-pc-sync.spec.ts`: due browser contro il fake Supabase, anche dalla seduta vera) e `e2e-iphone`.
+- **Non in CI**: le prove che richiedono lo stack locale Postgres + PostgREST, cioè
+  `src/transfer/stack.integration.test.ts` (`POLTRONA_STACK=1`) e `e2e/poltrona-trasferimento.spec.ts`
+  (`npm run e2e:poltrona-stack`). Servono il binario di PostgREST: si lanciano a mano (in questo progetto a ogni
+  aggiornamento della PR 52). Ultimo esito: 4/4 e 4/4.
+
+### Correzioni della revisione integrata (2026-12-24)
+- Riprovare l'abbinamento dopo una risposta persa riusa lo stesso oggetto (stesse chiavi, stessa sessione), sia in
+  "Trasferisci al PC" sia nella pagina di prova; prima falliva sempre e la prima sessione restava aperta.
+- PC: "Annulla" mentre la nota arriva lascia la pagina chiusa (controllo di `generation` dopo la chiusura della
+  sessione), la nota non torna.
+- La pagina di prova offre solo la nota sintetica (niente note vere) e uscendo chiude il collegamento.
+- Senza la 0015 sul server il messaggio dice che il trasferimento non è ancora attivo (`servizio-non-attivo`).
+- Testo delle Impostazioni: la modalità di test mostra anche "Trasferisci al PC", che invia la nota vera.
+- Test in `src/pages/chair/Transfer.review.test.tsx` (falliscono senza le correzioni).

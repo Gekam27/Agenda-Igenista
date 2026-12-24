@@ -241,17 +241,20 @@ Ridotto dall'annesso §6 alla sola modalità A (niente Realtime, niente sessioni
   la sessione non è dell'utente o se l'accesso è aal1).
 - Server finto `src/transfer/fakeRemote.ts`: stessa semantica (prove gemelle `fakeRemote.test.ts` ↔ `18_poltrona.sql`).
 
-### Applicare la 0015 a mano (Mario, più avanti — NON ancora)
+### Applicare la 0015 (Mario, più avanti — NON ancora)
 
-Nessuno l'ha applicata. Va fatta solo dopo l'approvazione della PR della Fase 4, con la CI verde (job `database`).
+Nessuno l'ha applicata. Con la pipeline delle migrazioni (PR 63, `docs/database/PIPELINE.md`) **non si usa più il SQL
+Editor**: la 0015 arriva al database insieme al merge della PR 52.
 
-1. **Prima**: Supabase → Database → Backups: annota l'ultimo backup giornaliero. Verifica che nessuna tabella
-   `poltrona_*` esista già (Table Editor).
-2. **Prova in locale** (facoltativa, sul Mac): `brew install postgresql@16 postgrest`, poi
-   `supabase/tests/run.sh` con un Postgres locale (vedi l'intestazione dello script) e `node e2e/poltrona-stack/stack.mjs`.
-3. Supabase → SQL Editor → "New query": incolla **tutto** il file `supabase/migrations/0015_poltrona_pc.sql` e premi
-   "Run" una volta. Lo script si può rieseguire senza danni.
-4. **Controlli** (stesso SQL Editor):
+- **Attenzione**: se l'interruttore `MIGRAZIONI_AUTOMATICHE` è su `attive`, **unire la PR 52 applica la 0015 in
+  produzione da sola** (dopo le prove della pipeline). Quindi la PR 52 si unisce solo quando si decide di attivare il
+  trasferimento. Con l'interruttore spento, dopo il merge: Actions › Database › `applica-prova`, poi `applica`.
+- La 0015 è già prevista dalla pipeline: numero riservato e `fuoriOrdine` in `supabase/pipeline/config.json` (arriva
+  dopo la 0016); la pulizia `poltrona-pulizia` è `facoltativa` (si crea solo se `pg_cron` è attivo). Il controllo dei
+  file della pipeline la dà in regola.
+- **Prima**: verificare che nessuna tabella `poltrona_*` esista già (altrimenti la pipeline si ferma: "database
+  cambiato fuori dalle migrazioni").
+- **Controlli dopo** (la pipeline confronta già struttura e permessi; questi sono per chi vuole guardare a mano):
    ```sql
    select relname, relrowsecurity from pg_class where relname like 'poltrona_%' and relkind = 'r';   -- 3 righe, tutte true
    select has_table_privilege('anon', 'public.poltrona_sessions', 'select');                           -- false
@@ -260,14 +263,9 @@ Nessuno l'ha applicata. Va fatta solo dopo l'approvazione della PR della Fase 4,
    select jobname, schedule from cron.job where jobname = 'poltrona-pulizia';                          -- */10 * * * *
    select public.poltrona_pc_poll(gen_random_uuid(), 'qualsiasi-segreto-xx');                          -- {"status": "waiting"}
    ```
-5. Nessuna modifica a Realtime, Auth, Storage, CSP o `min_protocol`: la CSP dell'app ha già l'origine Supabase in
-   `connect-src` e la pagina PC usa la stessa.
-6. **Tornare indietro** (se serve): nell'SQL Editor
-   ```sql
-   select cron.unschedule('poltrona-pulizia') where exists (select 1 from cron.job where jobname = 'poltrona-pulizia');
-   drop function if exists public.poltrona_pc_poll(uuid, text), public.poltrona_pc_take(uuid, text, uuid),
-     public.poltrona_pc_end(uuid, text), public.poltrona_phone_status(uuid), public.poltrona_check(uuid, text);
-   drop table if exists public.poltrona_transfers, public.poltrona_sessions, public.poltrona_usage;
-   drop function if exists public.poltrona_guard(), public.poltrona_on_revoke();
-   ```
-   Le altre tabelle dell'app non dipendono da queste: l'app continua a funzionare (il trasferimento al PC no).
+- Nessuna modifica a Realtime, Auth, Storage, CSP o `min_protocol`: la CSP dell'app ha già l'origine Supabase in
+  `connect-src` e la pagina PC usa la stessa.
+- **Tornare indietro**: non esiste "annulla". Si scrive una migrazione nuova (con la riga `-- DISTRUTTIVA: <motivo>`)
+  che toglie funzioni, tabelle e la pulizia della 0015; le altre tabelle dell'app non dipendono da queste.
+- **Prova in locale** (facoltativa, sul Mac): `brew install postgresql@16 postgrest`, poi `supabase/tests/run.sh` con
+  un Postgres locale e `node e2e/poltrona-stack/stack.mjs`.

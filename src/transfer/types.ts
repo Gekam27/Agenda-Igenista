@@ -50,6 +50,7 @@ export type TransferErrorCode =
   | 'troppe-postazioni'
   | 'troppo-grande'
   | 'decifratura-fallita'
+  | 'servizio-non-attivo'
   | 'errore-server'
 
 /** Messaggi brevi e comprensibili per ogni codice (UI di prova). */
@@ -69,6 +70,7 @@ export const TRANSFER_ERROR_MESSAGES: Readonly<Record<TransferErrorCode, string>
   'troppe-postazioni': 'Troppe postazioni collegate: chiudine una e riprova.',
   'troppo-grande': 'La nota è troppo grande per il trasferimento.',
   'decifratura-fallita': 'La nota ricevuta non si può aprire: ricomincia dal telefono.',
+  'servizio-non-attivo': 'Il trasferimento al PC non è ancora attivo sul server di questo account (manca la migrazione 0015).',
   'errore-server': 'Errore del server: riprova tra poco.',
 }
 

@@ -28,6 +28,11 @@ export function serverError(err: { message?: string; code?: string; status?: num
     return new TransferError('non-autenticato')
   }
   if (err?.code === '23505') return new TransferError('gia-inviata') // chiave doppia (una nota per sessione)
+  // Tabelle o funzioni del trasferimento assenti (migrazione 0015 non applicata): PostgREST PGRST202/PGRST205,
+  // Postgres 42P01/42883, oppure 404 sull'RPC.
+  if (['PGRST202', 'PGRST205', '42P01', '42883'].includes(err?.code ?? '') || err?.status === 404 || /could not find the (function|table)|does not exist/i.test(m)) {
+    return new TransferError('servizio-non-attivo')
+  }
   return new TransferError('errore-server')
 }
 

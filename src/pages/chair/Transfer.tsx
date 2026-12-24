@@ -34,6 +34,7 @@ const FAILURES: Partial<Record<TransferErrorCode, [string, string]>> = {
   'gia-inviata': ['Nota già inviata', 'Nessun nuovo invio automatico. Controlla il PC prima di riprovare.'],
   'troppe-postazioni': ['Troppe postazioni', 'Chiudi un collegamento aperto o riprova più tardi.'],
   'troppo-grande': ['Nota troppo lunga', 'Togli una sezione e riprova.'],
+  'servizio-non-attivo': ['Trasferimento non ancora attivo', 'Il server di questo account non ha ancora il trasferimento al PC. Nessun dato è stato inviato.'],
 }
 const failure = (e: TransferError): [string, string] => FAILURES[e.code] ?? ['Trasferimento fallito', 'Nessun nuovo invio automatico. Controlla il PC prima di riprovare.']
 
@@ -64,8 +65,11 @@ export function Transfer({ visit, status, close, remote: injected }: {
   const [end, setEnd] = useState('')
   const [phone, setPhone] = useState<PhoneTransfer | null>(null)
   const live = useRef<PhoneTransfer | null>(null)
+  // Abbinamento con risposta persa (rete-assente): si riprova con lo STESSO oggetto, che riusa chiavi e sessione
+  // (la sessione può essere già stata creata sul server). Un oggetto nuovo fallirebbe sempre con lo stesso QR.
+  const [retry, setRetry] = useState<{ phone: PhoneTransfer; text: string } | null>(null)
   useEffect(() => {
-    live.current = phone
+    live.current = phone ?? retry?.phone ?? null
   })
   const viewport = useRef<HTMLDivElement>(null)
   const statusRef = useRef(status)
@@ -128,7 +132,8 @@ export function Transfer({ visit, status, close, remote: injected }: {
     setPaired(undefined)
     setPreview(undefined)
     setOmit([])
-    setPasted('')
+    // dopo una risposta persa si ripropone lo stesso invito: "Usa l'invito" riprova con la stessa sessione
+    setPasted(retry?.text ?? '')
     setScan(false)
     setError(undefined)
     setEnd('')
@@ -140,20 +145,25 @@ export function Transfer({ visit, status, close, remote: injected }: {
     setScan(false)
     setError(undefined)
     if (!remote) return setError(setupError ?? new TransferError('cloud-non-configurato'))
-    const p = new PhoneTransfer({
-      remote,
-      now: Date.now,
-      newId: () => crypto.randomUUID(),
-      loadVisit: async (id) => {
-        const v = await store.visits.get(id)
-        const pt = v && (await store.patients.get(v.patientId))
-        if (!v || !pt) throw new TransferError('nota-non-approvata', 'Visita non trovata.')
-        return { visit: v, patient: pt, status: await statusRef.current() }
-      },
-    })
+    const again = retry && retry.text === text ? retry.phone : null
+    if (retry && !again) retry.phone.dispose()
+    setRetry(null)
+    const p =
+      again ??
+      new PhoneTransfer({
+        remote,
+        now: Date.now,
+        newId: () => crypto.randomUUID(),
+        loadVisit: async (id) => {
+          const v = await store.visits.get(id)
+          const pt = v && (await store.patients.get(v.patientId))
+          if (!v || !pt) throw new TransferError('nota-non-approvata', 'Visita non trovata.')
+          return { visit: v, patient: pt, status: await statusRef.current() }
+        },
+      })
     // Solo lo stato: gli errori arrivano dalle azioni. Un errore di rete durante l'attesa del ritiro non interrompe
     // il collegamento (si riprova al giro successivo).
-    p.subscribe((s) => setState(s))
+    if (!again) p.subscribe((s) => setState(s))
     let invite
     try {
       invite = p.parseQr(text)
@@ -168,8 +178,10 @@ export function Transfer({ visit, status, close, remote: injected }: {
       setStep('match')
     } catch (e) {
       setPhone(null)
-      p.dispose()
-      fail(e)
+      const err = asTransferError(e)
+      if (err.code === 'rete-assente') setRetry({ phone: p, text })
+      else p.dispose()
+      fail(err)
     } finally {
       setBusy(false)
     }
