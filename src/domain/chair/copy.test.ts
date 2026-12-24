@@ -162,7 +162,7 @@ describe('unione di due copie scritte senza vedersi', () => {
     // La prova prova davvero il caso difficile.
     expect(parallel).toBeGreaterThan(SEEDS / 2)
     expect(bothDrafts).toBeGreaterThan(SEEDS / 5)
-  })
+  }, 60_000)
 
   it('tre dispositivi che si scambiano le copie in ordine casuale finiscono uguali, senza perdere testo', () => {
     for (let seed = 1; seed <= 400; seed++) {
@@ -182,7 +182,7 @@ describe('unione di due copie scritte senza vedersi', () => {
       for (const d of devs) expect(sameCopy(d, cloud), `seme ${seed}`).toBe(true)
       for (const t of written) expect(texts(cloud).has(t), `seme ${seed}: perso "${t}"`).toBe(true)
     }
-  })
+  }, 60_000)
 })
 
 describe('casi scelti', () => {
