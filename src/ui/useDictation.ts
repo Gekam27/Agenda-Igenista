@@ -109,6 +109,12 @@ export interface UseDictation {
   state: DictationState
   pause(): Promise<void>
   resume(): boolean
+  /**
+   * Smette di ascoltare quando il dito si alza o il gesto si interrompe: pausa se sta ascoltando, arresto se il
+   * microfono sta ancora partendo (lì la pausa non ha effetto e l'ascolto si accenderebbe da solo). Decide sullo
+   * stato vivo del controller, non su `state`, che è quello dell'ultimo disegno.
+   */
+  suspend(): Promise<void>
   /** Scarta la frase in corso (l'intermedio non consegnato); i risultati già arrivati a `onText` restano. */
   cancel(): void
   capabilities: Capabilities
@@ -198,6 +204,7 @@ export function useDictation(onText: (text: string, result: DictationResult) => 
   const flushNow = useCallback(() => ctrl.stopNow(), [ctrl])
   const pause = useCallback(() => ctrl.pause(), [ctrl])
   const resume = useCallback(() => ctrl.resume(), [ctrl])
+  const suspend = useCallback(() => (ctrl.getSnapshot().state === 'preparazione' ? ctrl.stop() : ctrl.pause()), [ctrl])
   const cancel = useCallback(() => ctrl.cancel(), [ctrl])
 
   const capabilities = capsOf({ ...env, consentOnline: onlineDictationAllowed() })
@@ -214,6 +221,7 @@ export function useDictation(onText: (text: string, result: DictationResult) => 
     state: snap.state,
     pause,
     resume,
+    suspend,
     cancel,
     capabilities,
     processing: snap.processing,
