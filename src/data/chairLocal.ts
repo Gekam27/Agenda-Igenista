@@ -345,7 +345,12 @@ export function createChairLocal({ db, vault, dbName }: ChairLocalDeps): ChairLo
 
     async putSession(rec: ChairSessionRecord, expectOwner?: string, expectRev?: number | null) {
       const owner = await currentOwner(expectOwner)
-      if (deletedVisits.has(rec.visitId)) throw new ChairRecordGoneError()
+      if (deletedVisits.has(rec.visitId)) {
+        // Seduta nuova (nessuna revisione attesa) su una visita che c'è: bozza scartata e ricominciata, o visita
+        // tornata da un altro dispositivo. Le scritture in ritardo sulla seduta cancellata restano rifiutate.
+        if (expectRev != null || !(await db.visits.get(rec.visitId))) throw new ChairRecordGoneError()
+        deletedVisits.delete(rec.visitId)
+      }
       const secret: SessionSecret = { owner, data: rec.data }
       let rev = 0
       // JSON: niente undefined né riferimenti condivisi nel payload.

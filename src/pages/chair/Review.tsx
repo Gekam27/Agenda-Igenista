@@ -114,6 +114,8 @@ export function Review({ composer, session, visit, status, inVisit, confirmSegme
 
   // Il testo in correzione entra nella bozza (annullabile) se l'app va in background, si blocca o si torna al diario.
   const typing = useRef(editing)
+  /** Com'era la voce aprendo l'editor. */
+  const started = useRef(editing)
   useLayoutEffect(() => {
     typing.current = editing
   }, [editing])
@@ -261,9 +263,30 @@ export function Review({ composer, session, visit, status, inVisit, confirmSegme
       </div>
     )
   }
+  const openEditor = (e: NonNullable<typeof editing>) => {
+    started.current = e
+    setEditing(e)
+  }
   const begin = (i: DraftItem) => {
     setSelected(i.id)
-    setEditing({ id: i.id, text: itemLine(i), section: i.section as ClinicalSection })
+    openEditor({ id: i.id, text: itemLine(i), section: i.section as ClinicalSection })
+  }
+  const cancelEdit = () => {
+    const from = started.current
+    // Un salvataggio automatico (app in background) può essere già entrato nella bozza: si torna a prima.
+    if (from)
+      void run(async () => {
+        let d = last.current
+        const id = typing.current?.id
+        for (let n = 0; d && id && n < 20; n++) {
+          const now = d.items.find((i) => i.id === id)
+          if (from.id === '' ? !now : !now || (itemLine(now) === from.text && now.section === from.section)) break
+          d = await composer.draft.undo(ref)
+        }
+        return d
+      }).then((ok) => {
+        if (ok && alive.current) setEditing(undefined)
+      })
   }
   const saveEdit = () =>
     void run(commitEdit).then((ok) => {
@@ -285,7 +308,7 @@ export function Review({ composer, session, visit, status, inVisit, confirmSegme
         <small>Per aggiornare anche il campo in cartella, correggi l’appunto nel diario.</small>
       )}
       <div>
-        <button type="button" onClick={() => setEditing(undefined)}>Annulla</button>
+        <button type="button" disabled={busy} onClick={cancelEdit}>Annulla</button>
         <button type="submit" disabled={!editing.text.trim() || busy}>Salva modifica</button>
       </div>
     </form>
@@ -446,7 +469,7 @@ export function Review({ composer, session, visit, status, inVisit, confirmSegme
               </div>
             ) : null
           })}
-          <button type="button" className="rv-add" disabled={!!editing || busy} onClick={() => setEditing({ id: '', text: '', section: 'osservazioni' })}>
+          <button type="button" className="rv-add" disabled={!!editing || busy} onClick={() => openEditor({ id: '', text: '', section: 'osservazioni' })}>
             <Icon name="plus" size={18} /> Aggiungi una voce
           </button>
           {personal.length > 0 && (
