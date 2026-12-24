@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { createDexieStore, type AgendaStore } from '../data/dexieStore'
+import type { BackupFile } from '../data/types'
 import { freshStore } from '../test/helpers'
 import { createSyncEngine, type SyncEngine } from './engine'
 import { FakeCloud } from './fakeRemote'
@@ -73,7 +74,7 @@ async function setup() {
     for (let i = 0; i < n; i++) await d.store.treatmentTypes.save({ name: `x${i}`, durationMin: 30, color: '#112233' })
     await sync(d)
   }
-  return { join, a, b, c, p, sync, settle, restore, card, traces, syncOnePage, offlinePull, filler }
+  return { cloud, passphrase, join, a, b, c, p, sync, settle, restore, card, traces, syncOnePage, offlinePull, filler }
 }
 
 describe('dati di un paziente tolto da un ripristino', () => {
@@ -240,5 +241,150 @@ describe('dati di un paziente tolto da un ripristino', () => {
     const list = (await a.store.conflicts.list()).sort((x) => (x.tbl === 'patients' ? -1 : 1))
     for (const x of list) await a.store.conflicts.resolve(x.id, 'keep-current')
     expect(await a.store.conflicts.count()).toBe(0)
+  })
+
+  it('domanda già aperta sulla scheda tolta: con una vecchia istantanea non se ne apre una seconda', async () => {
+    const { a, b, p, sync, settle, restore, card, passphrase, cloud } = await setup()
+    // Istantanea di a con la scheda vecchia; poi il telefono cambia.
+    const copy = await a.store.backup.exportAll()
+    await a.store.backup.importAll(copy, { passphrase })
+    await a.engine.resolveRestore(cloud.remote(), 'cloud')
+    await a.store.patients.save({ ...(await a.store.patients.get(p.id))!, phone: 'nuovo' })
+    await sync(a, b)
+    await restore()
+    await sync(b)
+    await a.store.appointments.save({ ...APPT, patientId: p.id })
+    await sync(a)
+    await b.store.conflicts.resolve((await card(b))!.id, 'keep-current')
+    await settle()
+    for (const d of [a, b]) {
+      const cards = (await d.store.conflicts.list()).filter((x) => x.tbl === 'patients')
+      expect(cards.map((x) => [x.kind, x.lost?.phone])).toEqual([['edit', 'nuovo']])
+    }
+  })
+})
+
+/** `a` ripristina un backup e sceglie "vince il cloud" prima di ricevere l'eliminazione fatta da `b`. */
+describe('eliminazione non ancora ricevuta e ripristino "vince il cloud"', () => {
+  async function restoreCloud(d: Dev, copy: BackupFile, passphrase: string, cloud: FakeCloud) {
+    await tick()
+    await d.store.backup.importAll(copy, { passphrase })
+    await d.engine.resolveRestore(cloud.remote(), 'cloud')
+  }
+  /** Dati del paziente nelle istantanee (gli stati interni tengono solo l'id della cancellazione, senza dati). */
+  const inSnapshots = async (d: Dev, id: string) =>
+    JSON.stringify((await d.store.db.recoveryRows.toArray()).filter((x) => !['graves', 'outbox', 'syncMeta'].includes(x.tbl))).includes(id)
+
+  for (const [name, withCard, late] of [
+    ['il backup non aveva il paziente', false, false],
+    ['il backup aveva il paziente', true, false],
+    ['l appuntamento arriva al cloud dopo l eliminazione', true, true],
+  ] as const)
+    it(`appuntamento mai visto da chi ha eliminato: la scheda torna e si chiede (${name})`, async () => {
+      const { a, b, c, p, sync, settle, card, traces, offlinePull, cloud, passphrase } = await setup()
+      const copy = withCard ? await a.store.backup.exportAll() : await c.store.backup.exportAll()
+      await a.store.appointments.save({ ...APPT, patientId: p.id })
+      if (!late) await sync(a)
+      await b.store.patients.remove(p.id)
+      // b invia l'eliminazione senza aver ricevuto l'appuntamento.
+      await offlinePull(b)
+      if (late) await offlinePull(a)
+      await restoreCloud(a, copy, passphrase, cloud)
+      await settle()
+      for (const d of [a, b, c]) {
+        expect((await d.store.patients.get(p.id))?.lastName).toBe('Prova')
+        expect(await d.store.appointments.byPatient(p.id)).toHaveLength(1)
+        expect((await card(d))?.kind).toBe('deleted-elsewhere')
+      }
+      await a.store.conflicts.resolve((await card(a))!.id, 'apply-lost')
+      await settle()
+      expect(await traces()).toEqual([])
+      expect(await inSnapshots(a, p.id)).toBe(false)
+    })
+
+  it('niente di nuovo: il paziente resta eliminato e sparisce anche dalle istantanee', async () => {
+    const { a, b, p, sync, settle, traces, cloud, passphrase } = await setup()
+    await a.store.appointments.save({ ...APPT, patientId: p.id })
+    await sync(a, b)
+    const copy = await a.store.backup.exportAll()
+    await b.store.patients.remove(p.id)
+    await sync(b)
+    await restoreCloud(a, copy, passphrase, cloud)
+    await settle()
+    expect(await traces()).toEqual([])
+    expect(await inSnapshots(a, p.id)).toBe(false)
+  })
+
+  it('rete caduta prima di decidere, poi annulla e "vince il backup": il paziente eliminato non torna', async () => {
+    const { a, b, c, p, sync, settle, filler, cloud, passphrase } = await setup()
+    const copy = await a.store.backup.exportAll()
+    await b.store.patients.remove(p.id)
+    await sync(b)
+    await filler(b, 500)
+    await a.store.backup.importAll(copy, { passphrase })
+    const r = cloud.remote()
+    let n = 0
+    const pull: typeof r.pull = async (x, l) => {
+      if (n++) throw new Error('rete')
+      return r.pull(x, l)
+    }
+    await expect(a.engine.resolveRestore({ ...r, pull }, 'cloud')).rejects.toThrow('rete')
+    expect((await a.engine.getMeta())?.contested?.map((x) => x.id)).toEqual([p.id])
+    await a.store.backup.undoRestore((await a.store.backup.snapshots())[0].id)
+    await a.store.vault.unlock(passphrase)
+    if ((await a.engine.getMeta())?.restorePending) await a.engine.resolveRestore(cloud.remote(), 'backup')
+    await settle()
+    for (const d of [a, b, c]) expect(await d.store.patients.get(p.id)).toBeUndefined()
+    expect(cloud.records.get(`patients:${p.id}`)?.deleted).toBe(true)
+    expect(await inSnapshots(a, p.id)).toBe(false)
+  }, 30_000)
+
+  it('scollegando prima di decidere, il paziente eliminato sparisce dalle istantanee', async () => {
+    const { a, b, p, sync, filler, cloud, passphrase } = await setup()
+    const copy = await a.store.backup.exportAll()
+    await b.store.patients.remove(p.id)
+    await sync(b)
+    await filler(b, 500)
+    await a.store.backup.importAll(copy, { passphrase })
+    const r = cloud.remote()
+    let n = 0
+    const pull: typeof r.pull = async (x, l) => {
+      if (n++) throw new Error('rete')
+      return r.pull(x, l)
+    }
+    await expect(a.engine.resolveRestore({ ...r, pull }, 'cloud')).rejects.toThrow('rete')
+    expect(await inSnapshots(a, p.id)).toBe(true)
+    await a.engine.unlink()
+    expect(await inSnapshots(a, p.id)).toBe(false)
+  }, 30_000)
+
+  it('foto nuova non ancora scaricabile: si decide quando arriva, e la scheda torna con lei', async () => {
+    const { a, b, c, p, settle, card, offlinePull, cloud, passphrase } = await setup()
+    const copy = await a.store.backup.exportAll()
+    const file = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/jpeg' })
+    await a.store.photos.add({ patientId: p.id, kind: 'intraorale', date: '2026-12-19', image: file, thumb: file })
+    await offlinePull(a)
+    await b.store.patients.remove(p.id)
+    await offlinePull(b)
+    await a.store.backup.importAll(copy, { passphrase })
+    await a.engine.resolveRestore({ ...cloud.remote(), getBlob: async () => undefined }, 'cloud')
+    expect((await a.engine.getMeta())?.deferred).toHaveLength(1)
+    await settle()
+    for (const d of [a, b, c]) {
+      expect(await d.store.patients.get(p.id)).toBeTruthy()
+      expect(await d.store.photos.byPatient(p.id)).toHaveLength(1)
+      expect((await card(d))?.kind).toBe('deleted-elsewhere')
+    }
+    expect((await a.engine.getMeta())?.contested ?? []).toEqual([])
+  })
+
+  it('molte eliminazioni senza istantanee: non si accumulano nello stato della sincronizzazione', async () => {
+    const { join, a, sync, filler, syncOnePage } = await setup()
+    for (let i = 0; i < 30; i++) await a.store.patients.remove((await a.store.patients.save({ firstName: 'X', lastName: `${i}`, studioIds: [] })).id)
+    await sync(a)
+    await filler(a, 500)
+    const d = await join()
+    await syncOnePage(d)
+    expect((await d.engine.getMeta())?.contested ?? []).toEqual([])
   })
 })
