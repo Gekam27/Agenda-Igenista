@@ -1858,8 +1858,10 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
           .transaction('rw', db.tables, async () => {
             const header = await db.recovery.get(id)
             if (!header) throw new Error('Copia di sicurezza non trovata (forse scaduta).')
-            type Meta = SyncMetaRow & { restorePending?: boolean; keepWorked?: boolean; linkId?: string; userId?: string }
+            type Meta = SyncMetaRow & { restorePending?: boolean; keepWorked?: boolean; linkId?: string; userId?: string; contested?: { tbl: string; id: string }[] }
             const before = (await db.syncMeta.get('sync')) as Meta | undefined
+            // Eliminazioni ricevute e non ancora decise (rete caduta a metà): l'annullamento non le annulla.
+            for (const r of before?.contested ?? []) if (r.tbl === 'patients') await purgePatientFromSnapshots(r.id)
             const vaultBefore = await db.vault.get('vault')
             // Pazienti eliminati dopo il ripristino: l'istantanea non li ha più, ma la loro cancellazione deve ancora
             // arrivare al cloud e agli altri dispositivi.
