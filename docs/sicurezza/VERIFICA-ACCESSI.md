@@ -48,9 +48,9 @@ non mandato e non revocato che spariva dal registro, prove troppo permissive. Co
 
 ## Limiti noti, non corretti
 
-- **Due schede, stesso istante**: tra la rilettura della cassaforte e il salvataggio (difetto 8) passano
-  pochi millisecondi. Per chiudere anche quelli serve una transazione unica in `dexieStore.ts`, che ora
-  sta cambiando il thread backup.
+- **Due schede, stesso istante** (risolto dalla PR 60, cambi in una sola transazione): tra la rilettura della cassaforte e il salvataggio (difetto 8) passano
+  pochi millisecondi. Per chiudere anche quelli serve una transazione unica in `dexieStore.ts`, che allora
+  stava cambiando il thread backup.
 - **Due dispositivi senza rete** cambiano uno la frase e l'altro la chiave di recupero: vince la
   cassaforte più recente e l'altro cambio si perde (difetto 8, ma tra dispositivi). Tocca le regole di
   sincronizzazione. Fino ad allora: dopo aver cambiato la chiave di recupero, sincronizzare subito.
@@ -61,7 +61,7 @@ non mandato e non revocato che spariva dal registro, prove troppo permissive. Co
   riguarda solo i link propri.
 - **Indirizzo push libero**: un account può registrare un indirizzo https qualsiasi, che il server
   chiamerebbe. Prima di aprire le iscrizioni va limitato ai servizi di Apple, Google, Mozilla e Microsoft.
-- **Ritirare il consenso** alla condivisione non revoca da solo i link già mandati.
+- **Ritirare il consenso** alla condivisione non revocava da solo i link già mandati. Risolto dalla PR 56.
 - **Consultabili senza codice a 6 cifre**: nome dell'organizzazione, ruolo e stato dell'abbonamento
   (scelta della 0010). Nessun dato di pazienti.
 

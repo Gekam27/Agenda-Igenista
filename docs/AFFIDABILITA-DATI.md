@@ -81,8 +81,8 @@ dati incoerenti recuperabili; **B** = raro o senza perdita.
 10. **A – Ripristino di un backup più nuovo perdeva tabelle in silenzio** (ipotesi 9, 11).
     Ora viene rifiutato prima di toccare i dati; anche righe senza `id`/`payload`.
 11. **B – Cassaforte senza "vince il più recente" sul server** (ipotesi 10): l'upsert
-    sovrascriveva sempre. Migrazione `0013` (solo aggiunte, rieseguibile). **Da eseguire a mano
-    su Supabase** (non applicata da qui).
+    sovrascriveva sempre. Migrazione `0013` (solo aggiunte, rieseguibile). Se sia presente in
+    produzione si verifica con la pipeline (PR 63), non a mano.
 
 ## Comportamenti verificati e corretti già prima (non difetti)
 
@@ -97,6 +97,10 @@ dati incoerenti recuperabili; **B** = raro o senza perdita.
   si sceglie backup o cloud.
 
 ## Rischi residui e decisioni architetturali aperte
+
+> **Aggiornamento:** elenco storico, scritto alla PR 37. Conflitti (P1), paziente cancellato con dati nuovi (P2),
+> file immutabili (P3), ripristino annullabile (P4) e protocollo minimo (P5) sono stati realizzati nelle PR 40-44.
+> L'orologio ibrido è stato scartato. I limiti ancora validi sono in [TECHNICAL-DEBT.md](TECHNICAL-DEBT.md).
 
 - **Ultima-modifica-vince per record intero**: due modifiche offline allo stesso record su due
   telefoni → una delle due si perde (quella con l'ora più vecchia). È la regola di progetto;

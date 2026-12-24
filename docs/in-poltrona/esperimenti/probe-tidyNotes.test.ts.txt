@@ -1,0 +1,102 @@
+import { it } from 'vitest'
+import { writeFileSync } from 'node:fs'
+import { tidyNotes, notesAsText, plainNotes, classify } from './tidyNotes'
+import { tidyDictation } from '../ui/useDictation'
+
+const CASES: [string, string][] = [
+  ['T01', 'Sensibilità al freddo settore inferiore. Controllare il 36 alla prossima seduta. Non utilizza lo scovolino. Indice di placca diciotto per cento. Richiamo tra quattro mesi.'],
+  ['T02', 'indice di placca diciotto per cento'],
+  ['T03', 'indice di placca 1 8 per cento'],
+  ['T04', 'indice di placca 18 per cento'],
+  ['T05', 'tasca di sei millimetri sul trentasei'],
+  ['T06', 'tasca sul dente uno sei di cinque millimetri'],
+  ['T07', 'tasca di quattro virgola cinque millimetri'],
+  ['T08', 'non sanguina al sondaggio'],
+  ['T09', 'nessun sanguinamento al sondaggio'],
+  ['T10', 'placca scarsa, non sanguinamento'],
+  ['T11', 'tasca 5 millimetri zona 46 anzi 4 millimetri non 5'],
+  ['T12', 'tasca di 5 mm sul 36 no aspetta, il 46'],
+  ['T13', 'controllare il punto di contatto tra 36 e 37'],
+  ['T14', 'fatto notare al paziente il sanguinamento'],
+  ['T15', 'fatto ablazione con ultrasuoni'],
+  ['T16', 'il paziente non riferisce dolore'],
+  ['T17', 'forse una carie sul 26, sembra una macchia'],
+  ['T18', 'nessun sanguinamento. Sanguinamento al sondaggio diffuso.'],
+  ['T19', 'placca abbondante. Placca scarsa.'],
+  ['T20', 'non ho fatto air polishing perché il paziente ha asma'],
+  ['T21', 'non utilizza il filo e poi non usa lo scovolino'],
+  ['T22', 'sanguinamento al sondaggio. Non sanguinamento al sondaggio.'],
+  ['T23', 'richiamo tra quattro mesi anzi tre mesi'],
+  ['T24', 'richiamo tra sedici settimane'],
+  ['T25', 'indice di sanguinamento venticinque per cento'],
+  ['T26', 'indice di placca trentacinque per cento'],
+  ['T27', 'tasche di sette millimetri'],
+  ['T28', 'tasca di 3 mm sul 36. Tasca di 3 mm sul 46.'],
+  ['T29', 'paziente diabetico, non fuma'],
+  ['T30', 'consigliato di non usare lo spazzolino duro'],
+  ['T31', 'evitare il collutorio alla clorexidina per due settimane'],
+  ['T32', 'riferisce che sanguina quando usa il filo'],
+  ['T33', 'il paziente riferisce sensibilità al freddo e placca sugli incisivi'],
+  ['T34', 'nessuna mobilità. Mobilità grado 2 sul 41.'],
+  ['T35', 'ho eseguito levigatura radicolare quadrante tre e quattro'],
+  ['T36', 'allergia al lattice'],
+  ['T37', 'paziente in gravidanza, rimandato il fluoro'],
+  ['T38', 'sembra migliorata l\'igiene domiciliare'],
+  ['T39', 'placca interprossimale e poi tartaro linguale'],
+  ['T40', 'tasca 5 mm 36 distale e 6 mm 37 mesiale'],
+  ['T41', 'punto bianco sul 21'],
+  ['T42', 'sanguinamento assente'],
+  ['T43', 'non presenta tartaro'],
+  ['T44', 'senza sanguinamento'],
+  ['T45', 'tasche di 5 mm. Tasche di 5 mm zona 36.'],
+  ['T46', 'placca'],
+  ['T47', 'Richiamo tra quattro mesi. Richiamo tra sei mesi.'],
+  ['T48', 'controllo tra un mese sul 36 forse da estrarre'],
+  ['T49', 'ventidue per cento indice di placca'],
+  ['T50', 'tasca di cinque millimetri e mezzo'],
+  ['T51', 'indice di placca diciotto percento'],
+  ['T52', 'ehm allora dente 4 7 tasca di 6'],
+  ['T53', 'il paziente dice di non usare mai lo scovolino ma usa il filo'],
+  ['T54', 'gengive infiammate non molto'],
+  ['U01', 'carie sul 26. Nessuna carie.'],
+  ['U02', 'placca 1. Placca 18.'],
+  ['U03', 'tasche di 5 mm sul 36. Anzi 4.'],
+  ['U04', 'tasche di 5 mm sul 36. No aspetta, il 46.'],
+  ['U05', 'non si osserva tartaro'],
+  ['U06', 'non rilevo tasche patologiche'],
+  ['U07', 'non c\'è placca'],
+  ['U08', 'nega dolore'],
+  ['U09', 'tartaro. Non presenta tartaro.'],
+  ['U10', 'sanguinamento al sondaggio sul 16 e poi non sul 26'],
+  ['U11', 'Sanguinamento al sondaggio'],
+  ['U12', 'mobilità assente, ipersensibilità no'],
+  ['U13', 'non è stato applicato fluoro'],
+  ['U14', 'il paziente rifiuta il fluoro'],
+  ['U15', 'placca abbondante. Placca abbondante sugli incisivi. Placca'],
+  ['U16', 'non eseguito sondaggio'],
+  ['U17', 'forse tasca sul 47 da ricontrollare'],
+  ['U18', 'non sembra esserci carie'],
+  ['U19', 'tasche fino a 6 mm, poi 4 mm dopo la levigatura'],
+  ['U20', 'riferisce dolore? no, non riferisce dolore'],
+  ['U21', 'gengivite lieve diagnosi da confermare dal dentista'],
+  ['U22', 'indice di placca 18%. Indice di placca 1%.'],
+  ['U23', 'sanguinamento sul 1. Sanguinamento sul 16.'],
+  ['V01', 'Carie. Nessuna carie.'],
+  ['V02', 'Dolore. Non riferisce dolore.'],
+  ['V03', 'Richiamo tra 4 mesi. Richiamo tra 4 mesi sul 36 forse.'],
+  ['V04', 'Placca 30% Placca 3%'],
+  ['V05', 'tasche 5 mm zona 36 e 37 sanguinamento al sondaggio placca scarsa consigliato scovolino non usa il filo prossimo richiamo tra tre mesi'],
+  ['T55', 'Prestazioni: detartrasi e lucidatura. Consigliato spazzolino elettrico'],
+]
+
+it('probe', () => {
+  const out = CASES.map(([id, input]) => {
+    const dict = tidyDictation(input)
+    const tidy = tidyNotes(input)
+    const tidyAfterDict = tidyNotes(dict)
+    return { id, input, dictation: dict, tidy, tidyAfterDict, asText: notesAsText(tidyAfterDict), plain: plainNotes(tidyAfterDict), idem: tidyNotes(tidyAfterDict) === tidyAfterDict }
+  })
+  writeFileSync('/tmp/inpoltrona/probe-out.json', JSON.stringify(out, null, 2))
+  const cls = ['Controllare il 36 alla prossima seduta', 'Non utilizza lo scovolino', 'Non sanguina', 'Nessun sanguinamento', 'Indice di placca 18%', 'Riferisce sensibilità al freddo', 'Fatto notare il sanguinamento', 'Non ho fatto air polishing']
+  writeFileSync('/tmp/inpoltrona/probe-classify.json', JSON.stringify(cls.map((c) => [c, classify(c)]), null, 2))
+})
