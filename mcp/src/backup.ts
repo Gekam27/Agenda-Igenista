@@ -20,7 +20,7 @@ import {
   importRawKey,
   type KdfParams,
 } from '../../src/data/crypto/crypto'
-import type { AiNote, Appointment, BackupFile, Patient, Settings, Studio, TreatmentType, Visit } from '../../src/data/types'
+import type { AiNote, Appointment, BackupFile, Consent, Patient, Settings, Studio, TreatmentType, Visit } from '../../src/data/types'
 
 /** Dati decifrati, tutti in memoria. Le foto non vengono mai lette. */
 export interface Dataset {
@@ -30,6 +30,8 @@ export interface Dataset {
   patients: Patient[]
   appointments: Appointment[]
   visits: Visit[]
+  /** Solo per sapere chi non vuole promemoria: testo e firma non si tengono in memoria. */
+  consents: Consent[]
   aiNotes: AiNote[]
   settings?: Partial<Settings>
 }
@@ -47,7 +49,7 @@ export interface Row {
   [plain: string]: unknown
 }
 
-export const TABLES = ['studios', 'treatmentTypes', 'patients', 'appointments', 'visits', 'aiNotes'] as const
+export const TABLES = ['studios', 'treatmentTypes', 'patients', 'appointments', 'visits', 'consents', 'aiNotes'] as const
 const WRAP_AAD = aad('vault', 'dek')
 
 /** File di backup troppo grandi non si aprono (limite di sicurezza: 200 MB). */
@@ -157,6 +159,7 @@ export async function decodeTables(
     patients: out.patients as Patient[],
     appointments: out.appointments as Appointment[],
     visits: out.visits as Visit[],
+    consents: (out.consents as Consent[]).map((c) => ({ ...c, text: '', signature: '', signerName: '' })),
     aiNotes: out.aiNotes as AiNote[],
     settings,
   }

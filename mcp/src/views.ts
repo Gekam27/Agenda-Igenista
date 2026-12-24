@@ -7,6 +7,7 @@ import type { Appointment, ISODate, Patient, Visit } from '../../src/data/types'
 import { addDays, ageAt, formatDate, formatLong, formatMonth, startOfWeek, today } from '../../src/domain/dates'
 import { buildPrepare } from '../../src/domain/giornale'
 import { comparePerio, hasPerioData, perioSummary } from '../../src/domain/perio'
+import { remindersBlocked } from '../../src/domain/informativa'
 import { DEFAULT_RECALL_MONTHS, RECALL_LOOKAHEAD_DAYS, addMonths, lastSession, recallDue, recallMonthsFor, recallState, type LastSession } from '../../src/domain/recalls'
 import { notesAsText } from '../../src/domain/tidyNotes'
 import type { Dataset } from './backup'
@@ -68,6 +69,11 @@ export class Views {
       return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`
     }
     throw new Error(`Data non riconosciuta: "${input}". Usa oggi, domani, ieri, AAAA-MM-GG o GG/MM/AAAA.`)
+  }
+
+  private noReminders(patientId: string) {
+    const no = remindersBlocked(this.d.consents.filter((c) => c.patientId === patientId))
+    return no ? ' · NON VUOLE PROMEMORIA: non proporre messaggi o telefonate' : ''
   }
 
   private studio(id?: string) {
@@ -225,7 +231,7 @@ export class Views {
     const last = lastSession(visits, this.d.appointments.filter((a) => a.patientId === p.id), t)
     if (last) {
       const due = recallDue(p, last, this.d.settings)
-      out.push(`- Richiamo: ogni ${recallMonthsFor(p, this.d.settings)} mesi, prossimo ${formatMonth(due)}`)
+      out.push(`- Richiamo: ogni ${recallMonthsFor(p, this.d.settings)} mesi, prossimo ${formatMonth(due)}${this.noReminders(p.id)}`)
     }
     const next = this.nextAppointment(p.id, t)
     out.push(`- Prossimo appuntamento: ${next ? `${formatLong(next.date)} ${next.time}, ${this.studio(next.studioId)}` : 'nessuno'}`)
@@ -295,6 +301,7 @@ export class Views {
         `- ${this.p.label(r.p)} · scadenza ${formatMonth(r.due)}${late} · stato: ${r.state.replace('_', ' ')} · ultima seduta ${formatDate(
           r.last.date,
         )} (${this.treatment(r.last.treatmentTypeId)}, ${this.studio(r.last.studioId)})` +
+          this.noReminders(r.p.id) +
           (r.next ? ` · prenotato il ${formatDate(r.next.date)}` : ''),
       )
     }

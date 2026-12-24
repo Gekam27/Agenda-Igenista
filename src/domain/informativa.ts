@@ -1,4 +1,5 @@
-import { CONSENT_PURPOSES, type Consent, type ConsentPurpose, type Photo, type RecipientRole, type ShareRecord } from '../data/types'
+import type { DataStore } from '../data/store'
+import { CONSENT_PURPOSES, type Consent, type ConsentPurpose, type Photo, type PhotoKind, type RecipientRole, type ShareRecord } from '../data/types'
 
 /** Cambia quando cambia il testo: ogni consenso salva la versione e il testo firmato. */
 export const INFORMATIVA_VERSION = '2026-12.2'
@@ -87,6 +88,25 @@ export function shareState(list: Consent[], role: RecipientRole): ConsentState {
 
 /** Il consenso alle foto riguarda foto intraorali e radiografie, non i documenti. */
 export const needsPhotoConsent = (p: Pick<Photo, 'kind'>) => p.kind !== 'documento'
+
+/*
+ * Usi clinici e usi facoltativi. Un no blocca solo l'uso facoltativo che il paziente ha rifiutato;
+ * il consenso assente non è un no e non blocca. Tabella completa: docs/PAZIENTI-E-CARTELLE.md.
+ */
+
+/** Il no alle foto blocca foto intraorali, radiografie (nominate nel testo firmato) e foto profilo. I documenti clinici no. */
+export const photoBlocked = (list: Consent[], kind: PhotoKind) => needsPhotoConsent({ kind }) && isRefused(consentState(list, 'foto'))
+
+/** Il no ai promemoria blocca telefonata e messaggio di richiamo. Scadenza del richiamo, appuntamenti e telefono in scheda restano. */
+export const remindersBlocked = (list: Consent[]) => isRefused(consentState(list, 'promemoria'))
+
+/** Da chiamare subito prima di salvare: il no può essere arrivato da un altro dispositivo a pagina aperta. */
+export async function assertPhotoAllowed(store: Pick<DataStore, 'consents'>, patientId: string, ...kinds: PhotoKind[]): Promise<void> {
+  if (!kinds.some((kind) => needsPhotoConsent({ kind }))) return // i documenti clinici non dipendono da questo consenso
+  const list = await store.consents.byPatient(patientId)
+  if (kinds.some((k) => photoBlocked(list, k)))
+    throw new Error(`Il consenso alle foto è ${consentState(list, 'foto')}: si possono aggiungere solo documenti.`)
+}
 
 /** Il paziente ha detto un no di cui chi ha mandato il link non sapeva, anche se poi ha firmato di nuovo sì? */
 function refusedUnseen(list: Consent[], purpose: ConsentPurpose, s: ShareRecord): boolean {

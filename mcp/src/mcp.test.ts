@@ -13,11 +13,12 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { createDexieStore } from '../../src/data/dexieStore'
 import { loadDemoData } from '../../src/domain/seed'
 import type { BackupFile } from '../../src/data/types'
-import { WrongSecretError } from './backup'
+import { decryptBackup, unlockDek, WrongSecretError } from './backup'
 import { Privacy, patientCode } from './privacy'
 import { Session } from './session'
 import { configFromEnv, createServer } from './server'
 import { UnlockPage } from './unlock'
+import { Views } from './views'
 
 const PASS = 'frase segreta di prova'
 let dir: string
@@ -69,6 +70,29 @@ describe('backup dell’app', () => {
 
   it('senza sblocco non dà dati', async () => {
     await expect(session().views()).rejects.toThrow(/bloccata/)
+  })
+})
+
+describe('promemoria', () => {
+  it('chi li ha negati è segnato nei richiami, e la firma non resta in memoria', async () => {
+    const store = createDexieStore({ dbName: `mcp-consensi-${Date.now()}`, fastKdfForTests: true })
+    await store.vault.setUp(PASS)
+    for (const promemoria of [true, false]) {
+      const p = await store.patients.save({ firstName: 'Ada', lastName: `Prova${promemoria}`, studioIds: [] })
+      await store.visits.save({ patientId: p.id, date: '2025-01-10', notes: 'x' } as never)
+      await store.consents.save({
+        patientId: p.id, date: '2025-01-10', textVersion: 't', text: 'testo', controller: 'c', signerName: 'Ada', signerRole: 'paziente', signature: 'data:firma',
+        choices: { cura: true, foto: true, condivisione: true, promemoria },
+      })
+    }
+    const file = await store.backup.exportAll()
+    const data = await decryptBackup(file, await unlockDek(file, { passphrase: PASS }, true))
+    for (const c of data.consents) expect(c).toMatchObject({ signature: '', text: '', signerName: '' })
+    const no = data.patients.find((p) => p.lastName === 'Provafalse')!
+    expect(new Views(data).patientCard(patientCode(no.id))).toContain('NON VUOLE PROMEMORIA')
+    const lines = new Views(data).recalls().split('\n').filter((l) => l.startsWith('- P-'))
+    expect(lines).toHaveLength(2)
+    expect(lines.filter((l) => l.includes('NON VUOLE PROMEMORIA'))).toHaveLength(1)
   })
 })
 

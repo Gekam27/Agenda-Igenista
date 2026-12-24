@@ -15,6 +15,7 @@ import {
   type RecallItem,
   type RecallState,
 } from '../domain/recalls'
+import { remindersBlocked } from '../domain/informativa'
 import { Avatar } from '../ui/Avatar'
 import { Empty, PageHeader, Sheet, useToast } from '../ui/Feedback'
 import { errorMessage, useQuery } from '../ui/hooks'
@@ -46,9 +47,23 @@ export function Recalls() {
   const { data: list } = useQuery(() => buildRecallList(store, date, { studioId: studioId || undefined }), [date, studioId])
   const { data: upcoming } = useQuery(() => store.appointments.range(addDays(date, 1), addDays(date, STUDIO_DAYS_HORIZON)), [date])
   const { data: treatments } = useQuery(() => store.treatmentTypes.list({ includeArchived: true }), [])
+  const toContact = (list ?? []).filter((x) => x.state !== 'prenotato').map((x) => x.patient.id)
+  // Finché la risposta di un paziente non si sa (undefined) non si propone di contattarlo.
+  const { data: contacts } = useQuery(async () => {
+    const read = async (id: string): Promise<[string, Contact]> => {
+      try {
+        return [id, remindersBlocked(await store.consents.byPatient(id)) ? 'no' : 'si']
+      } catch {
+        return [id, 'illeggibile'] // riguarda solo lui, non tutto l'elenco
+      }
+    }
+    return new Map(await Promise.all(toContact.map(read)))
+  }, [toContact.join()])
   const [open, setOpen] = useState<RecallItem>()
   const [showDone, setShowDone] = useState(false)
 
+  // Il no arrivato a messaggio aperto lo chiude davvero: un sì firmato dopo non lo riapre.
+  if (open && contacts && contacts.get(open.patient.id) !== 'si') setOpen(undefined)
   if (!list || !studios || !settings || !upcoming || !treatments) return <main className="page" aria-busy="true" />
   const sMap = new Map(studios.map((s) => [s.id, s]))
   const count = (st: RecallState) => list.filter((x) => x.state === st).length
@@ -103,7 +118,7 @@ export function Recalls() {
               <p className="eyebrow">{title} ({items.length})</p>
               {!items.length && <p className="muted">{empty}</p>}
               {items.map((x) => (
-                <RecallCard key={x.patient.id} item={x} studios={sMap} studio={studioOf(x, sMap, studioId)} days={daysFor(x)} onMessage={() => setOpen(x)} />
+                <RecallCard key={x.patient.id} item={x} studios={sMap} studio={studioOf(x, sMap, studioId)} days={daysFor(x)} contact={contacts?.get(x.patient.id)} onMessage={() => setOpen(x)} />
               ))}
             </section>
           )
@@ -115,7 +130,7 @@ export function Recalls() {
         <Link to="/impostazioni#richiami" style={{ textDecoration: 'underline' }}>Impostazioni</Link>). Se nell’ultima seduta hai indicato il prossimo richiamo, vale quello.
       </p>
 
-      {open && (
+      {open && contacts?.get(open.patient.id) === 'si' && (
         <MessageSheet
           item={open}
           studio={studioOf(open, sMap, studioId)}
@@ -155,23 +170,28 @@ function suggestedDays(
 
 const dayLabel = (d: StudioDay) => `${weekdayShort(weekdayOf(d.date))} ${formatShort(d.date)}${d.time ? ` · ${displayTime(d.time)}` : ''}`
 
+/** Si può mandare un promemoria? `no` = negato o revocato; `illeggibile` = il consenso non si apre. */
+type Contact = 'si' | 'no' | 'illeggibile'
+
 function RecallCard({
   item: x,
   studios,
   studio,
   days,
+  contact,
   onMessage,
 }: {
   item: RecallItem
   studios: Map<string, Studio>
   studio?: Studio
   days: StudioDay[]
+  contact?: Contact
   onMessage: () => void
 }) {
   const toast = useToast()
   const p = x.patient
-  const tel = telLink(p.phone)
-  const canWa = !!whatsappLink(p.phone, '')
+  const tel = contact === 'si' ? telLink(p.phone) : undefined
+  const canWa = contact === 'si' && !!whatsappLink(p.phone, '')
   const mark = async (status: RecallContactStatus | undefined, msg: string) => {
     try {
       await setRecallContact(store, p.id, x.due, status)
@@ -221,7 +241,14 @@ function RecallCard({
               </div>
             </div>
           )}
-          {p.phone && !tel && <p className="small muted">Il telefono in scheda non si riconosce (forse sono due numeri). <Link to={`/pazienti/${p.id}/modifica`}>Controllalo</Link></p>}
+          {contact === 'no' && (
+            <p className="small muted">
+              Non vuole promemoria dei richiami: telefonata e WhatsApp sono bloccati. Puoi fissare il prossimo appuntamento in studio.{' '}
+              <Link to={`/pazienti/${p.id}/consenso`} style={{ textDecoration: 'underline' }}>Consenso</Link>
+            </p>
+          )}
+          {contact === 'illeggibile' && <p className="small muted">Il suo consenso non si riesce a leggere su questo dispositivo: telefonata e WhatsApp restano bloccati.</p>}
+          {p.phone && contact === 'si' && !tel && <p className="small muted">Il telefono in scheda non si riconosce (forse sono due numeri). <Link to={`/pazienti/${p.id}/modifica`}>Controllalo</Link></p>}
           {!p.phone && <p className="small muted">Nessun telefono in scheda. <Link to={`/pazienti/${p.id}/modifica`}>Aggiungilo</Link></p>}
           <div className="row wrap" style={{ gap: 8 }}>
             {tel && (

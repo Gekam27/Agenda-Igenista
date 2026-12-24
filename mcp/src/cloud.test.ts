@@ -125,6 +125,11 @@ describe('giro automatico col cloud', () => {
 
     // L'igienista la scarta: la sera dopo l'AI non la ripropone.
     await phone.aiNotes.save({ ...prep, dismissed: true })
+    // Intanto la paziente nega i promemoria: il no arriva anche all'AI.
+    await phone.consents.save({
+      patientId: patient.id, date: appt.date, textVersion: 't', text: 't', controller: 'c', signerName: 'n', signerRole: 'paziente', signature: '',
+      choices: { cura: true, foto: true, condivisione: true, promemoria: false },
+    })
     await engine.sync(cloud.remote())
     s.lock()
     const again = await client.callTool({
@@ -132,6 +137,9 @@ describe('giro automatico col cloud', () => {
       arguments: { data: appt.date, note: [{ paziente: code, testo: 'Altro testo' }] },
     })
     expect(text(again)).toMatch(/0 note salvate.*già scartate/)
+    const card = text(await client.callTool({ name: 'scheda_paziente', arguments: { paziente: code } }))
+    if (card.includes('- Richiamo:')) expect(card).toContain('NON VUOLE PROMEMORIA')
+    expect((await s.views())['d'].consents).toHaveLength(1)
     await engine.sync(cloud.remote())
     expect((await phone.aiNotes.byDate(appt.date)).find((n) => n.id === prep.id)?.text).toContain('ripetere il sondaggio')
     await page.close()
