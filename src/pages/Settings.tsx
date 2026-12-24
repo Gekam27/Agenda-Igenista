@@ -18,6 +18,7 @@ import { hasGoodVoice, pickVoice, speak, speechAvailable, useItalianVoices, voic
 import { createPasskey, isCancel, passkeySupport, PasskeyUnsupportedError } from '../platform/passkey'
 import { InsufficientSpaceError } from '../data/dexieStore'
 import { SyncSection } from './Sync'
+import { setTestMode, testModeOn } from '../ui/testMode'
 import { ConflictNotice } from './Conflicts'
 import { syncNow } from '../sync'
 import { NativeDateTime } from '../ui/NativeDateTime'
@@ -63,6 +64,7 @@ export function Settings() {
       <Backup s={s} />
       <Storage />
       <Demo />
+      <TestMode />
 
       {requireUnlock && (
         <button className="btn btn-block" onClick={() => { vault.lock(); toast('App bloccata') }}>
@@ -618,6 +620,34 @@ function Demo() {
         </>
       )}
       <button className="btn btn-danger" disabled={wipe.busy} onClick={() => wipe.run()}><Icon name="trash" size={18} /> Cancella tutti i dati</button>
+    </section>
+  )
+}
+
+/** Modalità di test: collegamento alle prove tecniche con dati sintetici (invio della nota al PC). */
+function TestMode() {
+  const [on, setOn] = useState(testModeOn)
+  return (
+    <section className="box" id="test">
+      <p className="eyebrow">Prove tecniche</p>
+      <label className="row-between" style={{ minHeight: 44 }}>
+        <span>Modalità di test</span>
+        <input
+          type="checkbox"
+          checked={on}
+          onChange={(e) => {
+            setTestMode(e.target.checked)
+            setOn(testModeOn())
+          }}
+        />
+      </label>
+      <p className="soft small">Per le prove dell’invio al PC. La pagina di prova usa solo una nota inventata. Accesa, mostra anche «Trasferisci al PC» nei documenti della seduta In poltrona, che invia la nota approvata vera del paziente.</p>
+      {on && (
+        <Link className="row-between" to="/prova/invia-pc" style={{ color: 'var(--color-text)', minHeight: 44 }}>
+          <span>Prova invio della nota al PC</span>
+          <Icon name="next" size={18} />
+        </Link>
+      )}
     </section>
   )
 }

@@ -35,6 +35,7 @@ const TITLES: [string, string][] = [
   ['/recap', 'Recap'],
   ['/richiami', 'Richiami'],
   ['/impostazioni', 'Impostazioni'],
+  ['/prova/invia-pc', 'Prova invio al PC'],
   ['/da-rivedere', 'Da rivedere'],
   ['/esporta-ai', 'Esporta per la tua AI'],
 ]

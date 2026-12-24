@@ -5,21 +5,25 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && node scripts/check-pc-bundle.mjs",
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "build:prova": "tsc -b && vite build --mode prova --outDir dist-prova",
+    "build:prova": "tsc -b && vite build --mode prova --outDir dist-prova && node scripts/check-pc-bundle.mjs dist-prova",
     "db:test": "supabase/tests/run.sh",
     "build:e2e-sync": "VITE_SUPABASE_URL=https://finto.supabase.co VITE_SUPABASE_ANON_KEY=finta vite build --outDir dist-sync",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "e2e:poltrona-stack": "E2E_POLTRONA_STACK=1 playwright test -c e2e/poltrona-qa.config.ts --trace off"
   },
   "dependencies": {
+    "@hpke/core": "^1.10.1",
     "@supabase/supabase-js": "^2.120.0",
     "date-fns": "^4.4.0",
     "dexie": "^4.4.7",
     "hash-wasm": "^4.13.0",
+    "jsqr": "^1.4.0",
+    "qrcode-generator": "^2.0.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7"
