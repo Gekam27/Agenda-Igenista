@@ -38,8 +38,12 @@ export function Privacy() {
 
   const remove = async (id: string, name: string) => {
     if (!confirm(`Cancellare per sempre la scheda di ${name}? Visite, foto, consensi e registro di questo paziente spariscono e non si possono recuperare. Per i tuoi compensi restano solo data, studio, tipo e durata delle sedute segnate come fatte o non presentate, senza nome.`)) return
-    if (!(await deletePatient(store, id, (m) => confirm(m)))) return
-    toast('Scheda cancellata')
+    try {
+      if (!(await deletePatient(store, id, (m) => confirm(m)))) return
+      toast('Scheda cancellata')
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Scheda non cancellata: riprova')
+    }
   }
 
   return (

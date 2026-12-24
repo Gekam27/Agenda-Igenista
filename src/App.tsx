@@ -4,6 +4,7 @@ import { store, vault } from './data'
 import { ensureDefaultTreatments } from './domain/seed'
 import { startNotificationLoop } from './notifications/client'
 import { refreshMorningPush } from './notifications/push'
+import { startSnapshotExpiry } from './platform/snapshotExpiry'
 import { startAutoSync } from './sync'
 import { Agenda } from './pages/Agenda'
 import { AiExport } from './pages/AiExport'
@@ -131,6 +132,7 @@ export default function App() {
   useEffect(() => {
     startNotificationLoop()
     startConsentGuard()
+    startSnapshotExpiry(store)
     startAutoSync()
   }, [])
   return (
