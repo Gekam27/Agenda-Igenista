@@ -24,6 +24,7 @@ import {
   expectedPaymentDate,
   monthOf,
   monthRange,
+  mergeDoc,
   mergeEdits,
   parseField,
   parseMonth,
@@ -352,7 +353,7 @@ export function EcmPage() {
     const start = settings.ecmTrienniumStart ?? trienniumFor(Number(now.slice(0, 4)))
     const target = settings.ecmTarget ?? DEFAULT_ECM_TARGET
     const [all, docs] = await Promise.all([store.ecm.list(), store.docs.list()])
-    return { settings, start, target, all, docIds: new Set(docs.map((d) => d.id)), p: ecmProgress(all, start, target, now) }
+    return { settings, start, target, all, docs: new Map(docs.map((d) => [d.id, d])), p: ecmProgress(all, start, target, now) }
   }, [])
   if (!data) return <main className="page" aria-busy="true" />
   const { p } = data
@@ -402,7 +403,7 @@ export function EcmPage() {
             <button type="button" className="card" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => setEdit({ ...c, creditsText: numText(c.credits) })}>
               <div className="grow stack-sm" style={{ gap: 2 }}>
                 <p className="strong">{c.title}</p>
-                <p className="muted small">{formatDate(c.date)} · {c.kind}{c.provider ? ` · ${c.provider}` : ''}{c.docId && data.docIds.has(c.docId) ? ' · attestato' : ''}</p>
+                <p className="muted small">{formatDate(c.date)} · {c.kind}{c.provider ? ` · ${c.provider}` : ''}{c.docId && data.docs.has(c.docId) ? ' · attestato' : ''}</p>
               </div>
               <p className="strong num">{numText(c.credits)}</p>
             </button>
@@ -410,15 +411,17 @@ export function EcmPage() {
         ))}
       </div>
 
-      {edit && <EcmSheet edit={edit} setEdit={setEdit} hasDoc={!!edit.docId && data.docIds.has(edit.docId)} />}
+      {edit && <EcmSheet edit={edit} setEdit={setEdit} doc={edit.docId ? data.docs.get(edit.docId) : undefined} />}
       {cfg && <EcmConfigSheet start={data.start} target={data.target} onClose={() => setCfg(false)} />}
     </main>
   )
 }
 
-function EcmSheet({ edit, setEdit, hasDoc }: { edit: Partial<EcmCourse> & { creditsText?: string; file?: File }; setEdit: (e?: typeof edit) => void; hasDoc: boolean }) {
+function EcmSheet({ edit, setEdit, doc: attached }: { edit: Partial<EcmCourse> & { creditsText?: string; file?: File }; setEdit: (e?: typeof edit) => void; doc?: WorkDoc }) {
   const toast = useToast()
   const [start] = useState(edit)
+  const [startDoc] = useState(attached)
+  const hasDoc = !!attached
   const upd = (p: Partial<typeof edit>) => setEdit({ ...edit, ...p })
   const save = useAsyncAction(async () => {
     const credits = parseNum(edit.creditsText)
@@ -430,15 +433,11 @@ function EcmSheet({ edit, setEdit, hasDoc }: { edit: Partial<EcmCourse> & { cred
       const file = await prepareDoc(edit.file)
       // Se l'attestato è stato cancellato dai documenti se ne crea uno nuovo; se c'è, si cambia solo il file.
       const old = docId ? await store.docs.get(docId) : undefined
-      const doc = await store.docs.save({
-        id: old?.id,
-        title: old?.title ?? `Attestato ECM: ${edit.title.trim()}`,
-        category: old?.category ?? 'ecm',
-        date: old?.date ?? edit.date,
-        expires: old?.expires,
-        notes: old?.notes,
-        ...file,
-      })
+      const doc = await store.docs.save(
+        old
+          ? mergeDoc(startDoc ?? old, old, old, file)
+          : { title: `Attestato ECM: ${edit.title.trim()}`, category: 'ecm', date: edit.date, ...file },
+      )
       docId = doc.id
       // Se il salvataggio del corso non riesce, riprovando non si crea un secondo documento.
       setEdit({ ...edit, docId, file: undefined })
@@ -816,14 +815,14 @@ function DocSheet({ edit, setEdit }: { edit: Partial<WorkDoc> & { file?: File };
     const file = edit.file ? await prepareDoc(edit.file) : undefined
     const mine: WorkDocInput = {
       id: edit.id,
+      updatedAt: start.updatedAt,
       title: edit.title.trim(),
       category: edit.category ?? 'altro',
       date: edit.date ?? today(),
       expires: edit.expires || undefined,
       notes: edit.notes?.trim() || undefined,
     }
-    const { id, title, category, date, expires, notes } = mergeEdits<WorkDocInput>(start, mine, edit.id ? await store.docs.get(edit.id) : undefined)
-    await store.docs.save({ id, title, category, date, expires, notes, ...file })
+    await store.docs.save(mergeDoc(start, mine, edit.id ? await store.docs.get(edit.id) : undefined, file))
     toast('Documento salvato')
     setEdit(undefined)
   })

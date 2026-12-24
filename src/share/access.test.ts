@@ -20,6 +20,8 @@ let calls: string[]
 /** Righe che l'aggiornamento di shared_cards tocca davvero. */
 let touched: { id: string }[]
 let offline: boolean
+/** Righe che la lettura di shared_cards restituisce. */
+let cards: object[]
 /** Rete ferma: la richiesta parte e non risponde mai. */
 let stalled: (url: string) => boolean
 
@@ -31,6 +33,7 @@ beforeEach(() => {
   calls = []
   touched = []
   offline = false
+  cards = []
   stalled = () => false
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input)
@@ -39,6 +42,7 @@ beforeEach(() => {
     if (offline) throw new TypeError('Failed to fetch')
     if (url.includes('/logout')) return new Response(null, { status: 204 })
     if (url.includes('/shared_cards')) {
+      if ((init?.method ?? 'GET') === 'GET') return new Response(JSON.stringify(cards), { status: 200, headers: { 'content-type': 'application/json' } })
       const wantsRows = /representation/.test(new Headers(init?.headers).get('prefer') ?? '')
       return new Response(wantsRows ? JSON.stringify(touched) : null, { status: wantsRows ? 200 : 204, headers: { 'content-type': 'application/json' } })
     }
@@ -165,5 +169,45 @@ describe('cancellazione di un paziente con link ancora attivi', () => {
     const log = await store.shares.byPatient(p.id)
     expect(log.find((s) => s.linkId === 'attivo')?.linkRevokedAt).toBeTruthy()
     expect(log.find((s) => s.linkId === 'fermo')?.linkRevokedAt).toBeUndefined()
+  }, 20_000)
+})
+
+describe('link aperti che questo dispositivo non conosce', () => {
+  const PASS = 'frase segreta di prova'
+  const card = (id: string, over = {}) => ({ id, created_at: '2026-12-20T14:30:00Z', expires_at: '2099-01-01T00:00:00Z', opened_count: 1, max_opens: 5, ...over })
+  it('ripristinato un backup senza il paziente, il suo link si ritrova sul server; quello di chi c è no', async () => {
+    login('aal2')
+    const { store } = await freshStore()
+    const { knownLinkIds } = await import('./consentLinks')
+    const { activeLinks } = await import('./link')
+    const share = (patientId: string, linkId: string) =>
+      store.shares.add({ patientId, date: '2026-12-20', recipient: 'Dott. Neri', recipientRole: 'dentista', fields: [], photoIds: [], visitCount: 1, method: 'link', fileName: 'x.pdf', linkId, linkExpiresAt: '2099-01-01T00:00:00Z' })
+    const old = await store.patients.save({ firstName: 'Ada', lastName: 'Prova', studioIds: [] })
+    const file = await store.backup.exportAll()
+    const fresh = await store.patients.save({ firstName: 'Bea', lastName: 'Prova', studioIds: [] })
+    await share(old.id, 'vecchio')
+    await share(fresh.id, 'nuovo')
+    cards = [card('vecchio'), card('nuovo'), card('finito', { opened_count: 5 })]
+    const unknown = async () => {
+      const known = await knownLinkIds(store)
+      return (await activeLinks())!.filter((l) => !known.has(l.id)).map((l) => l.id)
+    }
+    expect(await unknown()).toEqual([])
+    await store.backup.importAll(file, { passphrase: PASS })
+    expect(await store.patients.get(fresh.id)).toBeUndefined()
+    expect(await unknown()).toEqual(['nuovo'])
+    const get = calls.find((c) => c.startsWith('GET') && c.includes('/shared_cards'))!
+    expect(get).toContain('revoked=eq.false')
+    expect(get).toContain('expires_at=gt.')
+    expect(get).not.toContain('ciphertext')
+  })
+  it('senza secondo fattore o senza rete non dice "nessuno"', async () => {
+    const { activeLinks } = await import('./link')
+    expect(await activeLinks()).toBeNull()
+    login('aal1')
+    expect(await activeLinks()).toBeNull()
+    login('aal2')
+    offline = true
+    await expect(activeLinks()).rejects.toThrow(/rete|connessione/)
   }, 20_000)
 })

@@ -1440,7 +1440,10 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
     const anc = [...new Set([rLin.ver, ...(base.ver ? [base.ver] : []), ...(base.anc ?? []), ...(rLin.anc ?? [])])].slice(0, 128)
     // Subito dopo la cancellazione, uguale su ogni telefono (niente "adesso").
     const at = new Date(t(r.updatedAt) + 1).toISOString()
-    const conflict = await buildConflict('patients', r.id, { kind: 'deleted-elsewhere', lostAt: r.updatedAt, lostVer: rLin.ver, winnerVer: ver, ...(rLin.unsent && rLin.unsent !== base.ver && !base.anc?.includes(rLin.unsent) ? { unsentEdit: true } : {}) })
+    // L'ultima versione che chi ha cancellato aveva della scheda (mai inviata, o inviata ma mai arrivata qui): se qui
+    // non si conosce, i dati che tornano sono più vecchi. I dati non ci sono più da nessuna parte (GDPR): va detto.
+    const missed = [rLin.unsent, base.ver && rLin.anc?.[0]].some((v) => v && v !== base.ver && !base.anc?.includes(v))
+    const conflict = await buildConflict('patients', r.id, { kind: 'deleted-elsewhere', lostAt: r.updatedAt, lostVer: rLin.ver, winnerVer: ver, ...(missed ? { unsentEdit: true } : {}) })
     return db.transaction('rw', [db.patients, db.outbox, db.syncMeta, db.conflicts, db.graves, ...PATIENT_CHILD_TABLES.map((x) => db.table(x))], async () => {
       const meta = (await db.syncMeta.get('sync')) as SyncMeta | undefined
       if (!meta || linkOf(meta) !== link) throw new SyncAbortedError()

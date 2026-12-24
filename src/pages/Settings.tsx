@@ -19,6 +19,7 @@ import { createPasskey, isCancel, passkeySupport, PasskeyUnsupportedError } from
 import { InsufficientSpaceError } from '../data/dexieStore'
 import { SyncSection } from './Sync'
 import { ConflictNotice } from './Conflicts'
+import { UnknownLinksNotice } from './OpenLinks'
 import { syncNow } from '../sync'
 import { NativeDateTime } from '../ui/NativeDateTime'
 
@@ -482,6 +483,7 @@ function Backup({ s }: { s: AppSettings }) {
       <button className="btn btn-primary" disabled={exp.busy} onClick={() => exp.run()}>{exp.busy ? 'Preparo il file…' : 'Fai il backup adesso'}</button>
       <button className="btn" onClick={() => setRestore(true)}>Ripristina da un backup</button>
       <UndoRestore />
+      <UnknownLinksNotice />
       {restore && <RestoreSheet onClose={() => setRestore(false)} />}
     </section>
   )

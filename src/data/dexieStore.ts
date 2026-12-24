@@ -632,7 +632,7 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
    * partito da `base` (l'updatedAt del record caricato), ma intanto la sincronizzazione o un'altra
    * scheda ne ha scritta un'altra. Si conserva come conflitto, come una modifica parallela (P1).
    */
-  async function overwritten(table: string, cur: Row | undefined, base: string | undefined, next: object, key: CryptoKey): Promise<Row[]> {
+  async function overwritten(table: string, cur: Row | undefined, base: string | undefined, next: object, key: CryptoKey, newFile = false): Promise<Row[]> {
     if (!cur || !base || base === cur.updatedAt) return []
     const list = history.get(`${table}:${cur.id}`) ?? []
     const unseen = list.slice(list.findIndex((h) => h.at === base) + 1).filter((h) => h.foreign && !h.kept).map((h) => h.foreign!)
@@ -640,8 +640,11 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     const out: Row[] = []
     for (const lost of unseen) {
       if (contentOf(await decode<object>(table, lost, key)) === contentOf(next)) continue
-      const rec = await conflictRecord(table, cur.id, { kind: 'edit', lostAt: lost.updatedAt, lostVer: trustedLineage(lost).ver, lostRow: lost })
-      out.push(await encode('conflicts', rec, key))
+      // Il file resta solo nella riga attuale: di una versione ancora precedente si tengono i dati.
+      const file = newFile && lost === cur
+      const rec = await conflictRecord(table, cur.id, { kind: 'edit', lostAt: lost.updatedAt, lostVer: trustedLineage(lost).ver, lostRow: lost, file })
+      const row = await encode('conflicts', rec, key)
+      out.push(file ? { ...row, image: cur.image, thumb: cur.thumb } : row)
     }
     return out
   }
@@ -809,6 +812,8 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
       size: input.file ? input.file.size : prevMeta!.size,
     }
     const clean = JSON.parse(JSON.stringify(meta)) as WorkDoc
+    // Con un file nuovo, quello che si sostituisce senza averlo visto si conserva con la sua versione.
+    const conflict = await overwritten('docs', old, input.updatedAt, clean, vault.key(), !!input.file)
     let row: PhotoRow
     if (input.file) {
       // File nuovo: chiave nuova.
@@ -822,14 +827,22 @@ export function createDexieStore(opts: DexieStoreOptions = {}): AgendaStore {
     } else {
       row = { ...old!, ...(await encode('docs', { ...clean, fileKey: prevMeta!.fileKey })) } as PhotoRow
     }
-    return db.transaction('rw', db.docs, db.outbox, db.vault, async () => {
+    let ver = ''
+    const res = await db.transaction('rw', db.docs, db.outbox, db.conflicts, db.vault, async () => {
       await guard()
       if (!sameRow(await db.docs.get(id), old)) return 'retry' as const
       const line = await rowLine('docs', id, now, old)
       await db.docs.put({ ...row, ...line })
       await track('docs', id, now)
+      await keepOverwritten(conflict)
+      ver = line.ver
       return meta
     })
+    if (res !== 'retry') {
+      noteWrite('docs', id, old, ver, now)
+      markKept('docs', id, conflict)
+    }
+    return res
   }
 
   /**

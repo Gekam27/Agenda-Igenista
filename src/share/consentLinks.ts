@@ -14,6 +14,13 @@ export function openLinks(shares: ShareRecord[], now = Date.now()): ShareRecord[
 /** Il registro da mostrare: senza gli invii annullati (di un link, solo se sul server è già chiuso). */
 export const sentShares = (shares: ShareRecord[]) => shares.filter((s) => s.delivery !== 'annullato' || (s.linkId && !s.linkRevokedAt))
 
+/** Gli id dei link che si possono revocare da una scheda: quelli nel registro di un paziente che c'è. */
+export async function knownLinkIds(store: Pick<DataStore, 'shares' | 'patients'>): Promise<Set<string>> {
+  const [shares, patients] = await Promise.all([store.shares.list(), store.patients.list({ includeArchived: true })])
+  const here = new Set(patients.map((p) => p.id))
+  return new Set(shares.flatMap((s) => (s.linkId && !s.linkRevokedAt && here.has(s.patientId) ? [s.linkId] : [])))
+}
+
 /** I link ancora aperti che il paziente non permette più (negazione o revoca del consenso). */
 export async function linksToClose(store: Stores, patientId?: string): Promise<ShareRecord[]> {
   const open = openLinks(patientId ? await store.shares.byPatient(patientId) : await store.shares.list())
