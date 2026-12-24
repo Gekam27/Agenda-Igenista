@@ -143,9 +143,11 @@ export function fakeSupabase() {
       const mine = [...cards.values()].filter((c) => aal === 'aal2' && c.owner_id === u?.id)
       if (method === 'POST') {
         if (!u || aal !== 'aal2') return json(route, 401, { message: 'permission denied' })
-        cards.set(body.id, { opened_count: 0, last_opened_at: null, revoked: false, ...body })
+        cards.set(body.id, { created_at: new Date().toISOString(), opened_count: 0, last_opened_at: null, revoked: false, ...body })
         return json(route, 201, undefined)
       }
+      // Senza id: tutti i propri link ancora aperti.
+      if (method === 'GET' && !url.searchParams.has('id')) return json(route, 200, mine.filter((c) => !c.revoked && String(c.expires_at) > new Date().toISOString()))
       const ids = (url.searchParams.get('id') ?? '').replace(/^(eq\.|in\.\()|\)$/g, '').split(',')
       const hit = mine.filter((c) => ids.includes(String(c.id)))
       if (method === 'PATCH') hit.forEach((c) => Object.assign(c, body))
