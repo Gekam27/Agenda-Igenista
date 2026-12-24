@@ -18,6 +18,7 @@ import {
   toMinutes,
   today,
   displayTime as T,
+  localDay,
 } from '../domain/dates'
 import { briefMinutes, buildBriefText } from '../domain/brief'
 import { speak, speechAvailable } from '../ui/speech'
@@ -29,7 +30,7 @@ import { chairPath } from '../ui/chairPath'
 import './calendar/oggi.css'
 import { Empty, Sheet, useToast } from '../ui/Feedback'
 import { STATUS_LABEL } from '../ui/format'
-import { useQuery } from '../ui/hooks'
+import { errorMessage, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { StudioBadge } from '../ui/studio'
 
@@ -114,7 +115,7 @@ function Journal({ date, now }: { date: string; now: string }) {
   if (!g || g.date !== date) return <main className="page" aria-busy="true" />
 
   const backupDays = settings?.lastBackupAt
-    ? Math.floor((Date.parse(today()) - Date.parse(settings.lastBackupAt.slice(0, 10))) / 864e5)
+    ? Math.floor((Date.parse(today()) - Date.parse(localDay(settings.lastBackupAt))) / 864e5)
     : Infinity
   const showBackupReminder = (studiosCount ?? 0) > 0 && backupDays >= 7 && !backupSnoozed
   const names = new Map<string, Set<string>>()
@@ -582,7 +583,11 @@ function AppointmentSheet({
   const toast = useToast()
   const { appointment: a, patient } = item
   const setStatus = async (s: AppointmentStatus) => {
-    await store.appointments.setStatus(a.id, s)
+    try {
+      await store.appointments.setStatus(a.id, s)
+    } catch (e) {
+      return toast(errorMessage(e))
+    }
     toast(`Segnato come “${STATUS_LABEL[s].toLowerCase()}”`)
     onClose()
   }

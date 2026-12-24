@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { store } from '../data'
 import { RECIPIENT_ROLES, SHARE_FIELDS, type Photo, type RecipientRole, type ShareField, type ShareRecord } from '../data/types'
-import { formatDate, formatShort, today } from '../domain/dates'
+import { formatDate, formatShort, localDay, today } from '../domain/dates'
 import { consentState, isRefused, latestConsent, needsPhotoConsent, revokedSince, shareState } from '../domain/informativa'
 import { fullName, nameAndBirth } from '../domain/patients'
 import { buildPatientPdf, DEFAULT_FIELDS, FIELD_LABEL, pdfFileName } from '../share/patientPdf'
@@ -193,7 +193,7 @@ export function SharePatient() {
           <p className="small">
             {state === 'negato'
               ? `Il ${formatDate(last.date)} il paziente non ha acconsentito all’invio della scheda.`
-              : `Il ${formatDate(revokedSince(consents, 'condivisione')!.slice(0, 10))} il paziente ha revocato il consenso all’invio della scheda.`}{' '}
+              : `Il ${formatDate(localDay(revokedSince(consents, 'condivisione')!))} il paziente ha revocato il consenso all’invio della scheda.`}{' '}
             PDF e link sono bloccati. Se ha cambiato idea, fai firmare un nuovo consenso.
           </p>
           <Link className="btn" to={`/pazienti/${id}/consenso`}>Nuovo consenso</Link>
@@ -364,7 +364,7 @@ function ShareList({ patientId, shares, cloud }: { patientId: string; shares: Sh
               {s.method === 'link' && (
                 <span className="muted">
                   {' · link '}
-                  {revoked ? 'revocato' : expired ? 'scaduto' : `fino al ${formatShort(s.linkExpiresAt!.slice(0, 10))}`}
+                  {revoked ? 'revocato' : expired ? 'scaduto' : `fino al ${formatShort(localDay(s.linkExpiresAt!))}`}
                   {st ? `, aperto ${st.opened} su ${st.maxOpens}` : ''}
                   {refused?.has(s.id) && !revoked && !expired ? ', da chiudere: il paziente non lo permette più' : ''}
                   {s.linkPin && !revoked && !expired ? `, PIN ${s.linkPin}` : ''}

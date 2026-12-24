@@ -10,7 +10,7 @@ import { notificationPermission, requestPermission, supportsBackgroundNotificati
 import { disablePush, enablePush, pushAvailability, pushWeekdays, refreshMorningPush } from '../notifications/push'
 import { PageHeader, Sheet, useToast } from '../ui/Feedback'
 import { downloadBlob } from '../ui/format'
-import { useAsyncAction, useQuery } from '../ui/hooks'
+import { errorMessage, useAsyncAction, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { storageStatus } from '../platform/storage'
 import { DEFAULT_RECALL_MESSAGE, DEFAULT_RECALL_MONTHS } from '../domain/recalls'
@@ -38,7 +38,13 @@ export function Settings() {
   }, [hash, ready])
   if (!s) return <main className="page" aria-busy="true" />
   const save = async (patch: Partial<AppSettings>) => {
-    await store.settings.save({ ...s, ...patch })
+    try {
+      // Da com'è adesso, non da quando la pagina è stata disegnata: intanto può essere cambiata un'altra voce.
+      await store.settings.save({ ...(await store.settings.get()), ...patch })
+    } catch (e) {
+      toast(errorMessage(e))
+      throw e
+    }
   }
   return (
     <main className="page">

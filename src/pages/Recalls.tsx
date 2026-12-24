@@ -17,7 +17,7 @@ import {
 } from '../domain/recalls'
 import { Avatar } from '../ui/Avatar'
 import { Empty, PageHeader, Sheet, useToast } from '../ui/Feedback'
-import { useQuery } from '../ui/hooks'
+import { errorMessage, useQuery } from '../ui/hooks'
 import { Icon } from '../ui/Icon'
 import { StudioBadge } from '../ui/studio'
 
@@ -173,8 +173,12 @@ function RecallCard({
   const tel = telLink(p.phone)
   const canWa = !!whatsappLink(p.phone, '')
   const mark = async (status: RecallContactStatus | undefined, msg: string) => {
-    await setRecallContact(store, p.id, x.due, status)
-    toast(msg)
+    try {
+      await setRecallContact(store, p.id, x.due, status)
+      toast(msg)
+    } catch (e) {
+      toast(errorMessage(e))
+    }
   }
   return (
     <div className="card" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
@@ -221,7 +225,7 @@ function RecallCard({
           {!p.phone && <p className="small muted">Nessun telefono in scheda. <Link to={`/pazienti/${p.id}/modifica`}>Aggiungilo</Link></p>}
           <div className="row wrap" style={{ gap: 8 }}>
             {tel && (
-              <a className="btn" href={tel} onClick={() => x.state === 'da_contattare' && setRecallContact(store, p.id, x.due, 'contattato')}>
+              <a className="btn" href={tel} onClick={() => x.state === 'da_contattare' && void setRecallContact(store, p.id, x.due, 'contattato').catch((e) => toast(errorMessage(e)))}>
                 <Icon name="phone" size={18} /> Chiama
               </a>
             )}
@@ -284,6 +288,7 @@ function MessageSheet({
       days: studioDaysText(days) || undefined,
     }),
   )
+  const toast = useToast()
   const href = whatsappLink(p.phone, text)
   return (
     <Sheet title={`Messaggio a ${p.firstName}`} onClose={onClose}>
@@ -302,7 +307,7 @@ function MessageSheet({
           target="_blank"
           rel="noopener noreferrer"
           onClick={() => {
-            if (item.state === 'da_contattare') setRecallContact(store, p.id, item.due, 'contattato')
+            if (item.state === 'da_contattare') void setRecallContact(store, p.id, item.due, 'contattato').catch((e) => toast(errorMessage(e)))
             onClose()
           }}
         >
