@@ -11,11 +11,11 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { createDexieStore, type AgendaStore } from '../../src/data/dexieStore'
 import { loadDemoData } from '../../src/domain/seed'
-import { createSyncEngine, type SyncEngine } from '../../src/sync/engine'
+import { createSyncEngine, SYNC_PROTOCOL, type SyncEngine } from '../../src/sync/engine'
 import { FakeCloud } from '../../src/sync/fakeRemote'
 import { today, addDays } from '../../src/domain/dates'
 import type { Appointment, Patient } from '../../src/data/types'
-import type { CloudAuth } from './cloud'
+import { PROTOCOL, type CloudAuth } from './cloud'
 import { patientCode } from './privacy'
 import { Session, type Config } from './session'
 import { createServer } from './server'
@@ -99,6 +99,8 @@ describe('giro automatico col cloud', () => {
     expect(day).toContain(code)
     expect(day).toContain('sincronizzata')
     expect(day).not.toContain(patient.lastName)
+    // La sincronizzazione non porta le impostazioni: la lista dei richiami lo dice.
+    expect(text(await client.callTool({ name: 'richiami', arguments: {} }))).toContain('qui non è noto')
 
     const res = await client.callTool({
       name: 'scrivi_note_ai',
@@ -133,6 +135,10 @@ describe('giro automatico col cloud', () => {
     await engine.sync(cloud.remote())
     expect((await phone.aiNotes.byDate(appt.date)).find((n) => n.id === prep.id)?.text).toContain('ripetere il sondaggio')
     await page.close()
+  })
+
+  it('il protocollo dichiarato al server è quello dell’app', () => {
+    expect(PROTOCOL).toBe(SYNC_PROTOCOL)
   })
 
   it('rifiuta note per pazienti che quel giorno non ci sono o giorni lontani', async () => {
