@@ -50,7 +50,26 @@ Regole in `src/domain/informativa.ts`, chiusura dei link in `src/share/consentLi
 
 Limiti: un PDF già mandato non si può ritirare. Un link creato con un altro account cloud si revoca solo da quello.
 Ripristinare un backup vecchio scegliendo «vince il backup» riporta anche i consensi a quella data.
-Aggiungere foto alla scheda e mandare i messaggi di richiamo non controllano ancora i rispettivi consensi.
+
+### Usi clinici e usi facoltativi
+
+Un consenso negato o revocato blocca solo gli usi facoltativi di quella finalità. Il consenso assente non è un no e non blocca.
+Le regole sono `photoBlocked` e `remindersBlocked` in `src/domain/informativa.ts`.
+
+| Uso | Classificazione | Con il no |
+|---|---|---|
+| Aggiungere foto intraorali | facoltativo (foto) | bloccato |
+| Aggiungere radiografie | facoltativo (foto): il testo firmato le nomina | bloccato, da confermare |
+| Aggiungere o cambiare la foto profilo | facoltativo (foto): serve a riconoscere, non a curare | bloccato |
+| Cambiare tipo a un allegato | aggirerebbe il blocco | bloccato |
+| Aggiungere documenti (referti, moduli) | clinico | resta |
+| Vedere, correggere la didascalia o eliminare le foto già in scheda | clinico, documentazione della cura | resta |
+| Telefonata e WhatsApp dalla lista richiami | facoltativo (promemoria) | bloccati |
+| Messaggi di richiamo proposti dall'AI (esportazione e collegamento MCP) | facoltativo (promemoria) | il paziente è segnato «non vuole promemoria» |
+| Scadenza del richiamo, lista, «Fissa», appuntamenti | clinico | restano |
+| Telefono nella scheda | clinico e organizzativo (spostare una seduta) | resta |
+
+Revocare le foto non elimina quelle già salvate: si eliminano a mano dalla scheda.
 
 ## Da provare su dispositivi veri
 

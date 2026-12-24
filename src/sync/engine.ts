@@ -500,10 +500,13 @@ export function createSyncEngine(store: AgendaStore, opts: SyncEngineOptions = {
       // Conflitti del cloud: si riapplicano (sono già oltre il cursore) e si uniscono a quelli del backup.
       const keep = [...[...alive.values()].filter((r) => r.tbl === 'conflicts'), ...ledger.values()]
       // Lapidi per ciò che il backup non contiene (mai per i conflitti: sono le versioni perse).
-      await db.outbox.bulkPut([...alive.values()].filter((r) => r.tbl !== 'conflicts').map((r) => ({ tbl: r.tbl, id: r.id, at: now })))
+      // Né per le tabelle di un'app più nuova: qui non si sa che cosa contengono, si riscaricano dopo l'aggiornamento.
+      const unknown = [...alive.values()].filter((r) => !SYNC_TABLES.includes(r.tbl))
+      const skipped = unknown.length ? { tables: [...new Set(unknown.map((r) => r.tbl))], fromRev: Math.min(...unknown.map((r) => r.rev)) } : undefined
+      await db.outbox.bulkPut([...alive.values()].filter((r) => r.tbl !== 'conflicts' && SYNC_TABLES.includes(r.tbl)).map((r) => ({ tbl: r.tbl, id: r.id, at: now })))
       await db.outbox.put({ tbl: 'vault', id: 'vault', at: now })
       const deferred = keep.map(({ tbl, id, updatedAt, deleted, payload, rev }) => ({ tbl, id, updatedAt, deleted, payload, rev, reason: 'da unire dopo il ripristino' }))
-      await db.syncMeta.put({ ...meta, cursor, restorePending: false, keepWorked: undefined, deferred, contested: [], skipped: undefined } as SyncMetaRow)
+      await db.syncMeta.put({ ...meta, cursor, restorePending: false, keepWorked: undefined, deferred, contested: [], skipped } as SyncMetaRow)
     })
     store.notifyChanged()
     await running?.catch(() => undefined)
