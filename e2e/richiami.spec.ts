@@ -93,13 +93,10 @@ test('promemoria e foto negati: bloccati telefonata, WhatsApp e foto; documenti 
   await expect(card.getByRole('link', { name: 'Chiama' })).toBeHidden()
   await expect(card.getByRole('button', { name: 'WhatsApp' })).toBeHidden()
   await expect(card.getByRole('link', { name: 'Fissa', exact: true })).toBeVisible()
-  await card.scrollIntoViewIfNeeded()
-  await page.screenshot({ path: test.info().outputPath('richiami.png') })
 
   await go(page, `#/pazienti/${pid}`)
   const note = page.getByText(/si possono aggiungere solo documenti/)
   await note.scrollIntoViewIfNeeded()
   await expect(page.getByRole('button', { name: 'Aggiungi documento' })).toBeVisible()
-  await page.screenshot({ path: test.info().outputPath('foto.png') })
   expect(errors).toEqual([])
 })
