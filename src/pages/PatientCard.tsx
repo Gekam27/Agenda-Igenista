@@ -3,7 +3,7 @@ import { useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { store } from '../data'
 import { PHOTO_KINDS, type Photo, type PhotoKind } from '../data/types'
-import { capitalize, formatDate, formatMonth, formatShort, fromISODate, today } from '../domain/dates'
+import { capitalize, formatDate, formatMonth, formatShort, fromISODate, localDay, today } from '../domain/dates'
 import { latestConsent, refusedPurposes, revokedSince } from '../domain/informativa'
 import { savePatientEdit } from '../data/rebase'
 import { fullName, nameAndBirth } from '../domain/patients'
@@ -500,7 +500,7 @@ function PrivacySection({ patientId, name }: { patientId: string; name: string }
           {!consent
             ? 'Consenso privacy da far firmare'
             : revokedAt
-              ? `Consenso revocato il ${formatDate(revokedAt.slice(0, 10))}`
+              ? `Consenso revocato il ${formatDate(localDay(revokedAt))}`
               : `Consenso firmato il ${formatShort(consent.date)} ${consent.date.slice(0, 4)}${no ? ` · ${no}` : ''}`}
         </span>
         {!consent && <span className="chip chip-critical">Manca</span>}
