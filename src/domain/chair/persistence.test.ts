@@ -4,7 +4,7 @@
  * Argon2id leggero). Dati inventati.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { LOCAL_ONLY_TABLES, createDexieStore, type AgendaStore } from '../../data/dexieStore'
+import { KNOWS_NOTES, LOCAL_ONLY_TABLES, createDexieStore, type AgendaStore } from '../../data/dexieStore'
 import { LockedError } from '../../data/crypto/vault'
 import { isQuotaError } from '../../data/chairLocal'
 import { openChairPersistence, LocalChairDraftRepository, type ChairPersistence } from './persistence'
@@ -398,7 +398,7 @@ describe('Fase 2: persistenza delle sedute', () => {
       expect(await store.db.chairSessions.get(ref.visitId)).toBeUndefined()
       const tomb = await store.db.outbox.get(['patients', p.id])
       // La lapide porta id e versioni di ciò che si conosceva, mai testo.
-      expect(tomb?.children?.filter((c) => c.startsWith('chair'))).toEqual([expect.stringMatching(new RegExp(`^chairNotes:${ref.visitId}:[\\w|-]+$`))])
+      expect(tomb?.children?.filter((c) => c.startsWith('chair'))).toEqual([KNOWS_NOTES, expect.stringMatching(new RegExp(`^chairNotes:${ref.visitId}:[\\w|-]+$`))])
     })
 
     it('visits.remove cancella seduta e bozze di quella visita', async () => {
